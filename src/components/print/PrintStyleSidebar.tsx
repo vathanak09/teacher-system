@@ -1003,7 +1003,7 @@ export default function PrintStyleSidebar({
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <input
                   type="range"
-                  min={0.9}
+                  min={0.55}
                   max={2.2}
                   step={0.05}
                   value={styleConfig.lineHeight ?? 1.25}
@@ -1042,7 +1042,7 @@ export default function PrintStyleSidebar({
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <input
                   type="range"
-                  min={-0.5}
+                  min={-2.5}
                   max={4}
                   step={0.1}
                   value={styleConfig.letterSpacingPx ?? 0}
@@ -1081,7 +1081,7 @@ export default function PrintStyleSidebar({
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <input
                   type="range"
-                  min={-2}
+                  min={-8}
                   max={14}
                   step={0.5}
                   value={styleConfig.wordSpacingPx ?? 0}
@@ -1885,7 +1885,7 @@ export default function PrintStyleSidebar({
                       </label>
                       <input
                         type="range"
-                        min={0.85}
+                        min={0.55}
                         max={2.2}
                         step={0.05}
                         value={selectedCellOverride.lineHeight ?? 1.2}
@@ -1907,7 +1907,7 @@ export default function PrintStyleSidebar({
                       </label>
                       <input
                         type="range"
-                        min={-0.5}
+                        min={-2.5}
                         max={4}
                         step={0.1}
                         value={selectedCellOverride.letterSpacingPx ?? 0}

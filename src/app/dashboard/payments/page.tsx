@@ -16,7 +16,11 @@ import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown, { MultiSortOption, SortRule } from '@/components/MultiSortDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import PaymentPrintModal, { PrintDocPayload } from '@/components/PaymentPrintModal';
-import DueNoticePrintModal, { DueNoticeSettingsPatch } from '@/components/DueNoticePrintModal';
+import DueNoticePrintModal, {
+  DueNoticeModalMode,
+  DueNoticeSettingsPatch,
+} from '@/components/DueNoticePrintModal';
+import { DEFAULT_ONLINE_NOTICE_QR_URL } from '@/components/receipts/OnlineDueNoticeCard';
 import StudentQuickEditModal from '@/components/StudentQuickEditModal';
 import { OfficialReceiptItem } from '@/components/OfficialReceiptCard';
 import {
@@ -109,6 +113,7 @@ export default function PaymentsPage() {
     noticeCashierName: DEFAULT_NOTICE_CASHIER,
     noticeSignatureUrl: '',
     noticePenaltyPercent: DEFAULT_PENALTY_PERCENT_PER_DAY,
+    onlineNoticeQrUrl: DEFAULT_ONLINE_NOTICE_QR_URL,
     headerLogoUrl: DEFAULT_RECEIPT_HEADER_DRIVE_URL,
     paymentNote: '',
   });
@@ -182,6 +187,7 @@ export default function PaymentsPage() {
   const [dueNoticeModalState, setDueNoticeModalState] = useState<{
     items: DueNoticeItem[];
     title?: string;
+    mode?: DueNoticeModalMode;
   } | null>(null);
   const [historyStudentBilling, setHistoryStudentBilling] = useState<StudentBillingInfo | null>(null);
 
@@ -377,6 +383,10 @@ export default function PaymentsPage() {
           noticePenaltyPercent: Number(
             docData.noticePenaltyPercent ?? DEFAULT_PENALTY_PERCENT_PER_DAY
           ),
+          onlineNoticeQrUrl:
+            docData.onlineNoticeQrUrl !== undefined
+              ? docData.onlineNoticeQrUrl
+              : DEFAULT_ONLINE_NOTICE_QR_URL,
           headerLogoUrl: docData.headerLogoUrl || DEFAULT_RECEIPT_HEADER_DRIVE_URL,
           paymentNote: docData.paymentNote || '',
         }));
@@ -933,7 +943,7 @@ export default function PaymentsPage() {
     }
   };
 
-  const handleBatchPrintDueNotices = () => {
+  const openDueNoticesModal = (mode: DueNoticeModalMode) => {
     const targets =
       selectedDueIds.length > 0
         ? dueOverdueList.filter((item) => selectedDueIds.includes(String(item.student.id)))
@@ -942,14 +952,22 @@ export default function PaymentsPage() {
       showToast('មិនមានសិស្សដល់ថ្ងៃ ឬលើសថ្ងៃសម្រាប់ Print ទេ!', 'error');
       return;
     }
+    const labelMode =
+      mode === 'online_a6'
+        ? 'A6 ផ្ដេក • QR Code Online'
+        : '6 លិខិត/ទំព័រ A4 បញ្ឈរ';
     setDueNoticeModalState({
       items: targets.map(buildDueNoticeItem),
+      mode,
       title:
         selectedDueIds.length > 0
-          ? `Print លិខិតជូនដំណឹងដែលបានជ្រើស (${targets.length} នាក់ • 6 លិខិត/ទំព័រ A4 បញ្ឈរ)`
-          : `Print លិខិតជូនដំណឹងសិស្សដល់ថ្ងៃ & លើសថ្ងៃ (${targets.length} នាក់ • 6 លិខិត/ទំព័រ A4 បញ្ឈរ)`,
+          ? `Print លិខិតជូនដំណឹង${mode === 'online_a6' ? ' Online' : ''} ដែលបានជ្រើស (${targets.length} នាក់ • ${labelMode})`
+          : `Print លិខិតជូនដំណឹង${mode === 'online_a6' ? ' Online' : ''} សិស្សដល់ថ្ងៃ & លើសថ្ងៃ (${targets.length} នាក់ • ${labelMode})`,
     });
   };
+
+  const handleBatchPrintDueNotices = () => openDueNoticesModal('a4_6up');
+  const handleBatchPrintOnlineDueNotices = () => openDueNoticesModal('online_a6');
 
   const openStudentQuickEdit = (studentOrId: any, roomAndTeacher?: string) => {
     const targetId =
@@ -988,8 +1006,7 @@ export default function PaymentsPage() {
     if (patch.noticePenaltyPercent !== undefined) {
       setActivePenaltyPercent(Math.max(0, Number(patch.noticePenaltyPercent) || 0));
     }
-    const nextSettings = {
-      ...syncSettings,
+    const nextPatch = {
       ...(patch.noticeCashierName !== undefined
         ? { noticeCashierName: patch.noticeCashierName }
         : {}),
@@ -999,19 +1016,18 @@ export default function PaymentsPage() {
       ...(patch.noticePenaltyPercent !== undefined
         ? { noticePenaltyPercent: patch.noticePenaltyPercent }
         : {}),
+      ...(patch.onlineNoticeQrUrl !== undefined
+        ? { onlineNoticeQrUrl: patch.onlineNoticeQrUrl }
+        : {}),
+    };
+    const nextSettings = {
+      ...syncSettings,
+      ...nextPatch,
       id: 'paymentSyncSettings',
     };
     setSyncSettings((prev) => ({
       ...prev,
-      ...(patch.noticeCashierName !== undefined
-        ? { noticeCashierName: patch.noticeCashierName }
-        : {}),
-      ...(patch.noticeSignatureUrl !== undefined
-        ? { noticeSignatureUrl: patch.noticeSignatureUrl }
-        : {}),
-      ...(patch.noticePenaltyPercent !== undefined
-        ? { noticePenaltyPercent: patch.noticePenaltyPercent }
-        : {}),
+      ...nextPatch,
     }));
     try {
       await settingsService.add(nextSettings, 'paymentSyncSettings');
@@ -2171,6 +2187,31 @@ export default function PaymentsPage() {
               <button
                 type="button"
                 disabled={dueOverdueList.length === 0}
+                onClick={handleBatchPrintOnlineDueNotices}
+                className="btn btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.42rem',
+                  padding: '0.52rem 0.95rem',
+                  fontSize: '0.84rem',
+                  fontWeight: 800,
+                  background:
+                    dueOverdueList.length === 0
+                      ? undefined
+                      : 'linear-gradient(135deg, #0284c7, #0d9488)',
+                  border: 'none',
+                }}
+                title="បង្កើតលិខិតជូនដំណឹង Online ទំហំ A6 ផ្ដេក ភ្ជាប់ QR Code សម្រាប់ Download រូបភាពផ្ញើតាមឆាត"
+              >
+                <AppIcon name="image" size={15} style={{ color: '#ffffff' }} />
+                <span>
+                  ព្រីនលិខិតជូនដំណឹង Online ({selectedDueIds.length > 0 ? selectedDueIds.length : dueOverdueList.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={dueOverdueList.length === 0}
                 onClick={handleBatchPrintDueNotices}
                 className="btn btn-primary"
                 style={{
@@ -2645,6 +2686,7 @@ export default function PaymentsPage() {
                             onClick={() =>
                               setDueNoticeModalState({
                                 items: [buildDueNoticeItem(item)],
+                                mode: 'a4_6up',
                                 title: `លិខិតជូនដំណឹង — ${item.student.fullName}`,
                               })
                             }
@@ -2658,6 +2700,26 @@ export default function PaymentsPage() {
                             title="បង្កើត/បោះពុម្ព លិខិតដល់ថ្ងៃបង់ (10.5cm × 9.9cm)"
                           >
                             លិខិតដល់ថ្ងៃបង់
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDueNoticeModalState({
+                                items: [buildDueNoticeItem(item)],
+                                mode: 'online_a6',
+                                title: `លិខិតជូនដំណឹង Online — ${item.student.fullName}`,
+                              })
+                            }
+                            className="btn btn-outline"
+                            style={{
+                              padding: '0.32rem 0.62rem',
+                              fontSize: '0.8rem',
+                              borderColor: '#0284c7',
+                              color: '#0284c7',
+                            }}
+                            title="បង្កើតលិខិតជូនដំណឹង Online ទំហំ A6 ផ្ដេក ភ្ជាប់ QR Code សម្រាប់ផ្ញើតាមឆាត"
+                          >
+                            លិខិត Online
                           </button>
                         </div>
                       </td>
@@ -4272,11 +4334,13 @@ export default function PaymentsPage() {
         isOpen={Boolean(dueNoticeModalState)}
         items={dueNoticeModalState?.items || []}
         title={dueNoticeModalState?.title}
+        mode={dueNoticeModalState?.mode || 'a4_6up'}
         schoolPhone={syncSettings.schoolPhone}
         schoolAddress={syncSettings.schoolAddress}
         headerLogoUrl={syncSettings.headerLogoUrl}
         noticeCashierName={syncSettings.noticeCashierName}
         noticeSignatureUrl={syncSettings.noticeSignatureUrl}
+        onlineNoticeQrUrl={syncSettings.onlineNoticeQrUrl}
         initialPenaltyPercent={activePenaltyPercent}
         onSaveNoticeSettings={handleSaveNoticeSettings}
         onRecordNoticesPrinted={handleRecordDueNoticesPrinted}

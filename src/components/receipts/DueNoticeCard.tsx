@@ -14,6 +14,108 @@ import ReceiptSignature from './ReceiptSignature';
 export const DEFAULT_NOTICE_CASHIER = 'ណេង ស្រីមុំ';
 export const DEFAULT_PENALTY_PERCENT_PER_DAY = 0.5;
 
+function studentNameSizeFallback(rawName: any): string {
+  const n = String(rawName || '').trim();
+  return n.length > 22 ? '11.6pt' : n.length > 16 ? '13.2pt' : '14.6pt';
+}
+
+export type NoticeVarFieldKey = 'name' | 'months' | 'dueDate' | 'amount';
+
+export interface NoticeVarFieldStyle {
+  fontFamily?: string;
+  fontWeight?: '400' | '500' | '600' | '700' | '800' | '900';
+  color?: string;
+  letterSpacingPx?: number;
+  fontSizePt?: number;
+}
+
+export type NoticeVarFieldStylesMap = Partial<Record<NoticeVarFieldKey, NoticeVarFieldStyle>>;
+
+export const NOTICE_VAR_FIELD_META: Array<{
+  key: NoticeVarFieldKey;
+  label: string;
+  defaultColor: string;
+}> = [
+  { key: 'name', label: 'ឈ្មោះសិស្ស', defaultColor: '#b91c1c' },
+  { key: 'months', label: 'ចំនួនខែ', defaultColor: '#1d4ed8' },
+  { key: 'dueDate', label: 'ថ្ងៃត្រូវបង់', defaultColor: '#1d4ed8' },
+  { key: 'amount', label: 'ចំនួនទឹកប្រាក់', defaultColor: '#1d4ed8' },
+];
+
+export function getNoticeVarFieldProps(
+  fieldStyles: NoticeVarFieldStylesMap | undefined,
+  key: NoticeVarFieldKey,
+  defaults: {
+    fontSize: string;
+    color: string;
+    fontWeight?: number | string;
+    legacyFontFamily?: string;
+  }
+) {
+  const cfg = fieldStyles?.[key];
+  const resolvedFont = cfg?.fontFamily || defaults.legacyFontFamily || '';
+  const dataAttrs: Record<string, string | undefined> = {
+    'data-notice-var-font': resolvedFont ? 'true' : undefined,
+    'data-print-preserve-weight': cfg?.fontWeight ? 'true' : undefined,
+    'data-print-preserve-color': cfg?.color ? 'true' : undefined,
+    'data-print-no-scale': cfg?.fontSizePt ? 'true' : undefined,
+    'data-notice-var-spacing': cfg?.letterSpacingPx !== undefined ? 'true' : undefined,
+  };
+  const style: React.CSSProperties = {
+    ...(resolvedFont ? { fontFamily: resolvedFont } : {}),
+    fontWeight: cfg?.fontWeight ? Number(cfg.fontWeight) : defaults.fontWeight ?? 800,
+    color: cfg?.color || defaults.color,
+    fontSize: cfg?.fontSizePt ? `${cfg.fontSizePt}pt` : defaults.fontSize,
+    ...(cfg?.letterSpacingPx !== undefined
+      ? { letterSpacing: `${cfg.letterSpacingPx}px` }
+      : {}),
+  };
+  return { dataAttrs, style };
+}
+
+export function startNoticeElementDrag(
+  e: React.PointerEvent,
+  startXMm: number,
+  startYMm: number,
+  previewScale: number,
+  onChange: (next: { xMm: number; yMm: number }) => void,
+  bounds: { minX?: number; maxX?: number; minY?: number; maxY?: number } = {}
+) {
+  if (e.button !== 0 && e.pointerType === 'mouse') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const pxPerMm = (96 / 25.4) * Math.max(0.25, previewScale || 1);
+  const startClientX = e.clientX;
+  const startClientY = e.clientY;
+  const minX = bounds.minX ?? -35;
+  const maxX = bounds.maxX ?? 55;
+  const minY = bounds.minY ?? -25;
+  const maxY = bounds.maxY ?? 35;
+  const clamp = (v: number, lo: number, hi: number) =>
+    Math.max(lo, Math.min(hi, Number(v.toFixed(1))));
+
+  document.body.style.cursor = 'grabbing';
+  const onMove = (ev: PointerEvent) => {
+    const dxMm = (ev.clientX - startClientX) / pxPerMm;
+    const dyMm = (ev.clientY - startClientY) / pxPerMm;
+    onChange({
+      xMm: clamp(startXMm + dxMm, minX, maxX),
+      yMm: clamp(startYMm + dyMm, minY, maxY),
+    });
+  };
+  const onUp = () => {
+    document.body.style.cursor = '';
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    window.removeEventListener('blur', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('blur', onUp);
+}
+
 const ENG_SHORT_MONTHS = [
   'Jan',
   'Feb',
@@ -107,6 +209,17 @@ export interface DueNoticeCardProps {
   headerLogoUrl?: string;
   noticeCashierName?: string;
   noticeSignatureUrl?: string;
+  logoHeightMm?: number;
+  signatureHeightMm?: number;
+  logoOffsetXMm?: number;
+  logoOffsetYMm?: number;
+  signatureOffsetXMm?: number;
+  signatureOffsetYMm?: number;
+  previewScale?: number;
+  onChangeLogoOffset?: (next: { xMm: number; yMm: number }) => void;
+  onChangeSignatureOffset?: (next: { xMm: number; yMm: number }) => void;
+  valueFontFamily?: string;
+  varFieldStyles?: NoticeVarFieldStylesMap;
   showCutRight?: boolean;
   showCutBottom?: boolean;
 }
@@ -127,9 +240,46 @@ export default function DueNoticeCard({
   headerLogoUrl,
   noticeCashierName,
   noticeSignatureUrl,
+  logoHeightMm = 10.6,
+  signatureHeightMm = 8.4,
+  logoOffsetXMm = 0,
+  logoOffsetYMm = 0,
+  signatureOffsetXMm = 0,
+  signatureOffsetYMm = 0,
+  previewScale = 1,
+  onChangeLogoOffset,
+  onChangeSignatureOffset,
+  valueFontFamily,
+  varFieldStyles,
   showCutRight = false,
   showCutBottom = false,
 }: DueNoticeCardProps) {
+  const nameFontSize =
+    studentNameSizeFallback(item?.student?.fullName);
+  const nameFieldProps = getNoticeVarFieldProps(varFieldStyles, 'name', {
+    fontSize: nameFontSize,
+    color: '#b91c1c',
+    fontWeight: 800,
+    legacyFontFamily: valueFontFamily,
+  });
+  const monthsFieldProps = getNoticeVarFieldProps(varFieldStyles, 'months', {
+    fontSize: '11.4pt',
+    color: '#1d4ed8',
+    fontWeight: 800,
+    legacyFontFamily: valueFontFamily,
+  });
+  const dueDateFieldProps = getNoticeVarFieldProps(varFieldStyles, 'dueDate', {
+    fontSize: '11.2pt',
+    color: '#1d4ed8',
+    fontWeight: 800,
+    legacyFontFamily: valueFontFamily,
+  });
+  const amountFieldProps = getNoticeVarFieldProps(varFieldStyles, 'amount', {
+    fontSize: '11.8pt',
+    color: '#1d4ed8',
+    fontWeight: 800,
+    legacyFontFamily: valueFontFamily,
+  });
   const student = item.student || {};
   const studentName = String(student.fullName || '').trim();
   const levelCode = String(student.level || '').trim();
@@ -164,9 +314,6 @@ export default function DueNoticeCard({
   const addressText = (schoolAddress || '').trim() || DEFAULT_RECEIPT_ADDRESS;
   const cashierText = (noticeCashierName || '').trim() || DEFAULT_NOTICE_CASHIER;
   const issueDateText = formatEngShortDate(issueDate);
-
-  const nameFontSize =
-    studentName.length > 22 ? '11.6pt' : studentName.length > 16 ? '13.2pt' : '14.6pt';
 
   return (
     <div
@@ -303,6 +450,18 @@ export default function DueNoticeCard({
           <img
             src={bannerSrc}
             alt="BSIS"
+            draggable={false}
+            title={onChangeLogoOffset ? 'អូសដើម្បីផ្លាស់ទី Logo' : undefined}
+            onPointerDown={(e) =>
+              onChangeLogoOffset &&
+              startNoticeElementDrag(
+                e,
+                logoOffsetXMm,
+                logoOffsetYMm,
+                previewScale,
+                onChangeLogoOffset
+              )
+            }
             onError={(e) => {
               const img = e.currentTarget as HTMLImageElement;
               if (!img.dataset.fallbackUsed) {
@@ -311,10 +470,17 @@ export default function DueNoticeCard({
               }
             }}
             style={{
-              height: '10.6mm',
-              maxWidth: '54mm',
+              height: `${logoHeightMm}mm`,
+              maxWidth: `${Math.round(logoHeightMm * 5.1)}mm`,
               objectFit: 'contain',
               display: 'block',
+              position: 'relative',
+              zIndex: 4,
+              cursor: onChangeLogoOffset ? 'grab' : undefined,
+              transform:
+                logoOffsetXMm || logoOffsetYMm
+                  ? `translate(${logoOffsetXMm}mm, ${logoOffsetYMm}mm)`
+                  : undefined,
             }}
           />
           <div
@@ -371,10 +537,9 @@ export default function DueNoticeCard({
             }}
           >
             <span
+              {...nameFieldProps.dataAttrs}
               style={{
-                fontSize: nameFontSize,
-                fontWeight: 800,
-                color: '#b91c1c',
+                ...nameFieldProps.style,
                 lineHeight: 1.15,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -399,7 +564,10 @@ export default function DueNoticeCard({
             <span style={{ fontSize: '9.4pt', fontWeight: 400, color: '#000000' }}>
               មកបង់ថ្លៃសិក្សា ចំនួន{' '}
             </span>
-            <span style={{ fontSize: '11.4pt', fontWeight: 800, color: '#1d4ed8' }}>
+            <span
+              {...monthsFieldProps.dataAttrs}
+              style={monthsFieldProps.style}
+            >
               {monthsKh2Digit} ខែ
             </span>
           </div>
@@ -422,7 +590,9 @@ export default function DueNoticeCard({
             ត្រូវបង់នៅ ថ្ងៃទី
           </span>
           <span
+            {...dueDateFieldProps.dataAttrs}
             style={{
+              ...dueDateFieldProps.style,
               minWidth: '13mm',
               height: '6.6mm',
               background: '#f2cfd2',
@@ -430,21 +600,24 @@ export default function DueNoticeCard({
               alignItems: 'center',
               justifyContent: 'center',
               padding: '0 1.6mm',
-              fontSize: '11.4pt',
-              fontWeight: 800,
-              color: '#1d4ed8',
             }}
           >
             {dueDay}
           </span>
           <span style={{ fontSize: '9.4pt', fontWeight: 400, color: '#000000' }}>ខែ</span>
-          <span style={{ fontSize: '11pt', fontWeight: 800, color: '#1d4ed8' }}>
+          <span
+            {...dueDateFieldProps.dataAttrs}
+            style={dueDateFieldProps.style}
+          >
             {dueMonthKh}
           </span>
           <span style={{ fontSize: '9.4pt', fontWeight: 400, color: '#000000', marginLeft: '1.2mm' }}>
             ឆ្នាំ
           </span>
-          <span style={{ fontSize: '11.2pt', fontWeight: 800, color: '#1d4ed8' }}>
+          <span
+            {...dueDateFieldProps.dataAttrs}
+            style={dueDateFieldProps.style}
+          >
             {dueYear}
           </span>
         </div>
@@ -466,16 +639,15 @@ export default function DueNoticeCard({
             សរុបជាទឹកប្រាក់ ចំនួន
           </span>
           <div
+            {...amountFieldProps.dataAttrs}
             style={{
+              ...amountFieldProps.style,
               flex: 1,
               height: '7mm',
               background: '#f6cca0',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '11.8pt',
-              fontWeight: 800,
-              color: '#1d4ed8',
               padding: '0 2mm',
             }}
           >
@@ -609,7 +781,7 @@ export default function DueNoticeCard({
           </div>
           <div
             style={{
-              height: '9mm',
+              minHeight: `${Math.max(5, signatureHeightMm + 0.6)}mm`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -617,11 +789,37 @@ export default function DueNoticeCard({
             }}
           >
             {showSignature && (
-              <ReceiptSignature
-                signatureUrl={noticeSignatureUrl}
-                height="8.4mm"
-                color="#000000"
-              />
+              <div
+                title={onChangeSignatureOffset ? 'អូសដើម្បីផ្លាស់ទីហត្ថលេខា' : undefined}
+                onPointerDown={(e) =>
+                  onChangeSignatureOffset &&
+                  startNoticeElementDrag(
+                    e,
+                    signatureOffsetXMm,
+                    signatureOffsetYMm,
+                    previewScale,
+                    onChangeSignatureOffset
+                  )
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  position: 'relative',
+                  zIndex: 5,
+                  cursor: onChangeSignatureOffset ? 'grab' : undefined,
+                  transform:
+                    signatureOffsetXMm || signatureOffsetYMm
+                      ? `translate(${signatureOffsetXMm}mm, ${signatureOffsetYMm}mm)`
+                      : undefined,
+                }}
+              >
+                <ReceiptSignature
+                  signatureUrl={noticeSignatureUrl}
+                  height={`${signatureHeightMm}mm`}
+                  color="#000000"
+                />
+              </div>
             )}
           </div>
           <div style={{ fontSize: '8pt', fontWeight: 400, color: '#000000', whiteSpace: 'nowrap' }}>

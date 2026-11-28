@@ -9,6 +9,7 @@ export type PrintDocCategory =
   | 'student_report'
   | 'receipt'
   | 'due_notice'
+  | 'due_notice_online'
   | 'honor_roll';
 
 export type TableSelectionMode = 'cell' | 'row' | 'col';

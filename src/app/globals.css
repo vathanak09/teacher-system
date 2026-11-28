@@ -2403,7 +2403,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
    Applied ONLY when user customizes settings via PrintStyleSidebar
    ========================================================================== */
 .print-custom-scope.print-ov-font,
-.print-custom-scope.print-ov-font *:not(svg):not(path):not(circle):not(rect):not(line):not(polygon):not(text):not(tspan) {
+.print-custom-scope.print-ov-font *:not(svg):not(path):not(circle):not(rect):not(line):not(polygon):not(text):not(tspan):not([data-notice-var-font="true"]) {
   font-family: var(--pr-font) !important;
 }
 
@@ -2441,7 +2441,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   line-height: var(--pr-line-height) !important;
 }
 
-.print-custom-scope.print-ov-letter-spacing *:not(svg):not(svg *):not(.no-print):not(.no-print *) {
+.print-custom-scope.print-ov-letter-spacing *:not(svg):not(svg *):not(.no-print):not(.no-print *):not([data-notice-var-spacing="true"]) {
   letter-spacing: var(--pr-letter-spacing) !important;
 }
 

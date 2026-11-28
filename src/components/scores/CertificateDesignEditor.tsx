@@ -2139,10 +2139,10 @@ export default function CertificateDesignEditor({
               { key: 'studentNameEnPt' as const, label: 'ឈ្មោះសិស្ស (English)', min: 8.5, max: 18, step: 0.5, unit: 'pt' },
               { key: 'khmerBodyFontPt' as const, label: 'អក្សរខ្លឹមសារខ្មែរ', min: 7, max: 13.5, step: 0.5, unit: 'pt' },
               { key: 'englishBodyFontPt' as const, label: 'អក្សរខ្លឹមសារអង់គ្លេស', min: 7, max: 13.5, step: 0.5, unit: 'pt' },
-              { key: 'rowGapMm' as const, label: 'គម្លាតជួរដេក (Row Gap)', min: 0.4, max: 8.0, step: 0.1, unit: 'mm' },
-              { key: 'bodyLineHeight' as const, label: 'គម្លាតជួរអក្សរ (Line Height)', min: 0.95, max: 2.4, step: 0.05, unit: 'x' },
-              { key: 'mottoLineHeight' as const, label: 'គម្លាតជួរបាវចនា (Motto)', min: 0.9, max: 2.0, step: 0.05, unit: 'x' },
-              { key: 'letterSpacingPx' as const, label: 'គម្លាតតួអក្សរ (Letter Spacing)', min: -0.5, max: 4.0, step: 0.1, unit: 'px' },
+              { key: 'rowGapMm' as const, label: 'គម្លាតជួរដេក (Row Gap)', min: 0, max: 8.0, step: 0.1, unit: 'mm' },
+              { key: 'bodyLineHeight' as const, label: 'គម្លាតជួរអក្សរ (Line Height)', min: 0.6, max: 2.4, step: 0.05, unit: 'x' },
+              { key: 'mottoLineHeight' as const, label: 'គម្លាតជួរបាវចនា (Motto)', min: 0.6, max: 2.0, step: 0.05, unit: 'x' },
+              { key: 'letterSpacingPx' as const, label: 'គម្លាតតួអក្សរ (Letter Spacing)', min: -2.5, max: 4.0, step: 0.1, unit: 'px' },
               { key: 'signatoryFontPt' as const, label: 'ឈ្មោះអ្នកចុះហត្ថលេខា', min: 7, max: 15, step: 0.5, unit: 'pt' },
             ].map((slider) => (
               <div key={slider.key} style={{ background: '#0f172a', padding: '0.42rem 0.55rem', borderRadius: '8px' }}>

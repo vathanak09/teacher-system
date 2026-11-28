@@ -6,6 +6,7 @@ import {
   EXPORT_QUALITY_OPTIONS,
   ExportQualityScale,
   PRINT_EXPORT_QUALITY_STORAGE_KEY,
+  copyPrintSheetToClipboard,
   exportPrintSheetsAsPdf,
   exportPrintSheetsAsPng,
 } from '@/utils/printExport';
@@ -43,10 +44,11 @@ export default function PrintExportControls({
 }: PrintExportControlsProps) {
   const [quality, setQuality] = useState<ExportQualityScale>(3);
   const [exportState, setExportState] = useState<{
-    kind: 'pdf' | 'png';
+    kind: 'pdf' | 'png' | 'copy';
     current: number;
     total: number;
   } | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
 
   useEffect(() => {
     setQuality(readStoredQuality());
@@ -79,6 +81,29 @@ export default function PrintExportControls({
       });
     } catch (err) {
       console.error(`Failed to export ${kind}:`, err);
+    } finally {
+      setExportState(null);
+    }
+  };
+
+  const handleCopyImage = async () => {
+    if (disabled || exportState) return;
+    const elements = getExportElements();
+    if (elements.length === 0) return;
+
+    setCopyStatus('idle');
+    setExportState({ kind: 'copy', current: 1, total: 1 });
+    try {
+      await copyPrintSheetToClipboard({
+        elements,
+        scale: quality,
+      });
+      setCopyStatus('copied');
+      window.setTimeout(() => setCopyStatus('idle'), 2400);
+    } catch (err) {
+      console.error('Failed to copy image to clipboard:', err);
+      setCopyStatus('error');
+      window.setTimeout(() => setCopyStatus('idle'), 2800);
     } finally {
       setExportState(null);
     }
@@ -119,6 +144,15 @@ export default function PrintExportControls({
     exportState?.kind === 'png'
       ? `រូបភាព (${exportState.current}/${exportState.total})`
       : 'រូបភាព';
+
+  const copyLabel =
+    exportState?.kind === 'copy'
+      ? 'កំពុង Copy...'
+      : copyStatus === 'copied'
+        ? 'បាន Copy!'
+        : copyStatus === 'error'
+          ? 'មិនអាច Copy'
+          : 'Copy រូបភាព';
 
   return (
     <div
@@ -203,6 +237,42 @@ export default function PrintExportControls({
       >
         <AppIcon name="image" size={13} />
         <span>{pngLabel}</span>
+      </button>
+
+      <button
+        type="button"
+        disabled={isDisabled}
+        onClick={handleCopyImage}
+        title={
+          disabled && disabledTitle
+            ? disabledTitle
+            : `Copy រូបភាពគុណភាព ${quality}x ចូល Clipboard ដើម្បី Paste (Ctrl+V) ផ្ញើតាមឆាត`
+        }
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '0.3rem',
+          padding: '0.34rem 0.6rem',
+          borderRadius: '6px',
+          border: 'none',
+          background: isDisabled
+            ? isLight
+              ? 'rgba(148, 163, 184, 0.25)'
+              : '#334155'
+            : copyStatus === 'copied'
+              ? 'linear-gradient(135deg, #10b981, #059669)'
+              : copyStatus === 'error'
+                ? 'linear-gradient(135deg, #ef4444, #dc2626)'
+                : 'linear-gradient(135deg, #0d9488, #0f766e)',
+          color: isDisabled ? (isLight ? 'var(--text-secondary)' : '#94a3b8') : '#ffffff',
+          fontSize: '0.75rem',
+          fontWeight: 700,
+          cursor: isDisabled ? (isBusy ? 'wait' : 'not-allowed') : 'pointer',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <AppIcon name={copyStatus === 'copied' ? 'check' : 'copy'} size={13} />
+        <span>{copyLabel}</span>
       </button>
     </div>
   );
