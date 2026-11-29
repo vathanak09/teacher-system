@@ -16,6 +16,7 @@ import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown, { MultiSortOption, SortRule } from '@/components/MultiSortDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import PaymentPrintModal, { PrintDocPayload } from '@/components/PaymentPrintModal';
+import GeneralInvoiceModal from '@/components/GeneralInvoiceModal';
 import DueNoticePrintModal, {
   DueNoticeModalMode,
   DueNoticeSettingsPatch,
@@ -184,6 +185,7 @@ export default function PaymentsPage() {
 
   // Print Modal & Student History Modal
   const [printDoc, setPrintDoc] = useState<PrintDocPayload | null>(null);
+  const [isGeneralInvoiceOpen, setIsGeneralInvoiceOpen] = useState(false);
   const [dueNoticeModalState, setDueNoticeModalState] = useState<{
     items: DueNoticeItem[];
     title?: string;
@@ -1619,6 +1621,26 @@ export default function PaymentsPage() {
           >
             <AppIcon name="printer" size={16} />
             Print A4 ({pendingQueueTotalCount})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsGeneralInvoiceOpen(true)}
+            className="btn btn-outline"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.55rem 1rem',
+              borderColor: '#233349',
+              color: '#233349',
+              background: 'rgba(35, 51, 73, 0.06)',
+              fontWeight: 700,
+            }}
+            title="បង្កើត និងព្រីនវិក្កយបត្រសម្រាប់ប្រើប្រាស់ទូទៅ (ទំហំ A5, ខ្មែរ/អង់គ្លេស, USD & KHR)"
+          >
+            <AppIcon name="file-text" size={16} />
+            វិក្កយបត្រទូទៅ (A5)
           </button>
 
           <button
@@ -4327,6 +4349,18 @@ export default function PaymentsPage() {
         onMarkAsPrinted={handleMarkPaymentsPrinted}
         onSaveSignatureUrl={handleSaveSignatureUrl}
         onClose={() => setPrintDoc(null)}
+      />
+
+      {/* General-Purpose A5 Invoice Modal */}
+      <GeneralInvoiceModal
+        isOpen={isGeneralInvoiceOpen}
+        onClose={() => setIsGeneralInvoiceOpen(false)}
+        schoolName={schoolName}
+        schoolPhone={syncSettings.schoolPhone}
+        schoolAddress={syncSettings.schoolAddress}
+        cashierName={syncSettings.cashierName}
+        cashierSignatureUrl={syncSettings.cashierSignatureUrl}
+        students={students}
       />
 
       {/* Printable 6-Up A4 Portrait Due & Overdue Notice Modal (10.5cm × 9.9cm) */}

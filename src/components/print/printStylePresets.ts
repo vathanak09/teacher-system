@@ -10,6 +10,7 @@ export type PrintDocCategory =
   | 'receipt'
   | 'due_notice'
   | 'due_notice_online'
+  | 'general_invoice'
   | 'honor_roll';
 
 export type TableSelectionMode = 'cell' | 'row' | 'col';
