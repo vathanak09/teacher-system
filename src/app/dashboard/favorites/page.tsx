@@ -6,7 +6,7 @@ import { settingsService, lessonService, methodologyService } from '@/services/d
 import SortDropdown from '@/components/SortDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import { hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 export default function FavoritesPage() {
@@ -237,6 +237,31 @@ export default function FavoritesPage() {
                 <div className="flex-between" style={{ alignItems: 'flex-start', marginBottom: '0.5rem' }}>
                   <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.25rem', lineHeight: '1.4' }}>{post.title}</h3>
                   <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center' }}>
+                    {hasSavedPdfFiles(post) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openReadModal(post);
+                        }}
+                        className="btn"
+                        style={{
+                          padding: '0.32rem 0.55rem',
+                          background: 'rgba(220, 38, 38, 0.1)',
+                          color: '#dc2626',
+                          border: '1px solid rgba(220, 38, 38, 0.28)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.26rem',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                        }}
+                        title={`បើកមើលឯកសារ PDF (${post.pdfFiles.length})`}
+                      >
+                        <AppIcon name="file-text" size={14} />
+                        <span>PDF ({post.pdfFiles.length})</span>
+                      </button>
+                    )}
                     {hasSavedPrintPages(post) && (
                       <button
                         type="button"

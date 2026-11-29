@@ -8,7 +8,7 @@ import SortDropdown from '@/components/SortDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import { hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 type PostCategory = 'lessons' | 'methodologies';
@@ -386,6 +386,31 @@ export default function LessonsAndMethodologiesPage() {
                       </td>
                       <td style={{ padding: '1rem', fontSize: '0.95rem', color: 'var(--text-primary)', borderBottom: '1px solid var(--border-color)', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                          {hasSavedPdfFiles(post) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openReadModal(post);
+                              }}
+                              className="btn"
+                              style={{
+                                padding: '0.32rem 0.55rem',
+                                background: 'rgba(220, 38, 38, 0.1)',
+                                color: '#dc2626',
+                                border: '1px solid rgba(220, 38, 38, 0.28)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.26rem',
+                                fontSize: '0.78rem',
+                                fontWeight: 700,
+                              }}
+                              title={`បើកមើលឯកសារ PDF (${post.pdfFiles.length})`}
+                            >
+                              <AppIcon name="file-text" size={14} />
+                              <span>PDF ({post.pdfFiles.length})</span>
+                            </button>
+                          )}
                           {hasSavedPrintPages(post) && (
                             <button
                               type="button"
@@ -531,6 +556,31 @@ export default function LessonsAndMethodologiesPage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {hasSavedPdfFiles(post) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openReadModal(post);
+                            }}
+                            className="btn"
+                            style={{
+                              padding: '0.36rem 0.65rem',
+                              background: 'rgba(220, 38, 38, 0.1)',
+                              color: '#dc2626',
+                              border: '1px solid rgba(220, 38, 38, 0.28)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              fontSize: '0.8rem',
+                              fontWeight: 700,
+                            }}
+                            title={`បើកមើលឯកសារ PDF (${post.pdfFiles.length})`}
+                          >
+                            <AppIcon name="file-text" size={15} />
+                            <span>PDF ({post.pdfFiles.length})</span>
+                          </button>
+                        )}
                         {hasSavedPrintPages(post) && (
                           <button
                             type="button"

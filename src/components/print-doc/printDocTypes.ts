@@ -805,6 +805,58 @@ export function hasSavedPrintPages(post: any): boolean {
   return Array.isArray(post?.printPages) && post.printPages.length > 0;
 }
 
+export interface PostPdfAttachment {
+  id: string;
+  name: string;
+  url: string;
+  publicId?: string;
+  sizeBytes?: number;
+  uploadedAt: number;
+}
+
+export function generatePostPdfId(): string {
+  return `pdf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function normalizePostPdfFiles(rawList: any): PostPdfAttachment[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((item) => item && typeof item.url === 'string' && item.url.trim().length > 0)
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id : generatePostPdfId(),
+      name:
+        typeof item.name === 'string' && item.name.trim()
+          ? item.name.trim()
+          : `ឯកសារ PDF ${idx + 1}.pdf`,
+      url: item.url.trim(),
+      ...(typeof item.publicId === 'string' && item.publicId.trim()
+        ? { publicId: item.publicId.trim() }
+        : {}),
+      ...(Number.isFinite(Number(item.sizeBytes)) && Number(item.sizeBytes) > 0
+        ? { sizeBytes: Number(item.sizeBytes) }
+        : {}),
+      uploadedAt: Number.isFinite(Number(item.uploadedAt)) ? Number(item.uploadedAt) : Date.now(),
+    }));
+}
+
+export function serializePostPdfFilesForDb(list: PostPdfAttachment[]): PostPdfAttachment[] {
+  return stripUndefinedDeep(normalizePostPdfFiles(list));
+}
+
+export function hasSavedPdfFiles(post: any): boolean {
+  return Array.isArray(post?.pdfFiles) && post.pdfFiles.length > 0;
+}
+
+export function buildPdfViewProxyUrl(pdf: PostPdfAttachment, download = false): string {
+  const qs = new URLSearchParams({
+    url: pdf.url,
+    name: pdf.name || 'document.pdf',
+  });
+  if (pdf.publicId) qs.set('publicId', pdf.publicId);
+  if (download) qs.set('download', '1');
+  return `/api/view-pdf?${qs.toString()}`;
+}
+
 const ALLOWED_DOC_TAGS = new Set([
   'div', 'p', 'br', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del',
   'sub', 'sup', 'font', 'mark', 'small',

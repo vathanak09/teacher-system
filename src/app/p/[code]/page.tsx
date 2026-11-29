@@ -1,10 +1,17 @@
 "use client";
 
-import { useEffect, useState, use } from 'react';
+import { useEffect, useRef, useState, use } from 'react';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import {
+  hasSavedPdfFiles,
+  hasSavedPrintPages,
+  normalizePostPdfFiles,
+} from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
+import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
+import { extractFormattedTextForPrint } from '@/utils/postRichTextExtractor';
 
 function getHtmlContent(content: string) {
   const fontInject = `<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@100;300;400;700;900&family=Suwannaphum:wght@100;300;400;700;900&family=Hanuman:wght@100;300;400;700;900&display=swap');</style>`;
@@ -29,6 +36,9 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
   const [userId, setUserId] = useState<string | null>(null);
   const [availableTags, setAvailableTags] = useState<any[]>([]);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [viewAsTextMode, setViewAsTextMode] = useState(false);
+  const [viewAsTextHtml, setViewAsTextHtml] = useState('');
+  const htmlIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   // Mobile Desktop View state
   const [isMobile, setIsMobile] = useState(false);
@@ -223,34 +233,78 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
               );
             })}
 
-            {hasSavedPrintPages(post) && (
-              <button
-                type="button"
-                onClick={() => setIsPrintModalOpen(true)}
-                className="btn"
-                style={{
-                  marginLeft: 'auto',
-                  padding: '0.35rem 0.75rem',
-                  background: '#4f46e5',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '8px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  fontSize: '0.82rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                <AppIcon name="printer" size={15} />
-                <span>ព្រីនឯកសារ ({post.printPages.length} ទំព័រ)</span>
-              </button>
-            )}
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              {Boolean(post.content && String(post.content).trim()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!viewAsTextMode) {
+                      const extracted = extractFormattedTextForPrint(
+                        post.content || '',
+                        post.editorMode,
+                        htmlIframeRef.current?.contentDocument || null
+                      );
+                      setViewAsTextHtml(extracted);
+                      setViewAsTextMode(true);
+                    } else {
+                      setViewAsTextMode(false);
+                    }
+                  }}
+                  className="btn"
+                  style={{
+                    padding: '0.35rem 0.72rem',
+                    background: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.12)',
+                    color: viewAsTextMode ? '#ffffff' : '#047857',
+                    borderWidth: '1px',
+                    borderStyle: 'solid',
+                    borderColor: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.35)',
+                    borderRadius: '8px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <AppIcon name="file-text" size={14} />
+                  <span>{viewAsTextMode ? 'ត្រឡប់ទម្រង់ដើម' : 'View as Text'}</span>
+                </button>
+              )}
+              {hasSavedPrintPages(post) && (
+                <button
+                  type="button"
+                  onClick={() => setIsPrintModalOpen(true)}
+                  className="btn"
+                  style={{
+                    padding: '0.35rem 0.75rem',
+                    background: '#4f46e5',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <AppIcon name="printer" size={15} />
+                  <span>ព្រីនឯកសារ ({post.printPages.length} ទំព័រ)</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
+        {/* Inline Web PDF Viewer */}
+        {hasSavedPdfFiles(post) && (
+          <PostPdfWebViewer pdfFiles={normalizePostPdfFiles(post.pdfFiles)} />
+        )}
+
         {/* Content */}
+        {(!hasSavedPdfFiles(post) || Boolean(post.content && String(post.content).replace(/<[^>]+>/g, '').trim())) && (
         <div 
           id="post-content-area" 
           className="post-content-container" 
@@ -274,6 +328,7 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             boxShadow: 'var(--shadow-sm)' 
           }}
         >
+          {!viewAsTextMode && (
           <div style={{ position: 'fixed', top: '1rem', right: '1rem', zIndex: 10000, display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '90%' }}>
             
             {desktopMode && (
@@ -337,6 +392,7 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
               </svg>
             </button>
           </div>
+          )}
 
           <div style={{
             width: desktopMode ? '820px' : '100%',
@@ -344,8 +400,14 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             minHeight: desktopMode ? `${100 / zoomLevel}vh` : 'auto',
             margin: '0 auto'
           } as React.CSSProperties}>
-            {post.editorMode === 'html' ? (
+            {viewAsTextMode ? (
+              <PostViewAsTextPanel
+                initialHtml={viewAsTextHtml}
+                onClose={() => setViewAsTextMode(false)}
+              />
+            ) : post.editorMode === 'html' ? (
               <iframe 
+                ref={htmlIframeRef}
                 srcDoc={getHtmlContent(post.content)}
                 style={{ width: '100%', minHeight: desktopMode ? `${100 / zoomLevel}vh` : '100vh', border: 'none', background: 'transparent' }} 
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
@@ -376,6 +438,7 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             )}
           </div>
         </div>
+        )}
 
         {hasSavedPrintPages(post) && (
           <LessonPrintPagesModal

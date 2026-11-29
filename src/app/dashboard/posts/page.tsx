@@ -7,7 +7,7 @@ import Papa from 'papaparse';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import { hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 export default function PostsManagementPage() {
@@ -349,6 +349,31 @@ export default function PostsManagementPage() {
                 <tr key={post.id + post.collectionName} onClick={() => openReadModal(post)} style={{ borderBottom: '1px solid var(--border-color)', transition: 'background 0.2s', cursor: 'pointer' }} className="hover-row">
                   <td style={tdStyle}>
                     <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                      {hasSavedPdfFiles(post) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openReadModal(post);
+                          }}
+                          className="btn"
+                          style={{
+                            padding: '0.3rem 0.5rem',
+                            background: 'rgba(220, 38, 38, 0.1)',
+                            color: '#dc2626',
+                            border: '1px solid rgba(220, 38, 38, 0.28)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.24rem',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                          }}
+                          title={`បើកមើលឯកសារ PDF (${post.pdfFiles.length})`}
+                        >
+                          <AppIcon name="file-text" size={14} />
+                          <span>{post.pdfFiles.length}</span>
+                        </button>
+                      )}
                       {hasSavedPrintPages(post) && (
                         <button
                           type="button"

@@ -40,6 +40,7 @@ import {
   getPageContentColumnsStyle,
   getPageInnerBorderProps,
 } from './PrintDocPageRenderer';
+import { sanitizePastedRichHtmlForPrintDoc } from '@/utils/postRichTextExtractor';
 import {
   ActiveTableContext,
   CalloutPreset,
@@ -840,37 +841,52 @@ export default function PrintDocEditor({
     [activePage, commitEditorHtml, handleRedo, handleUndo, onChange, syncSelectionContext]
   );
 
-  // Support pasting images directly from clipboard (Ctrl+V)
+  // Support pasting images directly AND rich formatted HTML (preserving Bold, Headings, Colors, Fonts, Tables)
   const handleEditorPaste = useCallback(
     async (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (!editorRef.current) return;
       const items = Array.from(e.clipboardData?.items || []);
       const imgItem = items.find((item) => item.type.startsWith('image/'));
-      if (!imgItem) return;
-      const file = imgItem.getAsFile();
-      if (!file || !editorRef.current) return;
+      if (imgItem) {
+        const file = imgItem.getAsFile();
+        if (!file) return;
+        e.preventDefault();
+        try {
+          setIsUploadingImage(true);
+          const url = await uploadImageFile(file, postCode);
+          if (imageInsertAsFloating && activePage) {
+            const created = createFloatingElement('image', activePage, { imageUrl: url });
+            updateActivePage({ floatingItems: [...(activePage.floatingItems || []), created] });
+            setSelectedFloatingId(created.id);
+          } else {
+            const imgHtml = `<img src="${url}" alt="Print Image" style="width: 55%; display: block; margin: 6pt auto; max-width: 100%; height: auto;" />`;
+            const pastedRange = insertHtmlAtCaret(editorRef.current, getPreferredSavedRange(), imgHtml);
+            rememberRange(pastedRange, true);
+            commitEditorHtml(true);
+          }
+        } catch (err) {
+          console.error('Failed to upload pasted image:', err);
+          alert('បរាជ័យក្នុងការបញ្ចូលរូបភាពពី Clipboard។ សូមសាកល្បងម្តងទៀត!');
+        } finally {
+          setIsUploadingImage(false);
+        }
+        return;
+      }
 
-      e.preventDefault();
-      try {
-        setIsUploadingImage(true);
-        const url = await uploadImageFile(file, postCode);
-        if (imageInsertAsFloating && activePage) {
-          const created = createFloatingElement('image', activePage, { imageUrl: url });
-          updateActivePage({ floatingItems: [...(activePage.floatingItems || []), created] });
-          setSelectedFloatingId(created.id);
-        } else {
-          const imgHtml = `<img src="${url}" alt="Print Image" style="width: 55%; display: block; margin: 6pt auto; max-width: 100%; height: auto;" />`;
-          const pastedRange = insertHtmlAtCaret(editorRef.current, getPreferredSavedRange(), imgHtml);
+      // Rich HTML paste (from "View as Text", Word, Google Docs) — cleanly preserve Bold, Headings, Colors, Fonts, Tables!
+      const rawHtml = e.clipboardData?.getData('text/html');
+      if (rawHtml && rawHtml.trim()) {
+        const cleaned = sanitizePastedRichHtmlForPrintDoc(rawHtml);
+        if (cleaned) {
+          e.preventDefault();
+          const pastedRange = insertHtmlAtCaret(editorRef.current, getPreferredSavedRange(), cleaned);
           rememberRange(pastedRange, true);
+          syncSelectionContext();
           commitEditorHtml(true);
         }
-      } catch (err) {
-        console.error('Failed to upload pasted image:', err);
-        alert('បរាជ័យក្នុងការបញ្ចូលរូបភាពពី Clipboard។ សូមសាកល្បងម្តងទៀត!');
-      } finally {
-        setIsUploadingImage(false);
       }
     },
-    [activePage, commitEditorHtml, getPreferredSavedRange, imageInsertAsFloating, postCode, rememberRange, updateActivePage]
+    [activePage, commitEditorHtml, getPreferredSavedRange, imageInsertAsFloating, postCode, rememberRange, syncSelectionContext, updateActivePage]
   );
 
   // Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super)

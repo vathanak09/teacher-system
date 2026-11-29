@@ -1,11 +1,18 @@
 "use client";
-import { useEffect, useState, use } from 'react';
+import { useEffect, useRef, useState, use } from 'react';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import { useRouter } from 'next/navigation';
 import 'react-quill-new/dist/quill.snow.css';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import {
+  hasSavedPdfFiles,
+  hasSavedPrintPages,
+  normalizePostPdfFiles,
+} from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
+import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
+import { extractFormattedTextForPrint } from '@/utils/postRichTextExtractor';
 
 function renderContentWithEmbeds(html: string, embeddedCodes?: string[]) {
   if (!html) return '';
@@ -44,6 +51,9 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
   const [userName, setUserName] = useState<string>('');
   const [availableTags, setAvailableTags] = useState<any[]>([]);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [viewAsTextMode, setViewAsTextMode] = useState(false);
+  const [viewAsTextHtml, setViewAsTextHtml] = useState('');
+  const htmlIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   // Mobile Desktop View state
   const [isMobile, setIsMobile] = useState(false);
@@ -257,6 +267,44 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           })}
 
           <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {Boolean(post.content && String(post.content).trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!viewAsTextMode) {
+                    const extracted = extractFormattedTextForPrint(
+                      post.content || '',
+                      post.editorMode,
+                      htmlIframeRef.current?.contentDocument || null
+                    );
+                    setViewAsTextHtml(extracted);
+                    setViewAsTextMode(true);
+                  } else {
+                    setViewAsTextMode(false);
+                  }
+                }}
+                className="btn"
+                style={{
+                  padding: '0.35rem 0.72rem',
+                  background: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.12)',
+                  color: viewAsTextMode ? '#ffffff' : '#047857',
+                  borderWidth: '1px',
+                  borderStyle: 'solid',
+                  borderColor: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.35)',
+                  borderRadius: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.32rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title="មើលជាអក្សរ រក្សា Format (Bold, Heading, ពណ៌, Font) ដើម្បីកែ ឬ Copy ដាក់ចូល Print Page"
+              >
+                <AppIcon name="file-text" size={14} />
+                <span>{viewAsTextMode ? 'ត្រឡប់ទម្រង់ដើម' : 'View as Text'}</span>
+              </button>
+            )}
             {hasSavedPrintPages(post) && (
               <button
                 type="button"
@@ -310,7 +358,13 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           </div>
         </div>      </div>
 
+      {/* Inline Web PDF Viewer (when PDF file(s) are uploaded to this post) */}
+      {hasSavedPdfFiles(post) && (
+        <PostPdfWebViewer pdfFiles={normalizePostPdfFiles(post.pdfFiles)} />
+      )}
+
       {/* Content */}
+      {(!hasSavedPdfFiles(post) || Boolean(post.content && String(post.content).replace(/<[^>]+>/g, '').trim())) && (
       <div 
         id="post-content-area" 
         className="glass-panel post-content-container" 
@@ -332,6 +386,7 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           background: 'var(--main-bg)' 
         }}
       >
+        {!viewAsTextMode && (
         <div style={{ position: 'fixed', top: '1rem', right: '1rem', zIndex: 10000, display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '90%' }}>
           
           {desktopMode && (
@@ -395,6 +450,7 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
             </svg>
           </button>
         </div>
+        )}
 
         <div style={{
           width: desktopMode ? '820px' : '100%',
@@ -402,8 +458,31 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           minHeight: desktopMode ? `${100 / zoomLevel}vh` : 'auto',
           margin: '0 auto'
         } as React.CSSProperties}>
-          {post.editorMode === 'html' ? (
+          {viewAsTextMode ? (
+            <PostViewAsTextPanel
+              initialHtml={viewAsTextHtml}
+              canSendToPrintPage={Boolean(
+                userRole === 'admin' ||
+                  (userName && post.author === userName) ||
+                  (userId && post.authorId === userId)
+              )}
+              onSendToPrintPage={(currentHtml) => {
+                if (typeof window !== 'undefined') {
+                  sessionStorage.setItem('bsis_pending_print_import_html', currentHtml);
+                }
+                router.push(
+                  `/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${encodeURIComponent(
+                    post.collectionName || 'lessons'
+                  )}&tab=print&importText=1&returnTo=${encodeURIComponent(
+                    `/dashboard/view/${post.postCode || post.id}`
+                  )}`
+                );
+              }}
+              onClose={() => setViewAsTextMode(false)}
+            />
+          ) : post.editorMode === 'html' ? (
             <iframe 
+              ref={htmlIframeRef}
               srcDoc={getHtmlContent(post.content)}
               style={{ width: '100%', minHeight: desktopMode ? `${100 / zoomLevel}vh` : '100vh', border: 'none', background: 'transparent' }} 
               sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
@@ -434,6 +513,7 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           )}
         </div>
       </div>
+      )}
 
       {hasSavedPrintPages(post) && (
         <LessonPrintPagesModal

@@ -10,8 +10,14 @@ import { AppIcon } from '@/components/AppIcons';
 import {
   LessonPrintPage,
   LessonPrintPreset,
+  PostPdfAttachment,
+  buildPdfViewProxyUrl,
+  createDefaultPrintPage,
+  generatePostPdfId,
+  normalizePostPdfFiles,
   normalizePrintPagesList,
   normalizePrintPresetsList,
+  serializePostPdfFilesForDb,
   serializePrintPagesForDb,
   serializePrintPresetsForDb,
   stripUndefinedDeep,
@@ -36,6 +42,7 @@ function LessonEditorPageInner() {
   const collectionParam = searchParams.get('collection');
   const categoryParam = searchParams.get('category');
   const tabParam = searchParams.get('tab');
+  const importTextParam = searchParams.get('importText');
   const returnTo = getSafeReturnPath(searchParams.get('returnTo'));
 
   const isEditMode = Boolean(editingIdParam);
@@ -79,6 +86,10 @@ function LessonEditorPageInner() {
   );
   const [printPages, setPrintPages] = useState<LessonPrintPage[]>([]);
   const [printPresets, setPrintPresets] = useState<LessonPrintPreset[]>([]);
+  const [pdfFiles, setPdfFiles] = useState<PostPdfAttachment[]>([]);
+  const [isUploadingPdf, setIsUploadingPdf] = useState(false);
+  const [pdfUrlInput, setPdfUrlInput] = useState('');
+  const [pdfNameInput, setPdfNameInput] = useState('');
   const [coverPhotoField, setCoverPhotoField] = useState('');
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [isUploadSuccess, setIsUploadSuccess] = useState(false);
@@ -87,6 +98,7 @@ function LessonEditorPageInner() {
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [showMetaSection, setShowMetaSection] = useState<boolean>(!isEditMode);
   const [showCoverSection, setShowCoverSection] = useState<boolean>(false);
+  const [showPdfSection, setShowPdfSection] = useState<boolean>(false);
   const [showTagsSection, setShowTagsSection] = useState<boolean>(false);
 
   const getService = (collName: PostCategory) =>
@@ -169,7 +181,24 @@ function LessonEditorPageInner() {
         setEditorMode(savedMode);
         setPrintPages(normalizedPrint);
         setPrintPresets(normalizePrintPresetsList(found.printPresets));
+        const normalizedPdfs = normalizePostPdfFiles(found.pdfFiles);
+        setPdfFiles(normalizedPdfs);
+        if (normalizedPdfs.length > 0) setShowPdfSection(true);
         setCoverPhotoField(found.coverPhoto || '');
+
+        // Handle 1-click formatted text import from "View as Text" -> Print Page
+        if (importTextParam === '1' && typeof window !== 'undefined') {
+          const pendingHtml = sessionStorage.getItem('bsis_pending_print_import_html');
+          if (pendingHtml && pendingHtml.trim()) {
+            sessionStorage.removeItem('bsis_pending_print_import_html');
+            const newPage = createDefaultPrintPage('a4', normalizedPrint.length + 1, pendingHtml);
+            newPage.title = `ខ្លឹមសារពីអត្ថបទ ${normalizedPrint.length + 1}`;
+            setPrintPages([...normalizedPrint, newPage]);
+            setEditorTab('print');
+            setStatusNotice('បាននាំចូលខ្លឹមសារទាំង Format ចូលក្នុងទំព័រ Print ថ្មីរួចរាល់!');
+            window.setTimeout(() => setStatusNotice(null), 3500);
+          }
+        }
 
         if (tabParam === 'print' || tabParam === 'html' || tabParam === 'word') {
           setEditorTab(tabParam);
@@ -188,7 +217,63 @@ function LessonEditorPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [editingIdParam, collectionParam, tabParam]);
+  }, [editingIdParam, collectionParam, tabParam, importTextParam]);
+
+  const handleUploadPdfFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setIsUploadingPdf(true);
+    try {
+      const { uploadPostPdfFile } = await import('@/services/db/StorageService');
+      const uploaded: PostPdfAttachment[] = [];
+      for (const file of Array.from(fileList)) {
+        if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+          alert(`ឯកសារ "${file.name}" មិនមែនជា PDF ទេ!`);
+          continue;
+        }
+        const res = await uploadPostPdfFile(file, file.name);
+        uploaded.push({
+          id: generatePostPdfId(),
+          name: res.fileName,
+          url: res.url,
+          ...(res.publicId ? { publicId: res.publicId } : {}),
+          sizeBytes: res.sizeBytes,
+          uploadedAt: Date.now(),
+        });
+      }
+      if (uploaded.length > 0) {
+        setPdfFiles((prev) => [...prev, ...uploaded]);
+        setShowPdfSection(true);
+        setStatusNotice(`បាន Upload ឯកសារ PDF ចំនួន ${uploaded.length} រួចរាល់!`);
+        window.setTimeout(() => setStatusNotice(null), 2800);
+      }
+    } catch (err: any) {
+      console.error('Upload PDF failed:', err);
+      alert(err?.message || 'បរាជ័យក្នុងការ Upload ឯកសារ PDF។ សូមសាកល្បងម្តងទៀត!');
+    } finally {
+      setIsUploadingPdf(false);
+    }
+  };
+
+  const handleAddPdfByUrl = () => {
+    const trimmedUrl = pdfUrlInput.trim();
+    if (!trimmedUrl) return;
+    if (!/^https?:\/\//i.test(trimmedUrl)) {
+      alert('សូមបញ្ចូល Link URL ដែលត្រឹមត្រូវ (ចាប់ផ្តើមដោយ https://)');
+      return;
+    }
+    const cleanName = pdfNameInput.trim() || `ឯកសារ PDF ${pdfFiles.length + 1}.pdf`;
+    setPdfFiles((prev) => [
+      ...prev,
+      {
+        id: generatePostPdfId(),
+        name: cleanName.toLowerCase().endsWith('.pdf') ? cleanName : `${cleanName}.pdf`,
+        url: trimmedUrl,
+        uploadedAt: Date.now(),
+      },
+    ]);
+    setPdfUrlInput('');
+    setPdfNameInput('');
+  };
 
   const handleCoverUpload = async (file: File) => {
     if (!file) return;
@@ -274,6 +359,7 @@ function LessonEditorPageInner() {
         coverPhoto: coverPhotoField,
         printPages: serializePrintPagesForDb(printPages),
         printPresets: serializePrintPresetsForDb(printPresets),
+        pdfFiles: serializePostPdfFilesForDb(pdfFiles),
       });
 
       if (editingIdParam) {
@@ -301,11 +387,12 @@ function LessonEditorPageInner() {
     }
   };
 
-  const anyOptionExpanded = showMetaSection || showCoverSection || showTagsSection;
+  const anyOptionExpanded = showMetaSection || showCoverSection || showPdfSection || showTagsSection;
   const toggleAllOptions = () => {
     const next = !anyOptionExpanded;
     setShowMetaSection(next);
     setShowCoverSection(next);
+    setShowPdfSection(next);
     setShowTagsSection(next);
   };
 
@@ -584,6 +671,20 @@ function LessonEditorPageInner() {
 
             <button
               type="button"
+              onClick={() => setShowPdfSection((v) => !v)}
+              style={pillBtnStyle(showPdfSection || pdfFiles.length > 0)}
+            >
+              <AppIcon name="file-text" size={13} style={{ color: pdfFiles.length > 0 ? '#dc2626' : undefined }} />
+              <span>ឯកសារ PDF ({pdfFiles.length})</span>
+              <AppIcon
+                name="chevron-down"
+                size={13}
+                style={{ transform: showPdfSection ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowTagsSection((v) => !v)}
               style={pillBtnStyle(showTagsSection)}
             >
@@ -756,6 +857,177 @@ function LessonEditorPageInner() {
                   ខ្នាតល្អបំផុត 16:9 ។ អាចទាញរូបទម្លាក់ ឬ Paste (Ctrl+V) ផ្ទាល់បាន។
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* OPTION 2.5: PDF Attachments Upload & Management (Viewable inline like Web) */}
+          {showPdfSection && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.7rem',
+                background: 'var(--bg-secondary)',
+                padding: '0.85rem',
+                borderRadius: '10px',
+                border: '1px solid var(--border-color)',
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700, fontSize: '0.86rem' }}>
+                  <AppIcon name="file-text" size={16} style={{ color: '#dc2626' }} />
+                  <span>ឯកសារ PDF ភ្ជាប់ក្នុងអត្ថបទ ({pdfFiles.length})</span>
+                </div>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    padding: '0.42rem 0.85rem',
+                    borderRadius: '8px',
+                    background: isUploadingPdf ? '#94a3b8' : '#dc2626',
+                    color: '#ffffff',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: isUploadingPdf ? 'wait' : 'pointer',
+                  }}
+                >
+                  <AppIcon name="upload" size={14} />
+                  <span>{isUploadingPdf ? 'កំពុង Upload PDF...' : 'Upload PDF ពីម៉ាស៊ីន'}</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    multiple
+                    disabled={isUploadingPdf}
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      handleUploadPdfFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              {/* Optional Paste PDF / Google Drive Link */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={pdfNameInput}
+                  onChange={(e) => setPdfNameInput(e.target.value)}
+                  placeholder="ឈ្មោះឯកសារ PDF..."
+                  style={{ flex: '1 1 160px', padding: '0.45rem 0.65rem', background: 'var(--main-bg)', fontSize: '0.82rem' }}
+                />
+                <input
+                  type="text"
+                  className="input-field"
+                  value={pdfUrlInput}
+                  onChange={(e) => setPdfUrlInput(e.target.value)}
+                  placeholder="ឬបិទភ្ជាប់ Link PDF / Google Drive..."
+                  style={{ flex: '2 1 220px', padding: '0.45rem 0.65rem', background: 'var(--main-bg)', fontSize: '0.82rem' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPdfByUrl}
+                  className="btn"
+                  style={{
+                    padding: '0.45rem 0.75rem',
+                    background: 'var(--main-bg)',
+                    border: '1px solid var(--border-color)',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  + បន្ថែម Link
+                </button>
+              </div>
+
+              {pdfFiles.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                  {pdfFiles.map((pdf, idx) => (
+                    <div
+                      key={pdf.id}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        padding: '0.45rem 0.65rem',
+                        borderRadius: '8px',
+                        background: 'var(--main-bg)',
+                        border: '1px solid var(--border-color)',
+                      }}
+                    >
+                      <AppIcon name="file-text" size={16} style={{ color: '#dc2626' }} />
+                      <input
+                        type="text"
+                        value={pdf.name}
+                        onChange={(e) =>
+                          setPdfFiles((prev) =>
+                            prev.map((p) => (p.id === pdf.id ? { ...p, name: e.target.value } : p))
+                          )
+                        }
+                        style={{
+                          flex: '1 1 180px',
+                          minWidth: 0,
+                          border: '1px solid var(--border-color)',
+                          borderRadius: '6px',
+                          padding: '0.25rem 0.45rem',
+                          background: 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                        }}
+                      />
+                      {pdf.sizeBytes ? (
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                          {(pdf.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                        </span>
+                      ) : null}
+                      <a
+                        href={buildPdfViewProxyUrl(pdf, false)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          padding: '0.28rem 0.55rem',
+                          borderRadius: '6px',
+                          background: 'rgba(79, 70, 229, 0.12)',
+                          color: '#4338ca',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          textDecoration: 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                        }}
+                      >
+                        <AppIcon name="eye" size={13} />
+                        <span>មើល</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setPdfFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        style={{
+                          padding: '0.28rem 0.45rem',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: 'rgba(239, 68, 68, 0.12)',
+                          color: '#dc2626',
+                          cursor: 'pointer',
+                        }}
+                        title="លុបឯកសារ PDF នេះ"
+                      >
+                        <AppIcon name="trash" size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                  គាំទ្រឯកសារ PDF (រហូតដល់ 15MB/ឯកសារ)។ ពេលអ្នកប្រើចុចបើកអត្ថបទនេះ នឹងអាចអាន PDF ផ្ទាល់ដូចគេហទំព័រ (Web) តែម្តង។
+                </div>
+              )}
             </div>
           )}
 
