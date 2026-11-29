@@ -66,18 +66,26 @@ export default function LessonPrintPagesModal({
   const [duplexFlipMode, setDuplexFlipMode] = useState<DuplexFlipMode>('long_edge');
   const [duplexSideFilter, setDuplexSideFilter] = useState<DuplexPrintFilter>('both');
 
-  // Saved multiple print presets & checkbox dropdown state
+  // Saved multiple print documents (presets) & top-bar dropdown checklist state
   const [savedPresets, setSavedPresets] = useState<LessonPrintPreset[]>([]);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
-  const [showPresetForm, setShowPresetForm] = useState<boolean>(false);
   const [presetNameInput, setPresetNameInput] = useState<string>('');
   const [presetSetAsDefault, setPresetSetAsDefault] = useState<boolean>(false);
   const [showPageCheckboxDropdown, setShowPageCheckboxDropdown] = useState<boolean>(false);
+  const [checklistPopoverPos, setChecklistPopoverPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const [presetSaveStatus, setPresetSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
   const previewAreaRef = useRef<HTMLDivElement | null>(null);
   const sheetsContainerRef = useRef<HTMLDivElement | null>(null);
-  const checkboxDropdownRef = useRef<HTMLDivElement | null>(null);
+  const checklistBtnRef = useRef<HTMLButtonElement | null>(null);
+  const saveBtnRef = useRef<HTMLButtonElement | null>(null);
+  const checklistPopoverRef = useRef<HTMLDivElement | null>(null);
+  const presetNameInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef<boolean>(false);
 
   const pages = useMemo(() => normalizePrintPagesList(rawPages), [rawPages]);
@@ -172,16 +180,50 @@ export default function LessonPrintPagesModal({
     [buildSmartDefaultSideMap]
   );
 
-  // Close original-pages checkbox dropdown when tapping outside
+  // Close original-pages dropdown checklist when tapping outside
   useEffect(() => {
     if (!showPageCheckboxDropdown) return;
     const onOutside = (e: Event) => {
       const target = e.target as Node | null;
-      if (target && checkboxDropdownRef.current?.contains(target)) return;
+      if (!target) return;
+      if (checklistPopoverRef.current?.contains(target)) return;
+      if (checklistBtnRef.current?.contains(target)) return;
+      if (saveBtnRef.current?.contains(target)) return;
       setShowPageCheckboxDropdown(false);
     };
     document.addEventListener('pointerdown', onOutside);
     return () => document.removeEventListener('pointerdown', onOutside);
+  }, [showPageCheckboxDropdown]);
+
+  // Compute viewport-safe position for the top-bar Dropdown Checklist popover (never clipped on mobile/desktop)
+  useEffect(() => {
+    if (!showPageCheckboxDropdown || typeof window === 'undefined') {
+      setChecklistPopoverPos(null);
+      return;
+    }
+    const updatePos = () => {
+      const anchor = checklistBtnRef.current || saveBtnRef.current;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(360, vw - 16);
+      if (!anchor) {
+        setChecklistPopoverPos({
+          top: 64,
+          left: Math.max(8, Math.round((vw - width) / 2)),
+          width,
+          maxHeight: Math.max(240, vh - 80),
+        });
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      const top = Math.min(rect.bottom + 6, vh - 260);
+      const left = Math.max(8, Math.min(rect.left, vw - width - 8));
+      const maxHeight = Math.max(240, vh - top - 12);
+      setChecklistPopoverPos({ top, left, width, maxHeight });
+    };
+    updatePos();
+    window.addEventListener('resize', updatePos);
+    return () => window.removeEventListener('resize', updatePos);
   }, [showPageCheckboxDropdown]);
 
   // Initialize selection, load saved presets (auto-applying Default preset if set), and responsive sidebar
@@ -214,7 +256,6 @@ export default function LessonPrintPagesModal({
       } else {
         applyDefaultAllPages(pages);
       }
-      setShowPresetForm(false);
       if (typeof window !== 'undefined') {
         const compact = window.innerWidth < 860;
         setIsCompactViewport(compact);
@@ -521,7 +562,7 @@ export default function LessonPrintPagesModal({
 
       setActivePresetId(targetId);
       setPresetNameInput(nextPreset.name);
-      setShowPresetForm(false);
+      setShowPageCheckboxDropdown(false);
       await persistPresets(nextList);
     },
     [
@@ -682,46 +723,95 @@ export default function LessonPrintPagesModal({
 
         {/* Action Buttons */}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.38rem' }}>
-          {savedPresets.length > 0 && (
-            <select
-              aria-label="ជ្រើសគំរូ Print ដែលបានរក្សាទុក"
-              value={activePresetId || '__all__'}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (val === '__all__') {
-                  applyDefaultAllPages(pages);
-                  return;
+          {/* DROPDOWN CHECKLIST OF ORIGINAL PAGES */}
+          <button
+            ref={checklistBtnRef}
+            type="button"
+            onClick={() => {
+              setShowPageCheckboxDropdown((v) => {
+                const next = !v;
+                if (next && !presetNameInput.trim()) {
+                  setPresetNameInput(`ឯកសារ Print ${savedPresets.length + 1}`);
                 }
-                const found = savedPresets.find((pr) => pr.id === val);
-                if (found) applyPresetToState(found, pages);
-              }}
+                return next;
+              });
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.32rem',
+              padding: '0.38rem 0.65rem',
+              borderRadius: '8px',
+              borderWidth: '1px',
+              borderStyle: 'solid',
+              borderColor: showPageCheckboxDropdown ? '#818cf8' : 'rgba(148, 163, 184, 0.4)',
+              background: showPageCheckboxDropdown ? 'rgba(99, 102, 241, 0.3)' : '#0f172a',
+              color: '#f8fafc',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+            title="ជ្រើសទំព័រដើមពី Dropdown Checklist ដើម្បី Save ទុកឯកសារ Print"
+          >
+            <AppIcon name="clipboard-check" size={14} style={{ color: '#a5b4fc' }} />
+            <span>ទំព័រដើម ({checkedOriginalPageIds.length}/{pages.length})</span>
+            <AppIcon
+              name="chevron-down"
+              size={13}
               style={{
-                height: '32px',
-                maxWidth: isCompactViewport ? '165px' : '220px',
-                padding: '0 0.5rem',
-                borderRadius: '8px',
-                borderWidth: '1px',
-                borderStyle: 'solid',
-                borderColor: activePresetId ? '#818cf8' : 'rgba(148, 163, 184, 0.35)',
-                background: activePresetId ? 'rgba(99, 102, 241, 0.25)' : '#0f172a',
-                color: '#f8fafc',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                cursor: 'pointer',
+                transform: showPageCheckboxDropdown ? 'rotate(180deg)' : 'none',
+                transition: 'transform 0.15s',
+                color: '#94a3b8',
               }}
-              title="ជ្រើសគំរូ Print ដែលបានរក្សាទុក ដើម្បីព្រីនភ្លាម"
-            >
-              <option value="__all__" style={{ background: '#0f172a', color: '#f8fafc' }}>
-                គំរូដើមទាំងអស់ ({pages.length} ទំព័រ)
-              </option>
-              {savedPresets.map((pr) => (
-                <option key={pr.id} value={pr.id} style={{ background: '#0f172a', color: '#f8fafc' }}>
-                  {pr.isDefault ? '[លំនាំដើម] ' : ''}
-                  {pr.name} ({pr.selectedPageIds.length} ទំព័រ)
-                </option>
-              ))}
-            </select>
-          )}
+            />
+          </button>
+
+          {/* DIRECT SAVE PRINT DOCUMENT BUTTON */}
+          <button
+            ref={saveBtnRef}
+            type="button"
+            disabled={pages.length === 0 || presetSaveStatus === 'saving'}
+            onClick={() => {
+              if (!presetNameInput.trim()) {
+                setPresetNameInput(`ឯកសារ Print ${savedPresets.length + 1}`);
+              }
+              setShowPageCheckboxDropdown(true);
+              window.setTimeout(() => {
+                presetNameInputRef.current?.focus();
+                presetNameInputRef.current?.select();
+              }, 60);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.32rem',
+              padding: '0.38rem 0.7rem',
+              borderRadius: '8px',
+              border: 'none',
+              background:
+                presetSaveStatus === 'saved'
+                  ? '#10b981'
+                  : presetSaveStatus === 'error'
+                  ? '#ef4444'
+                  : 'linear-gradient(135deg, #059669, #047857)',
+              color: '#ffffff',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+              cursor: pages.length === 0 ? 'not-allowed' : 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+            title="Save ទុកឯកសារ Print ដែលបានជ្រើសពីទំព័រដើម ដើម្បីចូលមកព្រីនភ្លាមលើកក្រោយ"
+          >
+            <AppIcon name={presetSaveStatus === 'saved' ? 'check' : 'plus'} size={14} />
+            <span>
+              {presetSaveStatus === 'saving'
+                ? 'កំពុង Save...'
+                : presetSaveStatus === 'saved'
+                ? 'បាន Save ទុក!'
+                : 'Save ឯកសារ Print'}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -742,10 +832,10 @@ export default function LessonPrintPagesModal({
               cursor: 'pointer',
               whiteSpace: 'nowrap',
             }}
-            title="បង្ហាញ ឬលាក់ជម្រើសតម្រៀប A4 និងបញ្ជីទំព័រ"
+            title="បង្ហាញ ឬលាក់ជម្រើសតម្រៀប A4 និង Print ត្រឡប់ ២ មុខ"
           >
             <AppIcon name="sliders" size={14} />
-            <span>{showControlsPanel ? 'លាក់ជម្រើស' : `ជម្រើស (${pages.length})`}</span>
+            <span>{showControlsPanel ? 'លាក់ជម្រើស' : 'ជម្រើស'}</span>
           </button>
 
           <PrintExportControls
@@ -822,6 +912,547 @@ export default function LessonPrintPagesModal({
         </div>
       </div>
 
+      {/* SAVED PRINT DOCUMENTS BAR (.no-print — Always visible on Mobile & Desktop for 1-click Print) */}
+      <div
+        className="no-print"
+        style={{
+          background: '#0f172a',
+          borderBottom: '1px solid rgba(148, 163, 184, 0.2)',
+          padding: isCompactViewport ? '0.42rem 0.65rem' : '0.45rem 1rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.42rem',
+          overflowX: 'auto',
+          flexShrink: 0,
+        }}
+      >
+        <span
+          style={{
+            fontSize: '0.73rem',
+            fontWeight: 700,
+            color: '#94a3b8',
+            whiteSpace: 'nowrap',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.28rem',
+            flexShrink: 0,
+          }}
+        >
+          <AppIcon name="layers" size={13} style={{ color: '#818cf8' }} />
+          <span>ឯកសារ Print ({savedPresets.length}):</span>
+        </span>
+
+        {/* All original pages reset pill */}
+        <button
+          type="button"
+          onClick={() => applyDefaultAllPages(pages)}
+          style={{
+            padding: '0.26rem 0.58rem',
+            borderRadius: '999px',
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: !activePresetId ? '#818cf8' : 'rgba(148, 163, 184, 0.28)',
+            background: !activePresetId ? 'rgba(99, 102, 241, 0.28)' : 'rgba(255,255,255,0.05)',
+            color: !activePresetId ? '#ffffff' : '#cbd5e1',
+            fontSize: '0.73rem',
+            fontWeight: 700,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+        >
+          ទំព័រដើមទាំងអស់ ({pages.length})
+        </button>
+
+        {/* Saved Print Document Tabs */}
+        {savedPresets.map((pr) => {
+          const isActive = activePresetId === pr.id;
+          const totalCopies = pr.selectedPageIds.reduce(
+            (sum, id) => sum + (pr.copiesMap[id] || 1),
+            0
+          );
+          return (
+            <div
+              key={pr.id}
+              onClick={() => applyPresetToState(pr, pages)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.32rem',
+                padding: '0.2rem 0.32rem 0.2rem 0.55rem',
+                borderRadius: '999px',
+                borderWidth: '1px',
+                borderStyle: 'solid',
+                borderColor: isActive ? '#34d399' : 'rgba(148, 163, 184, 0.28)',
+                background: isActive ? 'rgba(16, 185, 129, 0.22)' : 'rgba(30, 41, 59, 0.9)',
+                color: '#f8fafc',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+              title={`${pr.name} — ${pr.selectedPageIds.length} ទំព័រ (×${totalCopies})`}
+            >
+              {pr.isDefault && (
+                <AppIcon name="star" size={11} style={{ color: '#fbbf24' }} />
+              )}
+              <span style={{ fontSize: '0.73rem', fontWeight: 700, maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {pr.name}
+              </span>
+              <span
+                style={{
+                  fontSize: '0.65rem',
+                  fontWeight: 700,
+                  padding: '0.06rem 0.32rem',
+                  borderRadius: '999px',
+                  background: 'rgba(15, 23, 42, 0.65)',
+                  color: '#cbd5e1',
+                }}
+              >
+                {pr.selectedPageIds.length}ទំ·×{totalCopies}{pr.duplexEnabled ? '·2មុខ' : ''}
+              </span>
+              <div
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.16rem' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleQuickPrintPreset(pr)}
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '999px',
+                    border: 'none',
+                    background: '#4f46e5',
+                    color: '#ffffff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                  title="ព្រីនឯកសារនេះភ្លាម"
+                >
+                  <AppIcon name="printer" size={11} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleDefaultPreset(pr.id)}
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '999px',
+                    border: 'none',
+                    background: pr.isDefault ? 'rgba(251, 191, 36, 0.2)' : 'transparent',
+                    color: pr.isDefault ? '#fbbf24' : '#94a3b8',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                  title={pr.isDefault ? 'ដកចេញពីលំនាំដើម' : 'កំណត់ជាលំនាំដើម (ចូលមកផ្ទុកភ្លាម)'}
+                >
+                  <AppIcon name="star" size={11} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeletePreset(pr.id)}
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '999px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#f87171',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                  title="លុបឯកសារ Print នេះ"
+                >
+                  <AppIcon name="x" size={11} />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {savedPresets.length === 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!presetNameInput.trim()) {
+                setPresetNameInput('ឯកសារ Print 1');
+              }
+              setShowPageCheckboxDropdown(true);
+              window.setTimeout(() => presetNameInputRef.current?.focus(), 60);
+            }}
+            style={{
+              padding: '0.24rem 0.55rem',
+              borderRadius: '999px',
+              borderWidth: '1px',
+              borderStyle: 'dashed',
+              borderColor: 'rgba(52, 211, 153, 0.6)',
+              background: 'rgba(16, 185, 129, 0.12)',
+              color: '#6ee7b7',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            + ជ្រើសទំព័រដើមពី Checklist ហើយ Save ទុកឯកសារ Print
+          </button>
+        )}
+      </div>
+
+      {/* FLOATING VIEWPORT-SAFE DROPDOWN CHECKLIST + SAVE PRINT DOCUMENT POPOVER (.no-print) */}
+      {showPageCheckboxDropdown && checklistPopoverPos && (
+        <div
+          ref={checklistPopoverRef}
+          className="no-print"
+          style={{
+            position: 'fixed',
+            top: `${checklistPopoverPos.top}px`,
+            left: `${checklistPopoverPos.left}px`,
+            width: `${checklistPopoverPos.width}px`,
+            maxHeight: `${checklistPopoverPos.maxHeight}px`,
+            zIndex: 10090,
+            background: '#0f172a',
+            borderWidth: '1.5px',
+            borderStyle: 'solid',
+            borderColor: '#6366f1',
+            borderRadius: '12px',
+            boxShadow: '0 20px 48px rgba(0, 0, 0, 0.62)',
+            color: '#f8fafc',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          {/* Checklist Header */}
+          <div
+            style={{
+              padding: '0.6rem 0.75rem',
+              background: '#1e293b',
+              borderBottom: '1px solid rgba(148, 163, 184, 0.22)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.4rem',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#f8fafc', display: 'inline-flex', alignItems: 'center', gap: '0.32rem' }}>
+              <AppIcon name="clipboard-check" size={14} style={{ color: '#a5b4fc' }} />
+              <span>ជ្រើសទំព័រដើម ({checkedOriginalPageIds.length}/{pages.length})</span>
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <button
+                type="button"
+                onClick={() => handleToggleAll(true)}
+                style={{ background: 'transparent', border: 'none', color: '#818cf8', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+              >
+                ជ្រើសទាំងអស់
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleAll(false)}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+              >
+                ដកទាំងអស់
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPageCheckboxDropdown(false)}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'inline-flex', padding: '2px' }}
+                title="បិទ"
+              >
+                <AppIcon name="x" size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable Original Pages Checklist */}
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              padding: '0.5rem 0.6rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.32rem',
+            }}
+          >
+            {pages.map((pg, idx) => {
+              const isChecked = checkedOriginalPageIds.includes(pg.id);
+              const meta = PRINT_TEMPLATE_MAP[pg.template] || PRINT_TEMPLATE_MAP.a4;
+              const isNested = Boolean(pg.parentPageId);
+              const copies = copiesMap[pg.id] || 1;
+              const sideChoice = pageSideMap[pg.id] || 'front';
+
+              return (
+                <div
+                  key={pg.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    padding: '0.38rem 0.48rem',
+                    paddingLeft: isNested ? '1.25rem' : '0.48rem',
+                    borderRadius: '8px',
+                    borderWidth: '1px',
+                    borderStyle: 'solid',
+                    borderColor: isChecked
+                      ? 'rgba(129, 140, 248, 0.45)'
+                      : 'rgba(148, 163, 184, 0.16)',
+                    background: isChecked
+                      ? 'rgba(99, 102, 241, 0.18)'
+                      : 'rgba(255, 255, 255, 0.03)',
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      flex: 1,
+                      minWidth: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={(e) => handleToggleOriginalPageCheck(pg.id, e.target.checked)}
+                      style={{ cursor: 'pointer', flexShrink: 0, width: '15px', height: '15px' }}
+                    />
+                    <span
+                      style={{
+                        flex: 1,
+                        fontSize: '0.76rem',
+                        fontWeight: isChecked ? 700 : 500,
+                        color: isChecked ? '#f8fafc' : '#94a3b8',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={pg.title}
+                    >
+                      {isNested ? '↳ ' : `${idx + 1}. `}{pg.title}
+                    </span>
+                  </label>
+
+                  <span
+                    style={{
+                      fontSize: '0.64rem',
+                      fontWeight: 700,
+                      padding: '0.1rem 0.34rem',
+                      borderRadius: '4px',
+                      background: 'rgba(148, 163, 184, 0.2)',
+                      color: '#cbd5e1',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {meta.shortLabel}
+                  </span>
+
+                  {isChecked && duplexEnabled && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPageSideMap((prev) => ({
+                          ...prev,
+                          [pg.id]: sideChoice === 'back' ? 'front' : 'back',
+                        }))
+                      }
+                      style={{
+                        padding: '0.12rem 0.34rem',
+                        borderRadius: '4px',
+                        border: 'none',
+                        background: sideChoice === 'back' ? '#d97706' : '#4f46e5',
+                        color: '#ffffff',
+                        fontSize: '0.64rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                      title="ចុចប្តូរខាងមុខ / ខាងក្រោយ"
+                    >
+                      {sideChoice === 'back' ? 'ក្រោយ' : 'មុខ'}
+                    </button>
+                  )}
+
+                  {isChecked && layoutMode === 'a4_tiled' && (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => setPageCopies(pg.id, copies - 1)}
+                        style={{
+                          width: '20px',
+                          height: '20px',
+                          borderRadius: '4px',
+                          borderWidth: '1px',
+                          borderStyle: 'solid',
+                          borderColor: 'rgba(148,163,184,0.35)',
+                          background: '#1e293b',
+                          color: '#f8fafc',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      >
+                        −
+                      </button>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 800, minWidth: '22px', textAlign: 'center', color: '#e2e8f0' }}>
+                        ×{copies}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPageCopies(pg.id, copies + 1)}
+                        style={{
+                          width: '20px',
+                          height: '20px',
+                          borderRadius: '4px',
+                          borderWidth: '1px',
+                          borderStyle: 'solid',
+                          borderColor: 'rgba(148,163,184,0.35)',
+                          background: '#1e293b',
+                          color: '#f8fafc',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* INTEGRATED SAVE PRINT DOCUMENT FOOTER INSIDE THE DROPDOWN CHECKLIST */}
+          <div
+            style={{
+              padding: '0.65rem 0.75rem',
+              background: '#1e293b',
+              borderTop: '1px solid rgba(148, 163, 184, 0.25)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#a5b4fc' }}>
+              Save ទុកឯកសារ Print ពីទំព័រដែលបានធីកខាងលើ៖
+            </div>
+            <input
+              ref={presetNameInputRef}
+              type="text"
+              value={presetNameInput}
+              onChange={(e) => setPresetNameInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && checkedOriginalPageIds.length > 0 && presetSaveStatus !== 'saving') {
+                  e.preventDefault();
+                  handleSavePreset('new');
+                }
+              }}
+              placeholder={`ឈ្មោះឯកសារ Print (ឧ. ឯកសារ Print ${savedPresets.length + 1})...`}
+              style={{
+                width: '100%',
+                padding: '0.42rem 0.55rem',
+                borderRadius: '7px',
+                borderWidth: '1px',
+                borderStyle: 'solid',
+                borderColor: 'rgba(148, 163, 184, 0.4)',
+                background: '#0f172a',
+                color: '#f8fafc',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+              }}
+            />
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.72rem',
+                color: '#cbd5e1',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={presetSetAsDefault}
+                onChange={(e) => setPresetSetAsDefault(e.target.checked)}
+              />
+              <span>កំណត់ជាលំនាំដើម (ចូលទំព័រ Print ភ្លាមផ្ទុកឯកសារនេះ)</span>
+            </label>
+            <div style={{ display: 'flex', gap: '0.38rem' }}>
+              <button
+                type="button"
+                disabled={checkedOriginalPageIds.length === 0 || presetSaveStatus === 'saving'}
+                onClick={() => handleSavePreset('new')}
+                style={{
+                  flex: 1,
+                  padding: '0.44rem 0.65rem',
+                  borderRadius: '7px',
+                  border: 'none',
+                  background:
+                    checkedOriginalPageIds.length === 0
+                      ? '#475569'
+                      : 'linear-gradient(135deg, #059669, #047857)',
+                  color: '#ffffff',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  cursor: checkedOriginalPageIds.length === 0 ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.32rem',
+                }}
+              >
+                <AppIcon name="check" size={14} />
+                <span>
+                  {presetSaveStatus === 'saving'
+                    ? 'កំពុង Save...'
+                    : 'Save ទុកឯកសារ Print'}
+                </span>
+              </button>
+              {activePresetId && (
+                <button
+                  type="button"
+                  disabled={checkedOriginalPageIds.length === 0 || presetSaveStatus === 'saving'}
+                  onClick={() => handleSavePreset('update')}
+                  style={{
+                    padding: '0.44rem 0.6rem',
+                    borderRadius: '7px',
+                    borderWidth: '1px',
+                    borderStyle: 'solid',
+                    borderColor: '#818cf8',
+                    background: 'rgba(99, 102, 241, 0.22)',
+                    color: '#e0e7ff',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    cursor: checkedOriginalPageIds.length === 0 ? 'not-allowed' : 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title="រក្សាទុកជំនួសឯកសារ Print ដែលកំពុងបើក"
+                >
+                  កែជំនួស
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MAIN CONTENT: Responsive Collapsible Sidebar/Drawer (.no-print) + Printable Sheets Area */}
       <div
         style={{
@@ -837,8 +1468,8 @@ export default function LessonPrintPagesModal({
         <aside
           className="no-print"
           style={{
-            width: isCompactViewport ? '100%' : '320px',
-            maxHeight: isCompactViewport ? '48vh' : 'none',
+            width: isCompactViewport ? '100%' : '305px',
+            maxHeight: isCompactViewport ? '46vh' : 'none',
             flexShrink: 0,
             background: '#111827',
             borderRight: isCompactViewport ? 'none' : '1px solid rgba(148, 163, 184, 0.2)',
@@ -851,466 +1482,6 @@ export default function LessonPrintPagesModal({
             gap: '0.75rem',
           }}
         >
-          {/* SAVED PRINT PRESETS & CHECKBOX DROPDOWN (Save multiple ready-to-print presets) */}
-          <div
-            style={{
-              padding: '0.65rem 0.7rem',
-              borderRadius: '10px',
-              background: 'rgba(99, 102, 241, 0.1)',
-              borderWidth: '1px',
-              borderStyle: 'solid',
-              borderColor: 'rgba(129, 140, 248, 0.35)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.5rem',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.77rem', fontWeight: 800, color: '#e0e7ff', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                <AppIcon name="layers" size={14} style={{ color: '#a5b4fc' }} />
-                <span>គំរូ Print ({savedPresets.length})</span>
-              </span>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                {presetSaveStatus === 'saved' && (
-                  <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#34d399' }}>
-                    បានរក្សាទុក!
-                  </span>
-                )}
-                {presetSaveStatus === 'error' && (
-                  <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#f87171' }}>
-                    បរាជ័យ
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPresetForm((v) => {
-                      const next = !v;
-                      if (next && !presetNameInput.trim()) {
-                        setPresetNameInput(`គំរូ Print ${savedPresets.length + 1}`);
-                      }
-                      return next;
-                    });
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.22rem',
-                    padding: '0.22rem 0.5rem',
-                    borderRadius: '6px',
-                    borderWidth: '1px',
-                    borderStyle: 'solid',
-                    borderColor: showPresetForm ? '#818cf8' : 'rgba(129, 140, 248, 0.45)',
-                    background: showPresetForm ? '#4f46e5' : 'rgba(99, 102, 241, 0.22)',
-                    color: '#ffffff',
-                    fontSize: '0.7rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  <AppIcon name="plus" size={12} />
-                  <span>{showPresetForm ? 'បិទ' : 'រក្សាទុកគំរូ'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* CHECKBOX DROPDOWN TO PICK ORIGINAL PAGES FOR PRINTING / SAVING PRESET */}
-            <div ref={checkboxDropdownRef} style={{ position: 'relative' }}>
-              <button
-                type="button"
-                onClick={() => setShowPageCheckboxDropdown((v) => !v)}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.4rem',
-                  padding: '0.42rem 0.55rem',
-                  borderRadius: '7px',
-                  borderWidth: '1px',
-                  borderStyle: 'solid',
-                  borderColor: showPageCheckboxDropdown ? '#818cf8' : 'rgba(148, 163, 184, 0.35)',
-                  background: '#1e293b',
-                  color: '#f8fafc',
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  ជ្រើសគំរូដើម៖ {checkedOriginalPageIds.length}/{pages.length} ទំព័រ
-                </span>
-                <AppIcon
-                  name="chevron-down"
-                  size={14}
-                  style={{
-                    transform: showPageCheckboxDropdown ? 'rotate(180deg)' : 'none',
-                    transition: 'transform 0.15s',
-                    color: '#94a3b8',
-                  }}
-                />
-              </button>
-
-              {showPageCheckboxDropdown && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 4px)',
-                    left: 0,
-                    right: 0,
-                    zIndex: 60,
-                    background: '#0f172a',
-                    borderWidth: '1px',
-                    borderStyle: 'solid',
-                    borderColor: 'rgba(129, 140, 248, 0.5)',
-                    borderRadius: '8px',
-                    boxShadow: '0 14px 32px rgba(0, 0, 0, 0.5)',
-                    padding: '0.45rem',
-                    maxHeight: '230px',
-                    overflowY: 'auto',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.3rem',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      paddingBottom: '0.3rem',
-                      borderBottom: '1px solid rgba(148, 163, 184, 0.2)',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleToggleAll(true)}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: '#818cf8',
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        padding: '0.1rem 0.2rem',
-                      }}
-                    >
-                      ជ្រើសទាំងអស់
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleAll(false)}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: '#94a3b8',
-                        fontSize: '0.7rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        padding: '0.1rem 0.2rem',
-                      }}
-                    >
-                      ដកទាំងអស់
-                    </button>
-                  </div>
-
-                  {pages.map((pg, idx) => {
-                    const isChecked = checkedOriginalPageIds.includes(pg.id);
-                    const meta = PRINT_TEMPLATE_MAP[pg.template] || PRINT_TEMPLATE_MAP.a4;
-                    const isNested = Boolean(pg.parentPageId);
-                    const copies = copiesMap[pg.id] || 1;
-                    return (
-                      <label
-                        key={pg.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.42rem',
-                          padding: '0.32rem 0.4rem',
-                          paddingLeft: isNested ? '1.1rem' : '0.4rem',
-                          borderRadius: '6px',
-                          background: isChecked ? 'rgba(99, 102, 241, 0.18)' : 'transparent',
-                          cursor: 'pointer',
-                          fontSize: '0.73rem',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(e) => handleToggleOriginalPageCheck(pg.id, e.target.checked)}
-                          style={{ cursor: 'pointer', flexShrink: 0 }}
-                        />
-                        <span
-                          style={{
-                            flex: 1,
-                            color: isChecked ? '#f8fafc' : '#94a3b8',
-                            fontWeight: isChecked ? 700 : 500,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          title={pg.title}
-                        >
-                          {isNested ? '↳ ' : `${idx + 1}. `}{pg.title}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '0.64rem',
-                            fontWeight: 700,
-                            padding: '0.08rem 0.3rem',
-                            borderRadius: '4px',
-                            background: 'rgba(148, 163, 184, 0.2)',
-                            color: '#cbd5e1',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {meta.shortLabel}{copies > 1 ? ` ×${copies}` : ''}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* SAVE / UPDATE PRESET FORM */}
-            {showPresetForm && (
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.42rem',
-                  paddingTop: '0.4rem',
-                  borderTop: '1px solid rgba(129, 140, 248, 0.25)',
-                }}
-              >
-                <input
-                  type="text"
-                  value={presetNameInput}
-                  onChange={(e) => setPresetNameInput(e.target.value)}
-                  placeholder="ឈ្មោះគំរូ Print (ឧ. ព្រីនកាត 6 ផ្ទាំង/A4)..."
-                  style={{
-                    width: '100%',
-                    padding: '0.38rem 0.5rem',
-                    borderRadius: '6px',
-                    borderWidth: '1px',
-                    borderStyle: 'solid',
-                    borderColor: 'rgba(148, 163, 184, 0.35)',
-                    background: '#0f172a',
-                    color: '#f8fafc',
-                    fontSize: '0.74rem',
-                    fontWeight: 600,
-                  }}
-                />
-
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.38rem',
-                    fontSize: '0.71rem',
-                    color: '#cbd5e1',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={presetSetAsDefault}
-                    onChange={(e) => setPresetSetAsDefault(e.target.checked)}
-                  />
-                  <span>កំណត់ជាលំនាំដើម (ចូល Print ភ្លាមផ្ទុកគំរូនេះ)</span>
-                </label>
-
-                <div style={{ display: 'flex', gap: '0.32rem' }}>
-                  <button
-                    type="button"
-                    disabled={checkedOriginalPageIds.length === 0 || presetSaveStatus === 'saving'}
-                    onClick={() => handleSavePreset('new')}
-                    style={{
-                      flex: 1,
-                      padding: '0.38rem 0.5rem',
-                      borderRadius: '6px',
-                      border: 'none',
-                      background:
-                        checkedOriginalPageIds.length === 0 ? '#475569' : '#4f46e5',
-                      color: '#ffffff',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      cursor: checkedOriginalPageIds.length === 0 ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    {presetSaveStatus === 'saving' ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកគំរូថ្មី'}
-                  </button>
-                  {activePresetId && (
-                    <button
-                      type="button"
-                      disabled={checkedOriginalPageIds.length === 0 || presetSaveStatus === 'saving'}
-                      onClick={() => handleSavePreset('update')}
-                      style={{
-                        padding: '0.38rem 0.52rem',
-                        borderRadius: '6px',
-                        borderWidth: '1px',
-                        borderStyle: 'solid',
-                        borderColor: '#34d399',
-                        background: 'rgba(16, 185, 129, 0.18)',
-                        color: '#6ee7b7',
-                        fontSize: '0.71rem',
-                        fontWeight: 700,
-                        cursor: checkedOriginalPageIds.length === 0 ? 'not-allowed' : 'pointer',
-                        whiteSpace: 'nowrap',
-                      }}
-                      title="ធ្វើបច្ចុប្បន្នភាពគំរូដែលកំពុងជ្រើស"
-                    >
-                      រក្សាជំនួស
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* SAVED PRESETS QUICK LIST */}
-            {savedPresets.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
-                {savedPresets.map((pr) => {
-                  const isActive = activePresetId === pr.id;
-                  const totalCopies = pr.selectedPageIds.reduce(
-                    (sum, id) => sum + (pr.copiesMap[id] || 1),
-                    0
-                  );
-                  return (
-                    <div
-                      key={pr.id}
-                      onClick={() => applyPresetToState(pr, pages)}
-                      style={{
-                        padding: '0.42rem 0.5rem',
-                        borderRadius: '7px',
-                        borderWidth: '1px',
-                        borderStyle: 'solid',
-                        borderColor: isActive
-                          ? '#818cf8'
-                          : 'rgba(148, 163, 184, 0.22)',
-                        background: isActive
-                          ? 'rgba(99, 102, 241, 0.28)'
-                          : 'rgba(15, 23, 42, 0.65)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.35rem',
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
-                          style={{
-                            fontSize: '0.74rem',
-                            fontWeight: 700,
-                            color: '#f8fafc',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.28rem',
-                          }}
-                          title={pr.name}
-                        >
-                          {pr.isDefault && (
-                            <AppIcon name="star" size={11} style={{ color: '#fbbf24' }} />
-                          )}
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {pr.name}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '0.65rem', color: '#94a3b8' }}>
-                          {pr.selectedPageIds.length} ទំព័រ · ×{totalCopies}
-                          {pr.duplexEnabled ? ' · ២ មុខ' : ''}
-                          {pr.layoutMode === 'single_original' ? ' · ទំហំដើម' : ' · A4'}
-                        </div>
-                      </div>
-
-                      <div
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', flexShrink: 0 }}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleQuickPrintPreset(pr)}
-                          style={{
-                            width: '24px',
-                            height: '24px',
-                            borderRadius: '5px',
-                            border: 'none',
-                            background: '#4f46e5',
-                            color: '#ffffff',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                          }}
-                          title="ផ្ទុកគំរូនេះ និងព្រីនភ្លាម"
-                        >
-                          <AppIcon name="printer" size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleDefaultPreset(pr.id)}
-                          style={{
-                            width: '24px',
-                            height: '24px',
-                            borderRadius: '5px',
-                            borderWidth: '1px',
-                            borderStyle: 'solid',
-                            borderColor: pr.isDefault
-                              ? 'rgba(251, 191, 36, 0.55)'
-                              : 'rgba(148, 163, 184, 0.28)',
-                            background: pr.isDefault
-                              ? 'rgba(251, 191, 36, 0.16)'
-                              : 'transparent',
-                            color: pr.isDefault ? '#fbbf24' : '#94a3b8',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                          }}
-                          title={pr.isDefault ? 'ដកចេញពីលំនាំដើម' : 'កំណត់ជាលំនាំដើមពេលចូល Print'}
-                        >
-                          <AppIcon name="star" size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePreset(pr.id)}
-                          style={{
-                            width: '24px',
-                            height: '24px',
-                            borderRadius: '5px',
-                            borderWidth: '1px',
-                            borderStyle: 'solid',
-                            borderColor: 'rgba(248, 113, 113, 0.3)',
-                            background: 'transparent',
-                            color: '#f87171',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                          }}
-                          title="លុបគំរូនេះ"
-                        >
-                          <AppIcon name="trash" size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div style={{ fontSize: '0.68rem', color: '#94a3b8', lineHeight: 1.45 }}>
-                ជ្រើសទំព័រពី Dropdown ខាងលើ រៀបចំចំនួន/មុខក្រោយ រួចចុច <strong>«+ រក្សាទុកគំរូ»</strong> ដើម្បីចូលមកព្រីនភ្លាមលើកក្រោយ។
-              </div>
-            )}
-          </div>
-
           {/* Layout Mode Selector */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
             <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#94a3b8' }}>
