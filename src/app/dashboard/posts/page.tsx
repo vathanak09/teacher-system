@@ -434,7 +434,19 @@ export default function PostsManagementPage() {
         onClose={() => setPrintModalPost(null)}
         postTitle={printModalPost?.title || ''}
         postCode={printModalPost?.postCode}
+        postId={printModalPost?.id}
+        postCollection={printModalPost?.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
         pages={printModalPost?.printPages || []}
+        presets={printModalPost?.printPresets}
+        onSavePresets={
+          printModalPost
+            ? async (nextPresets) => {
+                const svc = printModalPost.collectionName === 'methodologies' ? methodologyService : lessonService;
+                await svc.update(printModalPost.id, { printPresets: nextPresets });
+                setPrintModalPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
+              }
+            : undefined
+        }
         onEditPrintPages={
           printModalPost
             ? () => {

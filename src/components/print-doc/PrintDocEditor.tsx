@@ -51,14 +51,17 @@ import {
   DOC_SPECIAL_SYMBOLS,
   DOC_TEXT_COLORS,
   ImageAlignMode,
+  InlineToggleFormat,
   TableBorderMode,
   TableInsertPreset,
   TablePaddingPreset,
   addTableColumn,
   addTableRow,
+  applyAlignmentToSelection,
   applyBlockStyleToSelection,
   applyHeadingFormat,
   applyImageStyle,
+  applyIndentToSelection,
   applyInlineStyleToSelection,
   applyTableBorders,
   applyTablePadding,
@@ -67,16 +70,20 @@ import {
   buildColumnsBlockHtml,
   buildTableHtml,
   buildWritingLinesHtml,
+  clearInlineFormattingOnSelection,
   deleteTableColumn,
   deleteTableRow,
   equalizeTableColumns,
   getActiveRange,
   getActiveTableContext,
   insertHtmlAtCaret,
+  isRangeValidInRoot,
   mergeTableCellDown,
   mergeTableCellRight,
   restoreRange,
   splitTableCell,
+  toggleInlineFormatOnSelection,
+  toggleListOnSelection,
   toggleTableHeaderRow,
 } from './printDocDomCommands';
 
@@ -250,11 +257,13 @@ export default function PrintDocEditor({
   const [imageInsertAsFloating, setImageInsertAsFloating] = useState<boolean>(true);
   const [calloutInsertAsFloating, setCalloutInsertAsFloating] = useState<boolean>(true);
   const [autoFlowToast, setAutoFlowToast] = useState<string | null>(null);
+  const [selectedTextPreview, setSelectedTextPreview] = useState<string>('');
 
   // Refs
   const editorRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
+  const lastExpandedRangeRef = useRef<Range | null>(null);
   const selectedImgRef = useRef<HTMLImageElement | null>(null);
   const activeTableCtxRef = useRef<ActiveTableContext | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -327,19 +336,43 @@ export default function PrintDocEditor({
     return () => window.removeEventListener('resize', updateWidth);
   }, [pages.length, showPagesPanel, isCompactViewport]);
 
-  // Close popovers when clicking outside toolbar or starter popover
+  // Close popovers when tapping/clicking outside toolbar or starter popover
   useEffect(() => {
     if (!openPopover) return;
-    const handleOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
+    const handleOutside = (e: Event) => {
+      const target = e.target as Node | null;
+      if (!target) return;
       if (toolbarWrapRef.current?.contains(target)) return;
       if (starterBtnRef.current?.contains(target)) return;
       if (starterPopoverRef.current?.contains(target)) return;
       setOpenPopover(null);
     };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
   }, [openPopover]);
+
+  // Continuously track text selection on mobile (Android Chrome & iOS Safari fire
+  // `selectionchange` — NOT mouseup/keyup — when dragging selection handles!).
+  // Never clear `lastExpandedRangeRef` here on blur/collapse so tapping any toolbar button,
+  // popover, or native <select> preserves the user's selected text.
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      const root = editorRef.current;
+      if (!root) return;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      const r = sel.getRangeAt(0);
+      if (!isRangeValidInRoot(root, r)) return;
+      savedRangeRef.current = r.cloneRange();
+      if (!r.collapsed && r.toString().length > 0) {
+        lastExpandedRangeRef.current = r.cloneRange();
+        const preview = r.toString().replace(/\s+/g, ' ').trim();
+        setSelectedTextPreview(preview.length > 22 ? `${preview.slice(0, 22)}…` : preview);
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, []);
 
   // Compute viewport-safe position for the Starter Templates portal popover
   useEffect(() => {
@@ -497,6 +530,8 @@ export default function PrintDocEditor({
       editorRef.current.innerHTML = activePage.html || '<p><br /></p>';
       lastLoadedPageKeyRef.current = activePage.id;
       savedRangeRef.current = null;
+      lastExpandedRangeRef.current = null;
+      setSelectedTextPreview('');
       selectedImgRef.current = null;
       activeTableCtxRef.current = null;
       setSelectedImageInfo(null);
@@ -555,6 +590,8 @@ export default function PrintDocEditor({
 
   const handleEditorInput = useCallback(() => {
     if (!editorRef.current || !activePage) return;
+    lastExpandedRangeRef.current = null;
+    setSelectedTextPreview('');
     const cleanHtml = stripEditorMarkers(editorRef.current.innerHTML);
     updateActivePage({ html: cleanHtml });
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
@@ -573,6 +610,8 @@ export default function PrintDocEditor({
     entry.index -= 1;
     const prevHtml = entry.stack[entry.index];
     editorRef.current.innerHTML = prevHtml;
+    lastExpandedRangeRef.current = null;
+    setSelectedTextPreview('');
     updateActivePage({ html: prevHtml });
   }, [activePage, updateActivePage]);
 
@@ -583,6 +622,8 @@ export default function PrintDocEditor({
     entry.index += 1;
     const nextHtml = entry.stack[entry.index];
     editorRef.current.innerHTML = nextHtml;
+    lastExpandedRangeRef.current = null;
+    setSelectedTextPreview('');
     updateActivePage({ html: nextHtml });
   }, [activePage, updateActivePage]);
 
@@ -596,19 +637,72 @@ export default function PrintDocEditor({
       .forEach((el) => el.removeAttribute('data-active-cell'));
   }, []);
 
+  const getPreferredSavedRange = useCallback((): Range | null => {
+    const root = editorRef.current;
+    if (!root) return null;
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel && sel.rangeCount > 0) {
+      const live = sel.getRangeAt(0);
+      if (isRangeValidInRoot(root, live) && !live.collapsed) {
+        return live.cloneRange();
+      }
+    }
+    if (
+      isRangeValidInRoot(root, lastExpandedRangeRef.current) &&
+      lastExpandedRangeRef.current &&
+      !lastExpandedRangeRef.current.collapsed
+    ) {
+      return lastExpandedRangeRef.current.cloneRange();
+    }
+    if (isRangeValidInRoot(root, savedRangeRef.current) && savedRangeRef.current) {
+      return savedRangeRef.current.cloneRange();
+    }
+    return null;
+  }, []);
+
+  const rememberRange = useCallback((range: Range | null, allowClearExpanded = false) => {
+    const root = editorRef.current;
+    if (range && isRangeValidInRoot(root, range)) {
+      savedRangeRef.current = range.cloneRange();
+      if (!range.collapsed && range.toString().length > 0) {
+        lastExpandedRangeRef.current = range.cloneRange();
+        const preview = range.toString().replace(/\s+/g, ' ').trim();
+        setSelectedTextPreview(preview.length > 22 ? `${preview.slice(0, 22)}…` : preview);
+        return;
+      }
+    }
+    if (allowClearExpanded) {
+      lastExpandedRangeRef.current = null;
+      setSelectedTextPreview('');
+    }
+  }, []);
+
+  const clearRememberedSelection = useCallback(() => {
+    lastExpandedRangeRef.current = null;
+    setSelectedTextPreview('');
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel) {
+      try {
+        sel.removeAllRanges();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
   const syncSelectionContext = useCallback(() => {
     const root = editorRef.current;
     if (!root) return;
     const r = getActiveRange(root, null);
     if (r) {
-      savedRangeRef.current = r.cloneRange();
+      rememberRange(r, false);
     }
 
     // Detect table context
     root
       .querySelectorAll('[data-active-cell="true"]')
       .forEach((el) => el.removeAttribute('data-active-cell'));
-    const tblCtx = getActiveTableContext(root, savedRangeRef.current);
+    const tblCtx = getActiveTableContext(root, getPreferredSavedRange());
     activeTableCtxRef.current = tblCtx;
     if (tblCtx) {
       tblCtx.cell.setAttribute('data-active-cell', 'true');
@@ -634,7 +728,7 @@ export default function PrintDocEditor({
         setActiveFontSizePt(Math.round((px * 72) / 96 * 2) / 2);
       }
     }
-  }, []);
+  }, [getPreferredSavedRange, rememberRange]);
 
   const handleEditorClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -660,10 +754,19 @@ export default function PrintDocEditor({
           selectedImgRef.current = null;
           setSelectedImageInfo(null);
         }
+        // Tapping directly inside the document clears a previously locked selection if live caret is collapsed
+        const root = editorRef.current;
+        const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+        if (root && sel && sel.rangeCount > 0) {
+          const live = sel.getRangeAt(0);
+          if (isRangeValidInRoot(root, live)) {
+            rememberRange(live, live.collapsed);
+          }
+        }
         syncSelectionContext();
       }
     },
-    [clearVisualEditorMarkers, syncSelectionContext]
+    [clearVisualEditorMarkers, rememberRange, syncSelectionContext]
   );
 
   // Support Ctrl+Z, Ctrl+Y, Tab inside tables
@@ -756,7 +859,8 @@ export default function PrintDocEditor({
           setSelectedFloatingId(created.id);
         } else {
           const imgHtml = `<img src="${url}" alt="Print Image" style="width: 55%; display: block; margin: 6pt auto; max-width: 100%; height: auto;" />`;
-          savedRangeRef.current = insertHtmlAtCaret(editorRef.current, savedRangeRef.current, imgHtml);
+          const pastedRange = insertHtmlAtCaret(editorRef.current, getPreferredSavedRange(), imgHtml);
+          rememberRange(pastedRange, true);
           commitEditorHtml(true);
         }
       } catch (err) {
@@ -766,20 +870,60 @@ export default function PrintDocEditor({
         setIsUploadingImage(false);
       }
     },
-    [activePage, commitEditorHtml, imageInsertAsFloating, postCode, updateActivePage]
+    [activePage, commitEditorHtml, getPreferredSavedRange, imageInsertAsFloating, postCode, rememberRange, updateActivePage]
   );
 
-  // Execute standard execCommand safely preserving saved selection
-  const runExecCommand = useCallback(
-    (cmd: string, value?: string) => {
-      if (!editorRef.current) return;
-      editorRef.current.focus();
-      if (savedRangeRef.current) restoreRange(savedRangeRef.current);
-      document.execCommand(cmd, false, value);
-      syncSelectionContext();
+  // Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super)
+  const handleToggleInlineFormat = useCallback(
+    (format: InlineToggleFormat) => {
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = toggleInlineFormatOnSelection(root, getPreferredSavedRange(), format);
+      if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
     },
-    [commitEditorHtml, syncSelectionContext]
+    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+  );
+
+  const handleClearFormatting = useCallback(() => {
+    const root = editorRef.current;
+    if (!root) return;
+    const nextRange = clearInlineFormattingOnSelection(root, getPreferredSavedRange());
+    if (nextRange) rememberRange(nextRange, false);
+    commitEditorHtml(true);
+  }, [commitEditorHtml, getPreferredSavedRange, rememberRange]);
+
+  const handleApplyAlignment = useCallback(
+    (align: 'left' | 'center' | 'right' | 'justify') => {
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyAlignmentToSelection(root, getPreferredSavedRange(), align);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+    },
+    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+  );
+
+  const handleApplyIndent = useCallback(
+    (direction: 'indent' | 'outdent') => {
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyIndentToSelection(root, getPreferredSavedRange(), direction);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+    },
+    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+  );
+
+  const handleToggleList = useCallback(
+    (listType: 'ul' | 'ol') => {
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = toggleListOnSelection(root, getPreferredSavedRange(), listType);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+    },
+    [commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleApplyInlineStyle = useCallback(
@@ -787,13 +931,14 @@ export default function PrintDocEditor({
       styles: Parameters<typeof applyInlineStyleToSelection>[2],
       closeAfter = false
     ) => {
-      if (!editorRef.current) return;
-      const nextRange = applyInlineStyleToSelection(editorRef.current, savedRangeRef.current, styles);
-      if (nextRange) savedRangeRef.current = nextRange.cloneRange();
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyInlineStyleToSelection(root, getPreferredSavedRange(), styles);
+      if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
       if (closeAfter) setOpenPopover(null);
     },
-    [commitEditorHtml]
+    [commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleApplyBlockStyle = useCallback(
@@ -801,23 +946,27 @@ export default function PrintDocEditor({
       styles: Parameters<typeof applyBlockStyleToSelection>[2],
       closeAfter = false
     ) => {
-      if (!editorRef.current) return;
-      applyBlockStyleToSelection(editorRef.current, savedRangeRef.current, styles);
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyBlockStyleToSelection(root, getPreferredSavedRange(), styles);
+      if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
       if (closeAfter) setOpenPopover(null);
     },
-    [commitEditorHtml]
+    [commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleInsertSnippet = useCallback(
     (html: string, closeAfter = true) => {
-      if (!editorRef.current) return;
-      savedRangeRef.current = insertHtmlAtCaret(editorRef.current, savedRangeRef.current, html);
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = insertHtmlAtCaret(root, getPreferredSavedRange(), html);
+      rememberRange(nextRange, true);
       syncSelectionContext();
       commitEditorHtml(true);
       if (closeAfter) setOpenPopover(null);
     },
-    [commitEditorHtml, syncSelectionContext]
+    [commitEditorHtml, getPreferredSavedRange, rememberRange, syncSelectionContext]
   );
 
   // Floating Draggable Elements CRUD (Textboxes, Callout Notes, Images)
@@ -1095,7 +1244,7 @@ export default function PrintDocEditor({
   const runTableAction = (fn: (ctx: ActiveTableContext) => void) => {
     const ctx =
       activeTableCtxRef.current ||
-      getActiveTableContext(editorRef.current, savedRangeRef.current);
+      getActiveTableContext(editorRef.current, getPreferredSavedRange());
     if (!ctx) return;
     fn(ctx);
     syncSelectionContext();
@@ -1326,6 +1475,7 @@ export default function PrintDocEditor({
         onInput={handleEditorInput}
         onKeyUp={syncSelectionContext}
         onMouseUp={syncSelectionContext}
+        onTouchEnd={syncSelectionContext}
         onClick={(e) => {
           setSelectedFloatingId(null);
           handleEditorClick(e);
@@ -1386,6 +1536,12 @@ export default function PrintDocEditor({
       {/* GOOGLE DOCS-STYLE COLLAPSIBLE MULTI-ROW TOOLBAR */}
       <div
         ref={toolbarWrapRef}
+        onMouseDown={(e) => {
+          const tag = (e.target as HTMLElement | null)?.tagName;
+          if (tag !== 'SELECT' && tag !== 'INPUT' && tag !== 'OPTION' && tag !== 'TEXTAREA') {
+            e.preventDefault();
+          }
+        }}
         style={{
           background: '#f1f5f9',
           borderBottom: '1px solid #cbd5e1',
@@ -1409,6 +1565,47 @@ export default function PrintDocEditor({
             borderBottom: showTextRow || showFormatRow || showPageSetupRow ? '1px solid #e2e8f0' : 'none',
           }}
         >
+          {selectedTextPreview && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.28rem',
+                height: '28px',
+                padding: '0 0.45rem',
+                borderRadius: '6px',
+                background: '#eef2ff',
+                border: '1px solid #818cf8',
+                color: '#3730a3',
+                fontSize: '0.73rem',
+                fontWeight: 700,
+                maxWidth: '210px',
+              }}
+              title="អក្សរដែលបានជ្រើសត្រូវបានរក្សាទុក — អាចចុច Format ភ្លាមបាន"
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                បានជ្រើស៖ «{selectedTextPreview}»
+              </span>
+              <button
+                type="button"
+                onClick={clearRememberedSelection}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#4338ca',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: '0 2px',
+                  flexShrink: 0,
+                }}
+                title="បោះបង់ការជ្រើសអក្សរ"
+                aria-label="បោះបង់ការជ្រើសអក្សរ"
+              >
+                <AppIcon name="x" size={12} />
+              </button>
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setShowPagesPanel((v) => !v)}
@@ -1546,7 +1743,8 @@ export default function PrintDocEditor({
             onChange={(e) => {
               const val = e.target.value as any;
               if (editorRef.current) {
-                applyHeadingFormat(editorRef.current, savedRangeRef.current, val);
+                const nextRange = applyHeadingFormat(editorRef.current, getPreferredSavedRange(), val);
+                if (nextRange) rememberRange(nextRange, false);
                 commitEditorHtml(true);
               }
               e.target.value = 'p';
@@ -1585,7 +1783,7 @@ export default function PrintDocEditor({
                   const cssVal = formatLocalFontFamilyCss(name.trim());
                   setCustomFontInput(name.trim());
                   setActiveFontFamily(cssVal);
-                  const r = getActiveRange(editorRef.current, savedRangeRef.current);
+                  const r = getPreferredSavedRange();
                   if (r && !r.collapsed) {
                     handleApplyInlineStyle({ fontFamily: cssVal });
                   } else {
@@ -1595,7 +1793,7 @@ export default function PrintDocEditor({
                 return;
               }
               setActiveFontFamily(val);
-              const r = getActiveRange(editorRef.current, savedRangeRef.current);
+              const r = getPreferredSavedRange();
               if (r && !r.collapsed) {
                 handleApplyInlineStyle({ fontFamily: val });
               } else {
@@ -1717,12 +1915,7 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveFontSizePt(sz);
-                        const r = getActiveRange(editorRef.current, savedRangeRef.current);
-                        if (r && !r.collapsed) {
-                          handleApplyInlineStyle({ fontSize: `${sz}pt` }, true);
-                        } else {
-                          handleApplyInlineStyle({ fontSize: `${sz}pt` }, true);
-                        }
+                        handleApplyInlineStyle({ fontSize: `${sz}pt` }, true);
                       }}
                       style={{
                         padding: '0.25rem',
@@ -1764,12 +1957,12 @@ export default function PrintDocEditor({
           <div style={sepStyle} />
 
           {/* Bold, Italic, Underline, Strike, Sub, Super */}
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('bold')} style={{ ...btnBase, fontWeight: 900 }} title="ដិត (Ctrl+B)">B</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('italic')} style={{ ...btnBase, fontStyle: 'italic', fontFamily: 'Georgia, serif' }} title="ទ្រេត (Ctrl+I)">I</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('underline')} style={{ ...btnBase, textDecoration: 'underline' }} title="គូសបន្ទាត់ក្រោម (Ctrl+U)">U</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('strikeThrough')} style={{ ...btnBase, textDecoration: 'line-through' }} title="គូសឆូតកណ្តាល">S</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('subscript')} style={btnBase} title="សន្ទស្សន៍ក្រោម (Subscript)">X<sub>2</sub></button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('superscript')} style={btnBase} title="ស្វ័យគុណលើ (Superscript)">X<sup>2</sup></button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleInlineFormat('bold')} style={{ ...btnBase, fontWeight: 900 }} title="ដិត (Ctrl+B)">B</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleInlineFormat('italic')} style={{ ...btnBase, fontStyle: 'italic', fontFamily: 'Georgia, serif' }} title="ទ្រេត (Ctrl+I)">I</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleInlineFormat('underline')} style={{ ...btnBase, textDecoration: 'underline' }} title="គូសបន្ទាត់ក្រោម (Ctrl+U)">U</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleInlineFormat('strikeThrough')} style={{ ...btnBase, textDecoration: 'line-through' }} title="គូសឆូតកណ្តាល">S</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleInlineFormat('subscript')} style={btnBase} title="សន្ទស្សន៍ក្រោម (Subscript)">X<sub>2</sub></button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleInlineFormat('superscript')} style={btnBase} title="ស្វ័យគុណលើ (Superscript)">X<sup>2</sup></button>
 
           <div style={sepStyle} />
 
@@ -1897,7 +2090,7 @@ export default function PrintDocEditor({
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => runExecCommand('removeFormat')}
+            onClick={handleClearFormatting}
             style={btnBase}
             title="លុបទម្រង់អក្សរ (Clear Formatting)"
           >
@@ -1910,16 +2103,16 @@ export default function PrintDocEditor({
         {showFormatRow && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.2rem', borderTop: showTextRow ? '1px solid #e2e8f0' : 'none', paddingTop: showTextRow ? '0.35rem' : 0 }}>
           {/* Alignment */}
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('justifyLeft')} style={btnBase} title="តម្រឹមឆ្វេង">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyAlignment('left')} style={btnBase} title="តម្រឹមឆ្វេង">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="15" y2="12" /><line x1="3" y1="18" x2="18" y2="18" /></svg>
           </button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('justifyCenter')} style={btnBase} title="តម្រឹមកណ្តាល">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyAlignment('center')} style={btnBase} title="តម្រឹមកណ្តាល">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="6" y1="12" x2="18" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
           </button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('justifyRight')} style={btnBase} title="តម្រឹមស្តាំ">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyAlignment('right')} style={btnBase} title="តម្រឹមស្តាំ">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="9" y1="12" x2="21" y2="12" /><line x1="6" y1="18" x2="21" y2="18" /></svg>
           </button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('justifyFull')} style={btnBase} title="តម្រឹមសងខាង (Justify)">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyAlignment('justify')} style={btnBase} title="តម្រឹមសងខាង (Justify)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
           </button>
 
@@ -2052,7 +2245,7 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveLetterSpacingPx(sp);
-                        const r = getActiveRange(editorRef.current, savedRangeRef.current);
+                        const r = getPreferredSavedRange();
                         if (r && !r.collapsed) {
                           handleApplyInlineStyle({ letterSpacing: `${sp}px` });
                         } else {
@@ -2083,7 +2276,7 @@ export default function PrintDocEditor({
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setActiveLetterSpacingPx(val);
-                      const r = getActiveRange(editorRef.current, savedRangeRef.current);
+                      const r = getPreferredSavedRange();
                       if (r && !r.collapsed) {
                         handleApplyInlineStyle({ letterSpacing: `${val}px` });
                       } else {
@@ -2121,10 +2314,10 @@ export default function PrintDocEditor({
           <div style={sepStyle} />
 
           {/* Lists & Indent */}
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('insertUnorderedList')} style={btnBase} title="បញ្ជីចំណុច (Bullet List)">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleList('ul')} style={btnBase} title="បញ្ជីចំណុច (Bullet List)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><circle cx="4" cy="6" r="1.2" fill="currentColor" /><circle cx="4" cy="12" r="1.2" fill="currentColor" /><circle cx="4" cy="18" r="1.2" fill="currentColor" /></svg>
           </button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('insertOrderedList')} style={btnBase} title="បញ្ជីលេខរៀង (Numbered List)">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleToggleList('ol')} style={btnBase} title="បញ្ជីលេខរៀង (Numbered List)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1"><line x1="10" y1="6" x2="21" y2="6" /><line x1="10" y1="12" x2="21" y2="12" /><line x1="10" y1="18" x2="21" y2="18" /><path d="M4 6h1v4" /><path d="M4 10h2" /><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" /></svg>
           </button>
           <button
@@ -2144,10 +2337,10 @@ export default function PrintDocEditor({
               <polyline points="8 12 11 15 16 9" />
             </svg>
           </button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('outdent')} style={btnBase} title="បន្ថយចូលបន្ទាត់ (Outdent)">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyIndent('outdent')} style={btnBase} title="បន្ថយចូលបន្ទាត់ (Outdent)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><polyline points="7 8 3 12 7 16" /><line x1="21" y1="12" x2="11" y2="12" /><line x1="21" y1="6" x2="11" y2="6" /><line x1="21" y1="18" x2="11" y2="18" /></svg>
           </button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => runExecCommand('indent')} style={btnBase} title="រំកិលចូលបន្ទាត់ (Indent)">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyIndent('indent')} style={btnBase} title="រំកិលចូលបន្ទាត់ (Indent)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><polyline points="3 8 7 12 3 16" /><line x1="21" y1="12" x2="11" y2="12" /><line x1="21" y1="6" x2="11" y2="6" /><line x1="21" y1="18" x2="11" y2="18" /></svg>
           </button>
 

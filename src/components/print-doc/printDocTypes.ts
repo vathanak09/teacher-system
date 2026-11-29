@@ -715,6 +715,83 @@ export function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
+export interface LessonPrintPreset {
+  id: string;
+  name: string;
+  /** IDs of original print pages selected via the checkbox dropdown */
+  selectedPageIds: string[];
+  /** Per-page copy count (e.g., 6 copies to fill 1 A4 sheet) */
+  copiesMap: Record<string, number>;
+  layoutMode: 'a4_tiled' | 'single_original';
+  showCutLines: boolean;
+  duplexEnabled: boolean;
+  pageSideMap: Record<string, DuplexSideChoice>;
+  duplexFlipMode: DuplexFlipMode;
+  duplexSideFilter: DuplexPrintFilter;
+  isDefault?: boolean;
+  updatedAt: number;
+}
+
+export function generatePrintPresetId(): string {
+  return `ppreset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function normalizePrintPreset(raw: any, index = 0): LessonPrintPreset {
+  const validFlip: DuplexFlipMode[] = ['long_edge', 'short_edge', 'none'];
+  const validFilter: DuplexPrintFilter[] = ['both', 'front_only', 'back_only'];
+  const validSide: DuplexSideChoice[] = ['front', 'back', 'skip'];
+
+  const rawSelected = Array.isArray(raw?.selectedPageIds)
+    ? raw.selectedPageIds.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+    : [];
+
+  const copiesMap: Record<string, number> = {};
+  if (raw?.copiesMap && typeof raw.copiesMap === 'object') {
+    for (const [k, v] of Object.entries(raw.copiesMap)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 1) {
+        copiesMap[k] = Math.min(60, Math.round(n));
+      }
+    }
+  }
+
+  const pageSideMap: Record<string, DuplexSideChoice> = {};
+  if (raw?.pageSideMap && typeof raw.pageSideMap === 'object') {
+    for (const [k, v] of Object.entries(raw.pageSideMap)) {
+      if (validSide.includes(v as DuplexSideChoice)) {
+        pageSideMap[k] = v as DuplexSideChoice;
+      }
+    }
+  }
+
+  return {
+    id: typeof raw?.id === 'string' && raw.id.trim() ? raw.id : generatePrintPresetId(),
+    name:
+      typeof raw?.name === 'string' && raw.name.trim()
+        ? raw.name.trim()
+        : `គំរូ Print ${index + 1}`,
+    selectedPageIds: rawSelected,
+    copiesMap,
+    layoutMode: raw?.layoutMode === 'single_original' ? 'single_original' : 'a4_tiled',
+    showCutLines: raw?.showCutLines === false ? false : true,
+    duplexEnabled: Boolean(raw?.duplexEnabled),
+    pageSideMap,
+    duplexFlipMode: validFlip.includes(raw?.duplexFlipMode) ? raw.duplexFlipMode : 'long_edge',
+    duplexSideFilter: validFilter.includes(raw?.duplexSideFilter) ? raw.duplexSideFilter : 'both',
+    ...(raw?.isDefault ? { isDefault: true } : {}),
+    updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
+  };
+}
+
+export function normalizePrintPresetsList(rawList: any): LessonPrintPreset[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.map((item, idx) => normalizePrintPreset(item, idx));
+}
+
+export function serializePrintPresetsForDb(presets: LessonPrintPreset[]): LessonPrintPreset[] {
+  return stripUndefinedDeep(normalizePrintPresetsList(presets));
+}
+
 export function serializePrintPagesForDb(pages: LessonPrintPage[]): LessonPrintPage[] {
   return stripUndefinedDeep(normalizePrintPagesList(pages));
 }

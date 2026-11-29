@@ -383,7 +383,9 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             onClose={() => setIsPrintModalOpen(false)}
             postTitle={post.title || ''}
             postCode={post.postCode}
+            postId={post.id}
             pages={post.printPages}
+            presets={post.printPresets}
           />
         )}
         

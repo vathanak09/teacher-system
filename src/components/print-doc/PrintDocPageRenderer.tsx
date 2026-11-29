@@ -25,10 +25,28 @@ export const PRINT_DOC_CONTENT_CSS = `
 .bsis-print-doc-sheet *::after {
   box-sizing: border-box;
 }
+.bsis-print-doc-sheet h1,
+.bsis-print-doc-sheet h2,
+.bsis-print-doc-sheet h3,
+.bsis-print-doc-sheet h4,
+.bsis-print-doc-sheet h5,
+.bsis-print-doc-sheet h6,
+.bsis-print-doc-sheet p,
+.bsis-print-doc-sheet span,
+.bsis-print-doc-sheet div,
+.bsis-print-doc-sheet li,
+.bsis-print-doc-sheet td,
+.bsis-print-doc-sheet th,
+.bsis-print-doc-sheet blockquote {
+  font-family: inherit;
+}
 .bsis-print-doc-content {
   outline: none;
   word-wrap: break-word;
   overflow-wrap: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 .bsis-print-doc-content p {
   margin: 0 0 0.45em 0;

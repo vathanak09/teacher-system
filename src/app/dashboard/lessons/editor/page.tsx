@@ -9,8 +9,11 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
 import {
   LessonPrintPage,
+  LessonPrintPreset,
   normalizePrintPagesList,
+  normalizePrintPresetsList,
   serializePrintPagesForDb,
+  serializePrintPresetsForDb,
   stripUndefinedDeep,
 } from '@/components/print-doc/printDocTypes';
 
@@ -75,6 +78,7 @@ function LessonEditorPageInner() {
     tabParam === 'print' || tabParam === 'html' || tabParam === 'word' ? tabParam : 'word'
   );
   const [printPages, setPrintPages] = useState<LessonPrintPage[]>([]);
+  const [printPresets, setPrintPresets] = useState<LessonPrintPreset[]>([]);
   const [coverPhotoField, setCoverPhotoField] = useState('');
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [isUploadSuccess, setIsUploadSuccess] = useState(false);
@@ -164,6 +168,7 @@ function LessonEditorPageInner() {
         setEditingPostAuthorId(found.authorId || '');
         setEditorMode(savedMode);
         setPrintPages(normalizedPrint);
+        setPrintPresets(normalizePrintPresetsList(found.printPresets));
         setCoverPhotoField(found.coverPhoto || '');
 
         if (tabParam === 'print' || tabParam === 'html' || tabParam === 'word') {
@@ -217,6 +222,14 @@ function LessonEditorPageInner() {
     window.setTimeout(() => setStatusNotice(null), 2600);
   };
 
+  const handleQuickSavePrintPresets = async (nextPresets: LessonPrintPreset[]) => {
+    setPrintPresets(nextPresets);
+    if (!editingIdParam) return;
+    await getService(editingOriginalCollection).update(editingIdParam, {
+      printPresets: serializePrintPresetsForDb(nextPresets),
+    });
+  };
+
   const handleSave = async () => {
     if (!title.trim()) {
       setFocusMode(false);
@@ -260,6 +273,7 @@ function LessonEditorPageInner() {
         editorMode,
         coverPhoto: coverPhotoField,
         printPages: serializePrintPagesForDb(printPages),
+        printPresets: serializePrintPresetsForDb(printPresets),
       });
 
       if (editingIdParam) {
@@ -890,6 +904,11 @@ function LessonEditorPageInner() {
           onActiveTabChange={setEditorTab}
           printPages={printPages}
           onPrintPagesChange={setPrintPages}
+          printPresets={printPresets}
+          onPrintPresetsChange={setPrintPresets}
+          onQuickSavePrintPresets={editingIdParam ? handleQuickSavePrintPresets : undefined}
+          postId={editingIdParam || undefined}
+          postCollection={editingOriginalCollection}
           postTitle={title}
           postCode={postCodeField}
           onQuickSavePrintPages={editingIdParam ? handleQuickSavePrintPages : undefined}

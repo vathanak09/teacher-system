@@ -441,7 +441,15 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           onClose={() => setIsPrintModalOpen(false)}
           postTitle={post.title || ''}
           postCode={post.postCode}
+          postId={post.id}
+          postCollection={post.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
           pages={post.printPages}
+          presets={post.printPresets}
+          onSavePresets={async (nextPresets) => {
+            const svc = post.collectionName === 'methodologies' ? methodologyService : lessonService;
+            await svc.update(post.id, { printPresets: nextPresets });
+            setPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
+          }}
         />
       )}
       

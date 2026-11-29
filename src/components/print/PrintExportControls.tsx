@@ -6,7 +6,6 @@ import {
   EXPORT_QUALITY_OPTIONS,
   ExportQualityScale,
   PRINT_EXPORT_QUALITY_STORAGE_KEY,
-  copyPrintSheetToClipboard,
   exportPrintSheetsAsPdf,
   exportPrintSheetsAsPng,
 } from '@/utils/printExport';
@@ -44,11 +43,10 @@ export default function PrintExportControls({
 }: PrintExportControlsProps) {
   const [quality, setQuality] = useState<ExportQualityScale>(3);
   const [exportState, setExportState] = useState<{
-    kind: 'pdf' | 'png' | 'copy';
+    kind: 'pdf' | 'png';
     current: number;
     total: number;
   } | null>(null);
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
 
   useEffect(() => {
     setQuality(readStoredQuality());
@@ -86,29 +84,6 @@ export default function PrintExportControls({
     }
   };
 
-  const handleCopyImage = async () => {
-    if (disabled || exportState) return;
-    const elements = getExportElements();
-    if (elements.length === 0) return;
-
-    setCopyStatus('idle');
-    setExportState({ kind: 'copy', current: 1, total: 1 });
-    try {
-      await copyPrintSheetToClipboard({
-        elements,
-        scale: quality,
-      });
-      setCopyStatus('copied');
-      window.setTimeout(() => setCopyStatus('idle'), 2400);
-    } catch (err) {
-      console.error('Failed to copy image to clipboard:', err);
-      setCopyStatus('error');
-      window.setTimeout(() => setCopyStatus('idle'), 2800);
-    } finally {
-      setExportState(null);
-    }
-  };
-
   const isBusy = exportState !== null;
   const isDisabled = disabled || isBusy;
   const isLight = variant === 'light';
@@ -137,7 +112,7 @@ export default function PrintExportControls({
 
   const pdfLabel =
     exportState?.kind === 'pdf'
-      ? `PDF (${exportState.current}/${exportState.total})`
+      ? 'កំពុងបង្កើត PDF...'
       : 'PDF';
 
   const pngLabel =
@@ -145,36 +120,12 @@ export default function PrintExportControls({
       ? `រូបភាព (${exportState.current}/${exportState.total})`
       : 'រូបភាព';
 
-  const copyLabel =
-    exportState?.kind === 'copy'
-      ? 'កំពុង Copy...'
-      : copyStatus === 'copied'
-        ? 'បាន Copy!'
-        : copyStatus === 'error'
-          ? 'មិនអាច Copy'
-          : 'Copy រូបភាព';
-
   return (
     <div
       className="no-print"
       style={wrapperStyle}
-      title={disabled && disabledTitle ? disabledTitle : 'ទាញយកអ្វីដែលបានជ្រើសរើសជា PDF ឬរូបភាព'}
+      title={disabled && disabledTitle ? disabledTitle : 'ទាញយកជា PDF (អក្សរដើម Vector) ឬរូបភាព PNG'}
     >
-      <select
-        aria-label="កម្រិតគុណភាព Export"
-        value={quality}
-        disabled={isBusy}
-        onChange={(e) => handleChangeQuality(Number(e.target.value) as ExportQualityScale)}
-        style={selectStyle}
-        title="ជ្រើសរើសគុណភាព Export (2x - 5x)"
-      >
-        {EXPORT_QUALITY_OPTIONS.map((q) => (
-          <option key={q} value={q}>
-            {q}x
-          </option>
-        ))}
-      </select>
-
       <button
         type="button"
         disabled={isDisabled}
@@ -182,13 +133,13 @@ export default function PrintExportControls({
         title={
           disabled && disabledTitle
             ? disabledTitle
-            : `ទាញយកជា PDF គុណភាព ${quality}x`
+            : 'រក្សាទុកជា PDF អក្សរ និង Element ដើម (មិនមែនរូបភាព)'
         }
         style={{
           display: 'inline-flex',
           alignItems: 'center',
           gap: '0.3rem',
-          padding: '0.34rem 0.6rem',
+          padding: '0.34rem 0.62rem',
           borderRadius: '6px',
           border: 'none',
           background: isDisabled
@@ -206,6 +157,21 @@ export default function PrintExportControls({
         <AppIcon name="file-text" size={13} />
         <span>{pdfLabel}</span>
       </button>
+
+      <select
+        aria-label="កម្រិតគុណភាពរូបភាព PNG"
+        value={quality}
+        disabled={isBusy}
+        onChange={(e) => handleChangeQuality(Number(e.target.value) as ExportQualityScale)}
+        style={selectStyle}
+        title="ជ្រើសរើសគុណភាពរូបភាព PNG (2x - 5x)"
+      >
+        {EXPORT_QUALITY_OPTIONS.map((q) => (
+          <option key={q} value={q}>
+            {q}x
+          </option>
+        ))}
+      </select>
 
       <button
         type="button"
@@ -237,42 +203,6 @@ export default function PrintExportControls({
       >
         <AppIcon name="image" size={13} />
         <span>{pngLabel}</span>
-      </button>
-
-      <button
-        type="button"
-        disabled={isDisabled}
-        onClick={handleCopyImage}
-        title={
-          disabled && disabledTitle
-            ? disabledTitle
-            : `Copy រូបភាពគុណភាព ${quality}x ចូល Clipboard ដើម្បី Paste (Ctrl+V) ផ្ញើតាមឆាត`
-        }
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: '0.3rem',
-          padding: '0.34rem 0.6rem',
-          borderRadius: '6px',
-          border: 'none',
-          background: isDisabled
-            ? isLight
-              ? 'rgba(148, 163, 184, 0.25)'
-              : '#334155'
-            : copyStatus === 'copied'
-              ? 'linear-gradient(135deg, #10b981, #059669)'
-              : copyStatus === 'error'
-                ? 'linear-gradient(135deg, #ef4444, #dc2626)'
-                : 'linear-gradient(135deg, #0d9488, #0f766e)',
-          color: isDisabled ? (isLight ? 'var(--text-secondary)' : '#94a3b8') : '#ffffff',
-          fontSize: '0.75rem',
-          fontWeight: 700,
-          cursor: isDisabled ? (isBusy ? 'wait' : 'not-allowed') : 'pointer',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        <AppIcon name={copyStatus === 'copied' ? 'check' : 'copy'} size={13} />
-        <span>{copyLabel}</span>
       </button>
     </div>
   );

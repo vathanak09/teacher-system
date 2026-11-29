@@ -18,24 +18,52 @@ export function isNodeInside(root: HTMLElement | null, node: Node | null): boole
   return root === node || root.contains(node);
 }
 
+export function isRangeValidInRoot(root: HTMLElement | null, range: Range | null): boolean {
+  if (!root || !range) return false;
+  try {
+    return (
+      range.startContainer.isConnected &&
+      range.endContainer.isConnected &&
+      isNodeInside(root, range.startContainer) &&
+      isNodeInside(root, range.endContainer) &&
+      isNodeInside(root, range.commonAncestorContainer)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the best active Range inside `root`.
+ * Critical for mobile browsers: prioritizes a non-collapsed range (either live or saved)
+ * over a collapsed caret created when tapping a toolbar button blurs/refocuses contentEditable.
+ */
 export function getActiveRange(root: HTMLElement | null, fallbackRange: Range | null): Range | null {
   if (!root) return null;
-  const sel = window.getSelection();
+  let liveRange: Range | null = null;
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
   if (sel && sel.rangeCount > 0) {
     const r = sel.getRangeAt(0);
-    if (isNodeInside(root, r.commonAncestorContainer)) {
-      return r;
+    if (isRangeValidInRoot(root, r)) {
+      liveRange = r;
     }
   }
-  if (fallbackRange && isNodeInside(root, fallbackRange.commonAncestorContainer)) {
-    return fallbackRange;
-  }
+  const validFallback = isRangeValidInRoot(root, fallbackRange) ? fallbackRange : null;
+
+  // 1. Live non-collapsed selection inside editor
+  if (liveRange && !liveRange.collapsed) return liveRange;
+  // 2. Saved non-collapsed selection (mobile tap blurred editor / collapsed caret)
+  if (validFallback && !validFallback.collapsed) return validFallback;
+  // 3. Live collapsed caret
+  if (liveRange) return liveRange;
+  // 4. Saved collapsed caret
+  if (validFallback) return validFallback;
   return null;
 }
 
 export function restoreRange(range: Range | null) {
   if (!range) return;
-  const sel = window.getSelection();
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
   if (!sel) return;
   try {
     sel.removeAllRanges();
@@ -47,15 +75,34 @@ export function restoreRange(range: Range | null) {
 
 function getSelectedTextNodes(root: HTMLElement, range: Range): Text[] {
   const nodes: Text[] = [];
+  if (range.collapsed) return nodes;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      if (!node.nodeValue || node.nodeValue.length === 0) return NodeFilter.FILTER_REJECT;
+      const text = node as Text;
+      const len = text.data.length;
+      if (len === 0) return NodeFilter.FILTER_REJECT;
       try {
-        if (range.intersectsNode(node)) return NodeFilter.FILTER_ACCEPT;
+        if (!range.intersectsNode(text)) return NodeFilter.FILTER_REJECT;
+        if (text === range.startContainer && range.startOffset >= len) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (text === range.endContainer && range.endOffset <= 0) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        const startCmp = range.comparePoint(text, 0);
+        const endCmp = range.comparePoint(text, len);
+        if (startCmp > 0 || endCmp < 0) return NodeFilter.FILTER_REJECT;
+        // Exclude adjacent text nodes touching only the boundary with 0 selected chars
+        if (startCmp === 0 && range.comparePoint(text, 1) > 0) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (endCmp === 0 && range.comparePoint(text, len - 1) < 0) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
       } catch {
         return NodeFilter.FILTER_REJECT;
       }
-      return NodeFilter.FILTER_REJECT;
     },
   });
   let current = walker.nextNode();
@@ -66,22 +113,41 @@ function getSelectedTextNodes(root: HTMLElement, range: Range): Text[] {
   return nodes;
 }
 
+export type InlineStylePatch = Partial<
+  Record<
+    | 'fontSize'
+    | 'fontFamily'
+    | 'color'
+    | 'backgroundColor'
+    | 'letterSpacing'
+    | 'fontWeight'
+    | 'fontStyle'
+    | 'textDecoration'
+    | 'textDecorationLine'
+    | 'verticalAlign',
+    string
+  >
+>;
+
 /**
  * Applies arbitrary inline CSS property (exact pt font-size, font-family, color,
- * background-color highlight, letter-spacing, etc.) cleanly across any selection
- * — including selections spanning multiple paragraphs or table cells!
+ * background-color highlight, letter-spacing, bold, italic, underline, etc.) cleanly across
+ * any selection — including selections spanning multiple paragraphs or table cells,
+ * and works reliably on mobile browsers even after toolbar taps blur contentEditable!
  */
 export function applyInlineStyleToSelection(
   root: HTMLElement,
   fallbackRange: Range | null,
-  styles: Partial<Record<'fontSize' | 'fontFamily' | 'color' | 'backgroundColor' | 'letterSpacing' | 'fontWeight' | 'textDecoration', string>>
+  styles: InlineStylePatch
 ): Range | null {
-  root.focus();
-  const range = getActiveRange(root, fallbackRange);
-  if (!range) return null;
-  restoreRange(range);
+  // Resolve & clone BEFORE touching focus so mobile browsers never clobber the selection
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
 
   if (range.collapsed) {
+    root.focus({ preventScroll: true });
+    restoreRange(range);
     const span = document.createElement('span');
     Object.entries(styles).forEach(([k, v]) => {
       if (v !== undefined) (span.style as any)[k] = v;
@@ -166,6 +232,276 @@ export function applyInlineStyleToSelection(
   return range;
 }
 
+export type InlineToggleFormat =
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'strikeThrough'
+  | 'subscript'
+  | 'superscript';
+
+function hasAncestorTagInRoot(root: HTMLElement, node: Node | null, tags: Set<string>): HTMLElement | null {
+  let curr: Node | null = node;
+  while (curr && curr !== root) {
+    if (curr.nodeType === Node.ELEMENT_NODE) {
+      const el = curr as HTMLElement;
+      if (tags.has(el.tagName)) return el;
+    }
+    curr = curr.parentNode;
+  }
+  return null;
+}
+
+function getEffectiveDecorationLines(root: HTMLElement, node: Node): Set<string> {
+  const lines = new Set<string>();
+  let curr: Node | null = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  while (curr && curr !== root) {
+    if (curr.nodeType === Node.ELEMENT_NODE) {
+      const el = curr as HTMLElement;
+      if (el.tagName === 'U') lines.add('underline');
+      if (el.tagName === 'S' || el.tagName === 'STRIKE' || el.tagName === 'DEL') {
+        lines.add('line-through');
+      }
+      const inlineDec = (el.style.textDecorationLine || el.style.textDecoration || '').toLowerCase();
+      if (inlineDec.includes('underline')) lines.add('underline');
+      if (inlineDec.includes('line-through')) lines.add('line-through');
+      const cs = window.getComputedStyle(el);
+      const compDec = (cs.textDecorationLine || '').toLowerCase();
+      if (compDec.includes('underline')) lines.add('underline');
+      if (compDec.includes('line-through')) lines.add('line-through');
+    }
+    curr = curr.parentNode;
+  }
+  return lines;
+}
+
+function unwrapElementPreservingChildren(el: HTMLElement) {
+  const parent = el.parentNode;
+  if (!parent) return;
+  while (el.firstChild) {
+    parent.insertBefore(el.firstChild, el);
+  }
+  parent.removeChild(el);
+}
+
+/**
+ * Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super).
+ * Uses direct DOM styling for selected text so it NEVER fails when mobile browsers
+ * blur contentEditable or ignore execCommand after touch interactions.
+ */
+export function toggleInlineFormatOnSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  format: InlineToggleFormat
+): Range | null {
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
+
+  if (range.collapsed) {
+    root.focus({ preventScroll: true });
+    restoreRange(range);
+    document.execCommand(format, false);
+    const after = getActiveRange(root, range);
+    return after ? after.cloneRange() : range;
+  }
+
+  const textNodes = getSelectedTextNodes(root, range);
+  if (textNodes.length === 0) {
+    root.focus({ preventScroll: true });
+    restoreRange(range);
+    document.execCommand(format, false);
+    const after = getActiveRange(root, range);
+    return after ? after.cloneRange() : range;
+  }
+
+  if (format === 'bold') {
+    const allBold = textNodes.every((tn) => {
+      const el = tn.parentElement;
+      if (!el) return false;
+      const fw = window.getComputedStyle(el).fontWeight;
+      return fw === 'bold' || Number(fw) >= 600;
+    });
+    return applyInlineStyleToSelection(root, range, { fontWeight: allBold ? '400' : '700' });
+  }
+
+  if (format === 'italic') {
+    const allItalic = textNodes.every((tn) => {
+      const el = tn.parentElement;
+      if (!el) return false;
+      const fs = window.getComputedStyle(el).fontStyle;
+      return fs === 'italic' || fs === 'oblique';
+    });
+    return applyInlineStyleToSelection(root, range, { fontStyle: allItalic ? 'normal' : 'italic' });
+  }
+
+  if (format === 'underline' || format === 'strikeThrough') {
+    const targetToken = format === 'underline' ? 'underline' : 'line-through';
+    const otherToken = format === 'underline' ? 'line-through' : 'underline';
+    const tagSet = format === 'underline' ? new Set(['U']) : new Set(['S', 'STRIKE', 'DEL']);
+
+    const allHaveTarget = textNodes.every((tn) =>
+      getEffectiveDecorationLines(root, tn).has(targetToken)
+    );
+    const anyHasOther = textNodes.some((tn) =>
+      getEffectiveDecorationLines(root, tn).has(otherToken)
+    );
+
+    if (allHaveTarget) {
+      // Check if an ancestor <u>/<s>/<strike> wraps the selection; if so, unwrap via execCommand first
+      const hasSemanticTag = textNodes.some((tn) => Boolean(hasAncestorTagInRoot(root, tn, tagSet)));
+      if (hasSemanticTag) {
+        root.focus({ preventScroll: true });
+        restoreRange(range);
+        document.execCommand(format, false);
+        const afterExec = getActiveRange(root, range);
+        const activeAfter = afterExec ? afterExec.cloneRange() : range;
+        // Also clear inline textDecorationLine on any spans inside
+        return applyInlineStyleToSelection(root, activeAfter, {
+          textDecoration: anyHasOther ? otherToken : 'none',
+          textDecorationLine: anyHasOther ? otherToken : 'none',
+        });
+      }
+      return applyInlineStyleToSelection(root, range, {
+        textDecoration: anyHasOther ? otherToken : 'none',
+        textDecorationLine: anyHasOther ? otherToken : 'none',
+      });
+    } else {
+      const nextVal = anyHasOther ? 'underline line-through' : targetToken;
+      return applyInlineStyleToSelection(root, range, {
+        textDecoration: nextVal,
+        textDecorationLine: nextVal,
+      });
+    }
+  }
+
+  if (format === 'subscript' || format === 'superscript') {
+    const targetAlign = format === 'subscript' ? 'sub' : 'super';
+    const tagSet = format === 'subscript' ? new Set(['SUB']) : new Set(['SUP']);
+    const allActive = textNodes.every((tn) => {
+      if (hasAncestorTagInRoot(root, tn, tagSet)) return true;
+      const el = tn.parentElement;
+      if (!el) return false;
+      return window.getComputedStyle(el).verticalAlign === targetAlign;
+    });
+    if (allActive) {
+      const hasTag = textNodes.some((tn) => Boolean(hasAncestorTagInRoot(root, tn, tagSet)));
+      if (hasTag) {
+        root.focus({ preventScroll: true });
+        restoreRange(range);
+        document.execCommand(format, false);
+      }
+      return applyInlineStyleToSelection(root, getActiveRange(root, range) || range, {
+        verticalAlign: 'baseline',
+        fontSize: 'inherit',
+      });
+    }
+    return applyInlineStyleToSelection(root, range, {
+      verticalAlign: targetAlign,
+      fontSize: '0.75em',
+    });
+  }
+
+  return range;
+}
+
+const INLINE_FORMAT_TAGS = new Set([
+  'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'SUB', 'SUP', 'FONT', 'MARK',
+]);
+
+/**
+ * Strips all inline formatting (bold, italic, underline, colors, font-size, font-family,
+ * letter-spacing, highlights, semantic tags) cleanly on both mobile and desktop.
+ */
+export function clearInlineFormattingOnSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null
+): Range | null {
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
+
+  if (range.collapsed) {
+    root.focus({ preventScroll: true });
+    restoreRange(range);
+    document.execCommand('removeFormat', false);
+    const after = getActiveRange(root, range);
+    return after ? after.cloneRange() : range;
+  }
+
+  // First try native removeFormat for semantic tags like <b>/<i>/<u>
+  root.focus({ preventScroll: true });
+  restoreRange(range);
+  try {
+    document.execCommand('removeFormat', false);
+  } catch {
+    // proceed with DOM cleanup
+  }
+
+  const cleanRange = (getActiveRange(root, range) || range).cloneRange();
+  const textNodes = getSelectedTextNodes(root, cleanRange);
+  if (textNodes.length === 0) return cleanRange;
+
+  const startContainer = cleanRange.startContainer;
+  const startOffset = cleanRange.startOffset;
+  const endContainer = cleanRange.endContainer;
+  const endOffset = cleanRange.endOffset;
+
+  let firstNode: Node | null = null;
+  let lastNode: Node | null = null;
+
+  for (const textNode of textNodes) {
+    let targetNode = textNode;
+    let sliceStart = 0;
+    let sliceEnd = targetNode.data.length;
+    if (targetNode === startContainer) sliceStart = startOffset;
+    if (targetNode === endContainer) sliceEnd = endOffset;
+    if (sliceStart >= sliceEnd) continue;
+
+    if (sliceEnd < targetNode.data.length) targetNode.splitText(sliceEnd);
+    if (sliceStart > 0) targetNode = targetNode.splitText(sliceStart);
+
+    // Strip inline styles or unwrap single-child formatting ancestors inside root
+    let parent = targetNode.parentElement;
+    while (
+      parent &&
+      parent !== root &&
+      (parent.tagName === 'SPAN' || INLINE_FORMAT_TAGS.has(parent.tagName))
+    ) {
+      if (parent.childNodes.length === 1) {
+        const grandParent = parent.parentElement;
+        unwrapElementPreservingChildren(parent);
+        parent = grandParent;
+      } else {
+        parent.style.fontWeight = '';
+        parent.style.fontStyle = '';
+        parent.style.textDecoration = '';
+        parent.style.textDecorationLine = '';
+        parent.style.color = '';
+        parent.style.backgroundColor = '';
+        parent.style.fontSize = '';
+        parent.style.fontFamily = '';
+        parent.style.letterSpacing = '';
+        parent.style.verticalAlign = '';
+        break;
+      }
+    }
+
+    if (!firstNode) firstNode = targetNode;
+    lastNode = targetNode;
+  }
+
+  if (firstNode && lastNode) {
+    const newRange = document.createRange();
+    newRange.setStartBefore(firstNode);
+    newRange.setEndAfter(lastNode);
+    restoreRange(newRange);
+    return newRange;
+  }
+
+  return cleanRange;
+}
+
 const BLOCK_TAG_NAMES = new Set([
   'P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'TD', 'TH',
 ]);
@@ -184,15 +520,11 @@ function findClosestBlock(root: HTMLElement, node: Node | null): HTMLElement | n
   return null;
 }
 
-export function applyBlockStyleToSelection(
-  root: HTMLElement,
-  fallbackRange: Range | null,
-  styles: Partial<Record<'lineHeight' | 'marginBottom' | 'marginTop' | 'letterSpacing' | 'textAlign' | 'paddingLeft', string>>
-): boolean {
-  const range = getActiveRange(root, fallbackRange);
-  if (!range) return false;
-  restoreRange(range);
+const REPLACEABLE_HEADING_BLOCKS = new Set([
+  'P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE',
+]);
 
+function collectTargetBlocks(root: HTMLElement, range: Range): HTMLElement[] {
   const blocks = new Set<HTMLElement>();
   const startBlock = findClosestBlock(root, range.startContainer);
   const endBlock = findClosestBlock(root, range.endContainer);
@@ -221,9 +553,44 @@ export function applyBlockStyleToSelection(
     }
   }
 
-  if (blocks.size === 0) {
-    // Wrap direct content or apply on root children
-    return false;
+  // Filter out outer ancestor blocks if a more specific inner block (e.g. TD or inner P) is already included
+  const list = Array.from(blocks);
+  const leafBlocks = list.filter(
+    (b) => !list.some((other) => other !== b && b.contains(other))
+  );
+
+  // If text sits directly inside `root` with no block wrapper (common after Ctrl+A delete on mobile),
+  // wrap the contiguous inline children in a <p> so block styling always works.
+  if (leafBlocks.length === 0 && root.childNodes.length > 0) {
+    const p = document.createElement('p');
+    const directChildren = Array.from(root.childNodes);
+    const hasOnlyInline = directChildren.every(
+      (n) =>
+        n.nodeType === Node.TEXT_NODE ||
+        (n.nodeType === Node.ELEMENT_NODE && !BLOCK_TAG_NAMES.has((n as HTMLElement).tagName))
+    );
+    if (hasOnlyInline) {
+      directChildren.forEach((n) => p.appendChild(n));
+      root.appendChild(p);
+      return [p];
+    }
+  }
+
+  return leafBlocks;
+}
+
+export function applyBlockStyleToSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  styles: Partial<Record<'lineHeight' | 'marginBottom' | 'marginTop' | 'letterSpacing' | 'textAlign' | 'paddingLeft', string>>
+): Range | null {
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
+
+  const blocks = collectTargetBlocks(root, range);
+  if (blocks.length === 0) {
+    return null;
   }
 
   blocks.forEach((blk) => {
@@ -232,7 +599,143 @@ export function applyBlockStyleToSelection(
     });
   });
 
-  return true;
+  if (isRangeValidInRoot(root, range)) {
+    restoreRange(range);
+    return range;
+  }
+  const fallback = document.createRange();
+  fallback.selectNodeContents(blocks[blocks.length - 1]);
+  restoreRange(fallback);
+  return fallback;
+}
+
+export function applyAlignmentToSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  align: 'left' | 'center' | 'right' | 'justify'
+): Range | null {
+  const res = applyBlockStyleToSelection(root, fallbackRange, { textAlign: align });
+  if (res) return res;
+  const resolved = getActiveRange(root, fallbackRange)?.cloneRange() ?? null;
+  root.focus({ preventScroll: true });
+  if (resolved) restoreRange(resolved);
+  const cmdMap = {
+    left: 'justifyLeft',
+    center: 'justifyCenter',
+    right: 'justifyRight',
+    justify: 'justifyFull',
+  };
+  document.execCommand(cmdMap[align], false);
+  const after = getActiveRange(root, resolved);
+  return after ? after.cloneRange() : resolved;
+}
+
+export function applyIndentToSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  direction: 'indent' | 'outdent'
+): Range | null {
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
+  const blocks = collectTargetBlocks(root, range);
+
+  // Inside list items, try native execCommand first
+  const hasListItem = blocks.some((b) => b.tagName === 'LI');
+  if (hasListItem) {
+    const beforeHtml = root.innerHTML;
+    root.focus({ preventScroll: true });
+    restoreRange(range);
+    document.execCommand(direction, false);
+    if (root.innerHTML !== beforeHtml) {
+      const after = getActiveRange(root, range);
+      return after ? after.cloneRange() : range;
+    }
+  }
+
+  // Pure-DOM indent/outdent on blocks (100% reliable on mobile)
+  blocks.forEach((blk) => {
+    const currentPx = parseFloat(window.getComputedStyle(blk).paddingLeft) || 0;
+    const currentPt = Math.round((currentPx * 72) / 96);
+    const nextPt = direction === 'indent' ? Math.min(144, currentPt + 18) : Math.max(0, currentPt - 18);
+    blk.style.paddingLeft = nextPt > 0 ? `${nextPt}pt` : '';
+  });
+
+  if (isRangeValidInRoot(root, range)) {
+    restoreRange(range);
+    return range;
+  }
+  return null;
+}
+
+export function toggleListOnSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  listType: 'ul' | 'ol'
+): Range | null {
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
+  const beforeHtml = root.innerHTML;
+
+  // Attempt native command first with pre-cloned range restored after focus
+  root.focus({ preventScroll: true });
+  restoreRange(range);
+  try {
+    document.execCommand(listType === 'ul' ? 'insertUnorderedList' : 'insertOrderedList', false);
+  } catch {
+    // fallback below
+  }
+  if (root.innerHTML !== beforeHtml) {
+    const after = getActiveRange(root, range);
+    return after ? after.cloneRange() : range;
+  }
+
+  // Pure-DOM fallback if mobile browser ignored execCommand
+  const blocks = collectTargetBlocks(root, range);
+  if (blocks.length === 0) return range;
+
+  const firstList = blocks[0].tagName === 'LI' ? blocks[0].parentElement : null;
+  if (firstList && firstList.tagName.toLowerCase() === listType) {
+    // Unwrap list items back to <p>
+    const frag = document.createDocumentFragment();
+    let lastP: HTMLElement | null = null;
+    Array.from(firstList.children).forEach((li) => {
+      const p = document.createElement('p');
+      while (li.firstChild) p.appendChild(li.firstChild);
+      frag.appendChild(p);
+      lastP = p;
+    });
+    firstList.parentNode?.replaceChild(frag, firstList);
+    if (lastP) {
+      const nr = document.createRange();
+      nr.selectNodeContents(lastP);
+      restoreRange(nr);
+      return nr;
+    }
+    return null;
+  }
+
+  // Wrap selected blocks into a new <ul> or <ol>
+  const listEl = document.createElement(listType);
+  const firstBlock = blocks[0];
+  firstBlock.parentNode?.insertBefore(listEl, firstBlock);
+  let lastLi: HTMLElement | null = null;
+  blocks.forEach((blk) => {
+    const li = document.createElement('li');
+    while (blk.firstChild) li.appendChild(blk.firstChild);
+    if (!li.firstChild) li.innerHTML = '<br />';
+    listEl.appendChild(li);
+    blk.remove();
+    lastLi = li;
+  });
+  if (lastLi) {
+    const nr = document.createRange();
+    nr.selectNodeContents(listEl);
+    restoreRange(nr);
+    return nr;
+  }
+  return null;
 }
 
 export function insertHtmlAtCaret(
@@ -240,8 +743,9 @@ export function insertHtmlAtCaret(
   fallbackRange: Range | null,
   html: string
 ): Range | null {
-  root.focus();
-  let range = getActiveRange(root, fallbackRange);
+  // Resolve & clone BEFORE calling focus() so mobile selection isn't reset
+  let range = getActiveRange(root, fallbackRange)?.cloneRange() ?? null;
+  root.focus({ preventScroll: true });
   if (!range) {
     range = document.createRange();
     range.selectNodeContents(root);
@@ -273,35 +777,77 @@ export function applyHeadingFormat(
   root: HTMLElement,
   fallbackRange: Range | null,
   styleKey: 'p' | 'title' | 'subtitle' | 'h1' | 'h2' | 'h3' | 'h4' | 'blockquote'
-) {
-  root.focus();
-  const range = getActiveRange(root, fallbackRange);
-  if (range) restoreRange(range);
+): Range | null {
+  // Resolve & clone BEFORE mutating DOM so native mobile <select> blur never loses selection
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+  const range = resolved.cloneRange();
+  const wasCollapsed = range.collapsed;
+
+  const targetTag =
+    styleKey === 'title' ? 'h1' : styleKey === 'subtitle' ? 'p' : styleKey;
+
+  const blocks = collectTargetBlocks(root, range);
+  if (blocks.length === 0) {
+    root.focus({ preventScroll: true });
+    restoreRange(range);
+    document.execCommand('formatBlock', false, targetTag);
+    return getActiveRange(root, range)?.cloneRange() ?? range;
+  }
+
+  const converted: HTMLElement[] = [];
+  for (const blk of blocks) {
+    if (REPLACEABLE_HEADING_BLOCKS.has(blk.tagName) && blk !== root) {
+      const replacement = document.createElement(targetTag);
+      if (blk.style.textAlign) replacement.style.textAlign = blk.style.textAlign;
+      if (blk.style.lineHeight) replacement.style.lineHeight = blk.style.lineHeight;
+      if (blk.style.paddingLeft) replacement.style.paddingLeft = blk.style.paddingLeft;
+      while (blk.firstChild) {
+        replacement.appendChild(blk.firstChild);
+      }
+      if (!replacement.firstChild) replacement.innerHTML = '<br />';
+      blk.parentNode?.replaceChild(replacement, blk);
+      converted.push(replacement);
+    } else {
+      converted.push(blk);
+    }
+  }
 
   if (styleKey === 'title') {
-    document.execCommand('formatBlock', false, 'h1');
-    applyBlockStyleToSelection(root, getActiveRange(root, range), {
-      lineHeight: '1.25',
-      marginBottom: '6pt',
+    converted.forEach((el) => {
+      el.style.lineHeight = '1.25';
+      el.style.marginBottom = '6pt';
+      el.style.fontSize = '22pt';
+      el.style.fontWeight = '800';
     });
-    applyInlineStyleToSelection(root, getActiveRange(root, range), {
-      fontSize: '22pt',
-      fontWeight: '800',
+  } else if (styleKey === 'subtitle') {
+    converted.forEach((el) => {
+      el.style.fontSize = '14pt';
+      el.style.color = '#475569';
+      el.style.fontWeight = '500';
     });
-    return;
+  } else if (styleKey === 'p') {
+    // Reset explicit title/subtitle inline overrides when switching back to Normal
+    converted.forEach((el) => {
+      el.style.fontSize = '';
+      el.style.fontWeight = '';
+    });
   }
 
-  if (styleKey === 'subtitle') {
-    document.execCommand('formatBlock', false, 'p');
-    applyInlineStyleToSelection(root, getActiveRange(root, range), {
-      fontSize: '14pt',
-      color: '#475569',
-      fontWeight: '500',
-    });
-    return;
+  if (converted.length > 0) {
+    const newRange = document.createRange();
+    if (wasCollapsed) {
+      newRange.selectNodeContents(converted[converted.length - 1]);
+      newRange.collapse(false);
+    } else {
+      newRange.setStart(converted[0], 0);
+      newRange.setEnd(converted[converted.length - 1], converted[converted.length - 1].childNodes.length);
+    }
+    restoreRange(newRange);
+    return newRange;
   }
 
-  document.execCommand('formatBlock', false, styleKey);
+  return range;
 }
 
 export function getActiveTableContext(

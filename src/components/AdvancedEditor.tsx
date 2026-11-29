@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import 'react-quill-new/dist/quill.snow.css';
 import ReactQuill from 'react-quill-new';
 import { AppIcon } from '@/components/AppIcons';
-import { LessonPrintPage } from '@/components/print-doc/printDocTypes';
+import { LessonPrintPage, LessonPrintPreset } from '@/components/print-doc/printDocTypes';
 import PrintDocEditor from '@/components/print-doc/PrintDocEditor';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
@@ -37,6 +37,12 @@ interface AdvancedEditorProps {
   /** Saved print pages attached to this lesson/methodology post */
   printPages?: LessonPrintPage[];
   onPrintPagesChange?: (pages: LessonPrintPage[]) => void;
+  /** Saved print presets configured on the Print page */
+  printPresets?: LessonPrintPreset[];
+  onPrintPresetsChange?: (presets: LessonPrintPreset[]) => void;
+  onQuickSavePrintPresets?: (presets: LessonPrintPreset[]) => Promise<void> | void;
+  postId?: string;
+  postCollection?: 'lessons' | 'methodologies' | 'posts';
   postTitle?: string;
   postCode?: string;
   onQuickSavePrintPages?: (pages: LessonPrintPage[]) => Promise<void> | void;
@@ -54,6 +60,11 @@ export default function AdvancedEditor({
   onActiveTabChange,
   printPages,
   onPrintPagesChange,
+  printPresets,
+  onPrintPresetsChange,
+  onQuickSavePrintPresets,
+  postId,
+  postCollection,
   postTitle,
   postCode,
   onQuickSavePrintPages,
@@ -65,6 +76,8 @@ export default function AdvancedEditor({
   const [internalTab, setInternalTab] = useState<AdvancedEditorTab>(editorMode);
   const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
   const quillRef = useRef<any>(null);
+  const quillWrapRef = useRef<HTMLDivElement | null>(null);
+  const lastQuillSelectionRef = useRef<{ index: number; length: number } | null>(null);
 
   const currentTab: AdvancedEditorTab = activeTab ?? internalTab;
 
@@ -74,6 +87,82 @@ export default function AdvancedEditor({
       setInternalTab(editorMode);
     }
   }, [editorMode, activeTab, internalTab]);
+
+  // Preserve mobile text selection in Word Style (ReactQuill) across toolbar button & picker taps
+  useEffect(() => {
+    if (!mounted || currentTab !== 'word') return;
+    let cleanup: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      const editor = quillRef.current?.getEditor?.();
+      const wrap = quillWrapRef.current;
+      if (!editor || !wrap) return;
+      const toolbar = wrap.querySelector('.ql-toolbar') as HTMLElement | null;
+      const qlEditor = wrap.querySelector('.ql-editor') as HTMLElement | null;
+
+      const onSelectionChange = (range: { index: number; length: number } | null) => {
+        if (range && range.length > 0) {
+          lastQuillSelectionRef.current = { index: range.index, length: range.length };
+        }
+      };
+      const onTextChange = (delta: any, _old: any, source: string) => {
+        if (source === 'user') {
+          const hasTextMutation = Array.isArray(delta?.ops)
+            ? delta.ops.some((op: any) => op.insert !== undefined || op.delete !== undefined)
+            : true;
+          if (hasTextMutation) {
+            lastQuillSelectionRef.current = null;
+          }
+        }
+      };
+      const onEditorClick = () => {
+        const cur = editor.getSelection();
+        if (cur && cur.length === 0) {
+          lastQuillSelectionRef.current = null;
+        }
+      };
+      const onToolbarPointerDown = () => {
+        const cur = editor.getSelection();
+        if (cur && cur.length > 0) {
+          lastQuillSelectionRef.current = { index: cur.index, length: cur.length };
+        }
+      };
+      const onToolbarClickCapture = (e: Event) => {
+        const target = e.target as HTMLElement | null;
+        if (!target) return;
+        const isAction = Boolean(target.closest('button, .ql-picker-item'));
+        if (!isAction) return;
+        const cur = editor.getSelection();
+        const saved = lastQuillSelectionRef.current;
+        if ((!cur || cur.length === 0) && saved && saved.length > 0) {
+          const docLen = Math.max(0, editor.getLength() - 1);
+          const safeIndex = Math.min(saved.index, docLen);
+          const safeLen = Math.min(saved.length, Math.max(0, docLen - safeIndex));
+          if (safeLen > 0) {
+            editor.setSelection(safeIndex, safeLen, 'silent');
+          }
+        }
+      };
+
+      editor.on('selection-change', onSelectionChange);
+      editor.on('text-change', onTextChange);
+      qlEditor?.addEventListener('click', onEditorClick);
+      toolbar?.addEventListener('pointerdown', onToolbarPointerDown, true);
+      toolbar?.addEventListener('click', onToolbarClickCapture, true);
+
+      cleanup = () => {
+        editor.off('selection-change', onSelectionChange);
+        editor.off('text-change', onTextChange);
+        qlEditor?.removeEventListener('click', onEditorClick);
+        toolbar?.removeEventListener('pointerdown', onToolbarPointerDown, true);
+        toolbar?.removeEventListener('click', onToolbarClickCapture, true);
+      };
+    }, 60);
+
+    return () => {
+      window.clearTimeout(timer);
+      cleanup?.();
+    };
+  }, [mounted, currentTab]);
 
   const handleSelectTab = (tab: AdvancedEditorTab) => {
     if (activeTab === undefined) {
@@ -85,20 +174,23 @@ export default function AdvancedEditor({
     }
   };
 
-  const modules = {
-    toolbar: [
-      [{ 'font': ['sans-serif', 'battambang', 'kantumruy-pro', 'moul', 'suwannaphum', 'hanuman', 'chenla', 'fasthand', 'inter', 'roboto'] }],
-      [{ 'size': ['12px', '14px', '16px', '18px', '20px', '24px', '30px', '36px'] }],
-      [{ 'header': [1, 2, 3, 4, 5, 6, false] }],
-      ['bold', 'italic', 'underline', 'strike'],
-      [{ 'color': [] }, { 'background': [] }],
-      [{ 'script': 'sub'}, { 'script': 'super' }],
-      [{ 'list': 'ordered'}, { 'list': 'bullet' }],
-      [{ 'indent': '-1'}, { 'indent': '+1' }, { 'align': [] }],
-      ['link', 'image', 'video'],
-      ['clean']
-    ],
-  };
+  const modules = useMemo(
+    () => ({
+      toolbar: [
+        [{ 'font': ['sans-serif', 'battambang', 'kantumruy-pro', 'moul', 'suwannaphum', 'hanuman', 'chenla', 'fasthand', 'inter', 'roboto'] }],
+        [{ 'size': ['12px', '14px', '16px', '18px', '20px', '24px', '30px', '36px'] }],
+        [{ 'header': [1, 2, 3, 4, 5, 6, false] }],
+        ['bold', 'italic', 'underline', 'strike'],
+        [{ 'color': [] }, { 'background': [] }],
+        [{ 'script': 'sub'}, { 'script': 'super' }],
+        [{ 'list': 'ordered'}, { 'list': 'bullet' }],
+        [{ 'indent': '-1'}, { 'indent': '+1' }, { 'align': [] }],
+        ['link', 'image', 'video'],
+        ['clean']
+      ],
+    }),
+    []
+  );
 
   const handleInsertCode = () => {
     if (!codeToEmbed.trim()) return;
@@ -311,7 +403,16 @@ export default function AdvancedEditor({
         {/* Word Mode */}
         {currentTab === 'word' && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ background: 'var(--main-bg)', borderRadius: '12px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
+            <div
+              ref={quillWrapRef}
+              style={{
+                background: 'var(--main-bg)',
+                borderRadius: '12px',
+                border: '1px solid var(--border-color)',
+                overflow: 'visible',
+                paddingBottom: '48px',
+              }}
+            >
               <ReactQuill 
                 ref={quillRef}
                 theme="snow" 
@@ -319,7 +420,7 @@ export default function AdvancedEditor({
                 onChange={onChange} 
                 modules={modules}
                 placeholder={placeholder || "សរសេរអត្ថបទទីនេះ..."}
-                style={{ height: '350px' }}
+                style={{ minHeight: '350px' }}
               />
             </div>
           </div>
@@ -366,7 +467,16 @@ export default function AdvancedEditor({
           onClose={() => setIsPrintPreviewOpen(false)}
           postTitle={postTitle || 'ឯកសារសម្រាប់ Print'}
           postCode={postCode}
+          postId={postId}
+          postCollection={postCollection}
           pages={safePrintPages}
+          presets={printPresets}
+          onSavePresets={async (nextPresets) => {
+            onPrintPresetsChange?.(nextPresets);
+            if (onQuickSavePrintPresets) {
+              await onQuickSavePrintPresets(nextPresets);
+            }
+          }}
         />
       )}
     </div>
