@@ -3,6 +3,9 @@ import { useEffect, useState, use } from 'react';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import { useRouter } from 'next/navigation';
 import 'react-quill-new/dist/quill.snow.css';
+import { AppIcon } from '@/components/AppIcons';
+import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 function renderContentWithEmbeds(html: string, embeddedCodes?: string[]) {
   if (!html) return '';
@@ -37,7 +40,10 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string>('');
+  const [userName, setUserName] = useState<string>('');
   const [availableTags, setAvailableTags] = useState<any[]>([]);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
   // Mobile Desktop View state
   const [isMobile, setIsMobile] = useState(false);
@@ -64,6 +70,8 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setUserId(localStorage.getItem('userId'));
+      setUserRole(localStorage.getItem('userRole') || '');
+      setUserName(localStorage.getItem('userName') || '');
     }
   }, []);
 
@@ -247,6 +255,59 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
               </span>
             );
           })}
+
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {hasSavedPrintPages(post) && (
+              <button
+                type="button"
+                onClick={() => setIsPrintModalOpen(true)}
+                className="btn"
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  background: '#4f46e5',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="printer" size={15} />
+                <span>ព្រីនឯកសារ ({post.printPages.length} ទំព័រ)</span>
+              </button>
+            )}
+            {(userRole === 'admin' || (userName && post.author === userName) || (userId && post.authorId === userId)) && (
+              <button
+                type="button"
+                onClick={() =>
+                  router.push(
+                    `/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${encodeURIComponent(post.collectionName || 'lessons')}&returnTo=${encodeURIComponent(`/dashboard/view/${post.postCode || post.id}`)}`
+                  )
+                }
+                className="btn"
+                style={{
+                  padding: '0.35rem 0.7rem',
+                  background: 'rgba(59, 130, 246, 0.12)',
+                  color: '#2563eb',
+                  border: '1px solid rgba(59, 130, 246, 0.3)',
+                  borderRadius: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.32rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="edit" size={14} />
+                <span>កែប្រែ</span>
+              </button>
+            )}
+          </div>
         </div>      </div>
 
       {/* Content */}
@@ -373,6 +434,16 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           )}
         </div>
       </div>
+
+      {hasSavedPrintPages(post) && (
+        <LessonPrintPagesModal
+          isOpen={isPrintModalOpen}
+          onClose={() => setIsPrintModalOpen(false)}
+          postTitle={post.title || ''}
+          postCode={post.postCode}
+          pages={post.printPages}
+        />
+      )}
       
     </div>
   );

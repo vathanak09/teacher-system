@@ -5,6 +5,9 @@ import { useRouter } from 'next/navigation';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import SortDropdown from '@/components/SortDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
+import { AppIcon } from '@/components/AppIcons';
+import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 export default function FavoritesPage() {
   const router = useRouter();
@@ -31,6 +34,7 @@ export default function FavoritesPage() {
 
   // Read post state
   const [selectedPost, setSelectedPost] = useState<any>(null);
+  const [printModalPost, setPrintModalPost] = useState<any | null>(null);
 
   // --- Caching Logic ---
   useEffect(() => {
@@ -232,7 +236,32 @@ export default function FavoritesPage() {
 
                 <div className="flex-between" style={{ alignItems: 'flex-start', marginBottom: '0.5rem' }}>
                   <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.25rem', lineHeight: '1.4' }}>{post.title}</h3>
-                  <div style={{ display: 'flex', gap: '0.25rem' }}>
+                  <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center' }}>
+                    {hasSavedPrintPages(post) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPrintModalPost(post);
+                        }}
+                        className="btn"
+                        style={{
+                          padding: '0.32rem 0.55rem',
+                          background: 'rgba(79, 70, 229, 0.12)',
+                          color: '#4f46e5',
+                          border: '1px solid rgba(79, 70, 229, 0.3)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.28rem',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                        }}
+                        title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                      >
+                        <AppIcon name="printer" size={14} />
+                        <span>Print ({post.printPages.length})</span>
+                      </button>
+                    )}
                     <button onClick={(e) => handleShare(e, post.postCode, post.id)} className="btn" style={{ padding: '0.4rem', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: 'none' }} title="Share">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
                     </button>
@@ -373,6 +402,14 @@ export default function FavoritesPage() {
         </div>
       </div>
     )}
+
+    <LessonPrintPagesModal
+      isOpen={Boolean(printModalPost)}
+      onClose={() => setPrintModalPost(null)}
+      postTitle={printModalPost?.title || ''}
+      postCode={printModalPost?.postCode}
+      pages={printModalPost?.printPages || []}
+    />
     </>
   );
 }

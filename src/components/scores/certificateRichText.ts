@@ -135,17 +135,34 @@ export interface RichFontChoice {
 }
 
 export const BUILTIN_RICH_FONT_CHOICES: RichFontChoice[] = [
-  // Khmer Web Fonts
-  { label: 'Moul (អក្សរមូល Web)', value: "'Moul', 'Khmer OS Muol Light', serif", group: 'khmer_web' },
-  { label: 'Siemreap (សៀមរាប Web)', value: "'Siemreap', 'Khmer OS Siemreap', serif", group: 'khmer_web' },
-  { label: 'Kantumruy Pro (ទំនើប)', value: "'Kantumruy Pro', sans-serif", group: 'khmer_web' },
+  // All 27 Khmer Google Fonts
+  { label: 'Kantumruy Pro (កន្ទ្រុមរុយ Pro)', value: "'Kantumruy Pro', sans-serif", group: 'khmer_web' },
   { label: 'Battambang (បាត់ដំបង)', value: "'Battambang', 'Khmer OS Battambang', serif", group: 'khmer_web' },
-  { label: 'Koulen (គូលែន)', value: "'Koulen', 'Khmer OS Muol', sans-serif", group: 'khmer_web' },
-  { label: 'Metal (មេតាល់)', value: "'Metal', 'Khmer OS Bokor', serif", group: 'khmer_web' },
+  { label: 'Siemreap (សៀមរាប)', value: "'Siemreap', 'Khmer OS Siemreap', serif", group: 'khmer_web' },
+  { label: 'Moul (អក្សរមូល)', value: "'Moul', 'Khmer OS Muol Light', serif", group: 'khmer_web' },
+  { label: 'Moulpali (មូលបាលី)', value: "'Moulpali', 'Khmer OS Muol Pali', serif", group: 'khmer_web' },
+  { label: 'Noto Sans Khmer (ណូតូ Sans)', value: "'Noto Sans Khmer', sans-serif", group: 'khmer_web' },
+  { label: 'Noto Serif Khmer (ណូតូ Serif)', value: "'Noto Serif Khmer', serif", group: 'khmer_web' },
+  { label: 'Nokora (នគរា)', value: "'Nokora', sans-serif", group: 'khmer_web' },
+  { label: 'Koh Santepheap (កោះសន្តិភាព)', value: "'Koh Santepheap', serif", group: 'khmer_web' },
   { label: 'Suwannaphum (សុវណ្ណភូមិ)', value: "'Suwannaphum', serif", group: 'khmer_web' },
   { label: 'Hanuman (ហនុមាន)', value: "'Hanuman', serif", group: 'khmer_web' },
+  { label: 'Content (ខ្លឹមសារ)', value: "'Content', 'Khmer OS Content', serif", group: 'khmer_web' },
+  { label: 'Khmer (ខ្មែរ)', value: "'Khmer', sans-serif", group: 'khmer_web' },
   { label: 'Chenla (ចេនឡា)', value: "'Chenla', serif", group: 'khmer_web' },
-  { label: 'Fasthand (អក្សរដៃ)', value: "'Fasthand', cursive", group: 'khmer_web' },
+  { label: 'Koulen (គូលែន)', value: "'Koulen', 'Khmer OS Muol', sans-serif", group: 'khmer_web' },
+  { label: 'Bayon (បាយ័ន)', value: "'Bayon', sans-serif", group: 'khmer_web' },
+  { label: 'Angkor (អង្គរ)', value: "'Angkor', serif", group: 'khmer_web' },
+  { label: 'Dangrek (ដងរែក)', value: "'Dangrek', sans-serif", group: 'khmer_web' },
+  { label: 'Preahvihear (ព្រះវិហារ)', value: "'Preahvihear', sans-serif", group: 'khmer_web' },
+  { label: 'Odor Mean Chey (ឧត្តរមានជ័យ)', value: "'Odor Mean Chey', serif", group: 'khmer_web' },
+  { label: 'Bokor (បូកគោ)', value: "'Bokor', 'Khmer OS Bokor', serif", group: 'khmer_web' },
+  { label: 'Metal (មេតាល់)', value: "'Metal', 'Khmer OS Metal Chrieng', serif", group: 'khmer_web' },
+  { label: 'Kdam Thmor Pro (ក្តាមថ្ម Pro)', value: "'Kdam Thmor Pro', sans-serif", group: 'khmer_web' },
+  { label: 'Konkhmer Sleokchher (កូនខ្មែរស្លឹកឈើ)', value: "'Konkhmer Sleokchher', sans-serif", group: 'khmer_web' },
+  { label: 'Freehand (អក្សរដៃ Freehand)', value: "'Freehand', 'Khmer OS Freehand', cursive", group: 'khmer_web' },
+  { label: 'Fasthand (អក្សរដៃ Fasthand)', value: "'Fasthand', cursive", group: 'khmer_web' },
+  { label: 'Taprom (តាព្រហ្ម)', value: "'Taprom', cursive", group: 'khmer_web' },
 
   // Khmer Local PC Fonts (Windows / Office)
   { label: 'Khmer OS Muol Light (PC)', value: "'Khmer OS Muol Light', 'Moul', serif", group: 'khmer_pc' },

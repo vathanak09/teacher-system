@@ -1,0 +1,726 @@
+"use client";
+
+import React, { useEffect, useRef } from 'react';
+import { AppIcon } from '@/components/AppIcons';
+import {
+  BUILTIN_RICH_FONT_CHOICES,
+  formatLocalFontFamilyCss,
+} from '@/components/scores/certificateRichText';
+import {
+  CM_TO_PX,
+  FloatingStrokeStyle,
+  LessonPrintPage,
+  PrintFloatingElement,
+  getPageDimensions,
+} from './printDocTypes';
+import { getFloatingElementBoxStyle } from './PrintDocPageRenderer';
+import { DOC_FONT_SIZES_PT } from './printDocDomCommands';
+
+const MM_TO_PX = CM_TO_PX / 10;
+
+const FLOATING_FILL_SWATCHES = [
+  'transparent',
+  '#ffffff',
+  '#f8fafc',
+  '#eff6ff',
+  '#fefce8',
+  '#ecfdf5',
+  '#f5f3ff',
+  '#fef2f2',
+  '#fff7ed',
+  '#e2e8f0',
+  '#1e293b',
+];
+
+const FLOATING_STROKE_SWATCHES = [
+  '#0f172a',
+  '#334155',
+  '#94a3b8',
+  '#2563eb',
+  '#1e3a8a',
+  '#059669',
+  '#d97706',
+  '#dc2626',
+  '#7c3aed',
+];
+
+const pillStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '0.2rem',
+  height: '24px',
+  padding: '0 0.4rem',
+  borderRadius: '5px',
+  borderWidth: '1px',
+  borderStyle: 'solid',
+  borderColor: '#cbd5e1',
+  background: '#ffffff',
+  color: '#0f172a',
+  fontSize: '0.72rem',
+  fontWeight: 600,
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+};
+
+export interface FloatingElementInspectorBarProps {
+  element: PrintFloatingElement;
+  onUpdate: (patch: Partial<PrintFloatingElement>) => void;
+  onBringForward: () => void;
+  onSendBackward: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+export function FloatingElementInspectorBar({
+  element,
+  onUpdate,
+  onBringForward,
+  onSendBackward,
+  onDuplicate,
+  onDelete,
+  onClose,
+}: FloatingElementInspectorBarProps) {
+  const kindLabel =
+    element.kind === 'textbox'
+      ? 'ប្រអប់អក្សរ (Textbox)'
+      : element.kind === 'callout'
+      ? 'ប្រអប់ចំណាំ (Note Box)'
+      : 'រូបភាពអូសផ្លាស់ទី (Image)';
+
+  return (
+    <div
+      style={{
+        background: '#fffbeb',
+        borderBottom: '1px solid #fde68a',
+        padding: '0.45rem 0.65rem',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.4rem',
+        fontSize: '0.73rem',
+        color: '#0f172a',
+      }}
+    >
+      {/* Row A: Element label, Fill, Opacity, Stroke, Thickness, Radius, Padding, Shadow */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.32rem' }}>
+        <span style={{ fontWeight: 800, color: '#b45309', marginRight: '0.15rem' }}>
+          {kindLabel}
+        </span>
+
+        {/* Fill Color + Swatches + Transparent */}
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 700 }}>
+          <span>Fill:</span>
+          <input
+            type="color"
+            value={element.fillColor === 'transparent' ? '#ffffff' : element.fillColor}
+            onChange={(e) => onUpdate({ fillColor: e.target.value })}
+            style={{ width: '24px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', cursor: 'pointer', padding: 0 }}
+            title="ពណ៌ផ្ទៃខាងក្នុង (Fill)"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => onUpdate({ fillColor: 'transparent' })}
+          style={{
+            ...pillStyle,
+            borderColor: element.fillColor === 'transparent' ? '#4f46e5' : '#cbd5e1',
+            background: element.fillColor === 'transparent' ? '#eef2ff' : '#ffffff',
+          }}
+          title="ផ្ទៃថ្លា (No Fill)"
+        >
+          ថ្លា
+        </button>
+        <div style={{ display: 'inline-flex', gap: '2px', alignItems: 'center' }}>
+          {FLOATING_FILL_SWATCHES.slice(1, 7).map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              onClick={() => onUpdate({ fillColor: hex })}
+              style={{
+                width: '16px',
+                height: '16px',
+                borderRadius: '3px',
+                border: element.fillColor === hex ? '2px solid #4f46e5' : '1px solid #cbd5e1',
+                background: hex,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+              title={`Fill ${hex}`}
+            />
+          ))}
+        </div>
+
+        {/* Fill Opacity */}
+        {element.fillColor !== 'transparent' && (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+            <span>ថ្លា {Math.round((element.fillOpacity ?? 1) * 100)}%</span>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={Math.round((element.fillOpacity ?? 1) * 100)}
+              onChange={(e) => onUpdate({ fillOpacity: Number(e.target.value) / 100 })}
+              style={{ width: '54px' }}
+            />
+          </label>
+        )}
+
+        <span style={{ width: '1px', height: '18px', background: '#fcd34d', margin: '0 2px' }} />
+
+        {/* Stroke Color, Style & Thickness */}
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 700 }}>
+          <span>Stroke:</span>
+          <input
+            type="color"
+            value={element.strokeColor || '#334155'}
+            onChange={(e) =>
+              onUpdate({
+                strokeColor: e.target.value,
+                calloutAccent: element.kind === 'callout' ? e.target.value : element.calloutAccent,
+                strokeStyle: element.strokeStyle === 'none' ? 'solid' : element.strokeStyle,
+                strokeWidthPt: element.strokeWidthPt <= 0 ? 1 : element.strokeWidthPt,
+              })
+            }
+            style={{ width: '24px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', cursor: 'pointer', padding: 0 }}
+            title="ពណ៌ស៊ុម (Stroke Color)"
+          />
+        </label>
+        <div style={{ display: 'inline-flex', gap: '2px', alignItems: 'center' }}>
+          {FLOATING_STROKE_SWATCHES.slice(0, 6).map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  strokeColor: hex,
+                  calloutAccent: element.kind === 'callout' ? hex : element.calloutAccent,
+                  strokeStyle: element.strokeStyle === 'none' ? 'solid' : element.strokeStyle,
+                  strokeWidthPt: element.strokeWidthPt <= 0 ? 1 : element.strokeWidthPt,
+                })
+              }
+              style={{
+                width: '14px',
+                height: '14px',
+                borderRadius: '3px',
+                border: element.strokeColor === hex ? '2px solid #000' : '1px solid rgba(0,0,0,0.2)',
+                background: hex,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+              title={`Stroke ${hex}`}
+            />
+          ))}
+        </div>
+
+        <select
+          aria-label="ប្រភេទបន្ទាត់ Stroke"
+          value={element.strokeStyle}
+          onChange={(e) => {
+            const st = e.target.value as FloatingStrokeStyle;
+            onUpdate({
+              strokeStyle: st,
+              strokeWidthPt: st === 'none' ? 0 : Math.max(0.5, element.strokeWidthPt || 1),
+            });
+          }}
+          style={{ height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+        >
+          <option value="none">គ្មានស៊ុម</option>
+          <option value="solid">បន្ទាត់ត្រង់</option>
+          <option value="dashed">បន្ទាត់ដាច់ៗ</option>
+          <option value="dotted">បន្ទាត់ចំណុច</option>
+          <option value="double">បន្ទាត់ពីរជាន់</option>
+        </select>
+
+        {/* Stroke Thickness (pt) */}
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+          <span>កម្រាស់:</span>
+          <select
+            aria-label="កម្រាស់ Stroke"
+            value={String(element.strokeWidthPt)}
+            onChange={(e) => {
+              const w = Number(e.target.value);
+              onUpdate({
+                strokeWidthPt: w,
+                strokeStyle: w <= 0 ? 'none' : element.strokeStyle === 'none' ? 'solid' : element.strokeStyle,
+              });
+            }}
+            style={{ height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+          >
+            {[0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6].map((pt) => (
+              <option key={pt} value={pt}>
+                {pt}pt
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {/* Corner Radius & Padding */}
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+          <span>កោង:</span>
+          <input
+            type="number"
+            min={0}
+            max={25}
+            step={1}
+            value={element.borderRadiusMm}
+            onChange={(e) => onUpdate({ borderRadiusMm: Math.max(0, Number(e.target.value) || 0) })}
+            style={{ width: '40px', height: '24px', padding: '0 3px', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+          />
+          <span>mm</span>
+        </label>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+          <span>Pad:</span>
+          <input
+            type="number"
+            min={0}
+            max={15}
+            step={0.5}
+            value={element.paddingMm}
+            onChange={(e) => onUpdate({ paddingMm: Math.max(0, Number(e.target.value) || 0) })}
+            style={{ width: '40px', height: '24px', padding: '0 3px', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => onUpdate({ shadow: !element.shadow })}
+          style={{
+            ...pillStyle,
+            background: element.shadow ? '#fef3c7' : '#ffffff',
+            borderColor: element.shadow ? '#f59e0b' : '#cbd5e1',
+          }}
+        >
+          ស្រមោល
+        </button>
+
+        {/* Actions */}
+        <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+          <span style={{ fontSize: '0.68rem', color: '#64748b' }}>
+            X:{Math.round(element.xMm)} Y:{Math.round(element.yMm)} W:{Math.round(element.widthMm)}mm
+          </span>
+          <button type="button" onClick={onBringForward} style={pillStyle} title="នាំមកខាងមុខ">មុខ</button>
+          <button type="button" onClick={onSendBackward} style={pillStyle} title="ដាក់ទៅខាងក្រោយ">ក្រោយ</button>
+          <button type="button" onClick={onDuplicate} style={pillStyle} title="ចម្លងប្រអប់នេះ">
+            <AppIcon name="copy" size={12} />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            style={{ ...pillStyle, background: '#fee2e2', borderColor: '#fecaca', color: '#dc2626' }}
+            title="លុបប្រអប់នេះ"
+          >
+            <AppIcon name="trash" size={12} />
+          </button>
+          <button type="button" onClick={onClose} style={pillStyle} title="បិទការជ្រើស">
+            <AppIcon name="x" size={12} />
+          </button>
+        </div>
+      </div>
+
+      {/* Row B: Typography controls for Textbox & Callout, or ObjectFit for Image */}
+      {element.kind !== 'image' ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.3rem', borderTop: '1px solid #fde68a', paddingTop: '0.35rem' }}>
+          <select
+            aria-label="ពុម្ពអក្សរ Textbox"
+            value={element.fontFamily || "'Kantumruy Pro', sans-serif"}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === '__custom__') {
+                const name = window.prompt('វាយឈ្មោះ Font ក្នុងម៉ាស៊ីន (PC):');
+                if (name && name.trim()) onUpdate({ fontFamily: formatLocalFontFamilyCss(name.trim()) });
+                return;
+              }
+              onUpdate({ fontFamily: v });
+            }}
+            style={{ height: '24px', maxWidth: '175px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+          >
+            <optgroup label="ពុម្ពអក្សរខ្មែរ (Google Fonts)">
+              {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_web').map((f) => (
+                <option key={f.value} value={f.value}>{f.label}</option>
+              ))}
+            </optgroup>
+            <optgroup label="ពុម្ពអក្សរខ្មែរ (PC)">
+              {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_pc').map((f) => (
+                <option key={f.value} value={f.value}>{f.label}</option>
+              ))}
+            </optgroup>
+            <optgroup label="English Fonts">
+              {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'english_web' || f.group === 'english_pc').map((f) => (
+                <option key={f.value} value={f.value}>{f.label}</option>
+              ))}
+            </optgroup>
+            <option value="__custom__">+ Font ផ្ទាល់ខ្លួន...</option>
+          </select>
+
+          <select
+            aria-label="ទំហំអក្សរ Textbox"
+            value={String(element.fontSizePt || 11)}
+            onChange={(e) => onUpdate({ fontSizePt: Number(e.target.value) })}
+            style={{ height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+          >
+            {DOC_FONT_SIZES_PT.map((sz) => (
+              <option key={sz} value={sz}>{sz}pt</option>
+            ))}
+          </select>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 600 }}>
+            <span>អក្សរ:</span>
+            <input
+              type="color"
+              value={element.textColor || '#0f172a'}
+              onChange={(e) => onUpdate({ textColor: e.target.value })}
+              style={{ width: '22px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0 }}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => onUpdate({ fontWeight: element.fontWeight === 'bold' ? 'normal' : 'bold' })}
+            style={{
+              ...pillStyle,
+              fontWeight: 900,
+              background: element.fontWeight === 'bold' ? '#e0e7ff' : '#fff',
+              borderColor: element.fontWeight === 'bold' ? '#6366f1' : '#cbd5e1',
+            }}
+          >
+            B
+          </button>
+
+          {(['left', 'center', 'right', 'justify'] as const).map((al) => (
+            <button
+              key={al}
+              type="button"
+              onClick={() => onUpdate({ textAlign: al })}
+              style={{
+                ...pillStyle,
+                background: element.textAlign === al ? '#e0e7ff' : '#fff',
+                borderColor: element.textAlign === al ? '#6366f1' : '#cbd5e1',
+              }}
+            >
+              {al === 'left' ? 'ឆ្វេង' : al === 'center' ? 'កណ្តាល' : al === 'right' ? 'ស្តាំ' : 'ស្មើ'}
+            </button>
+          ))}
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+            <span>បន្ទាត់:</span>
+            <input
+              type="number"
+              min={0.8}
+              max={2.8}
+              step={0.1}
+              value={element.lineHeight || 1.45}
+              onChange={(e) => onUpdate({ lineHeight: Math.max(0.8, Number(e.target.value) || 1.4) })}
+              style={{ width: '44px', height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', padding: '0 3px', fontSize: '0.72rem' }}
+            />
+          </label>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+            <span>គម្លាតអក្សរ:</span>
+            <input
+              type="number"
+              min={-1}
+              max={8}
+              step={0.5}
+              value={element.letterSpacingPx || 0}
+              onChange={(e) => onUpdate({ letterSpacingPx: Number(e.target.value) || 0 })}
+              style={{ width: '44px', height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', padding: '0 3px', fontSize: '0.72rem' }}
+            />
+            <span>px</span>
+          </label>
+
+          {element.kind === 'callout' && (
+            <input
+              type="text"
+              value={element.calloutTitle || ''}
+              onChange={(e) => onUpdate({ calloutTitle: e.target.value })}
+              placeholder="ចំណងជើងប្រអប់ចំណាំ..."
+              style={{ height: '24px', width: '150px', borderRadius: '5px', border: '1px solid #cbd5e1', padding: '0 6px', fontSize: '0.72rem' }}
+            />
+          )}
+
+          {element.heightMm ? (
+            <button type="button" onClick={() => onUpdate({ heightMm: undefined })} style={pillStyle}>
+              កម្ពស់ Auto
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem', borderTop: '1px solid #fde68a', paddingTop: '0.35rem' }}>
+          <span style={{ fontWeight: 600 }}>សមាមាត្ររូប:</span>
+          {(['contain', 'cover', 'fill'] as const).map((fit) => (
+            <button
+              key={fit}
+              type="button"
+              onClick={() => onUpdate({ objectFit: fit })}
+              style={{
+                ...pillStyle,
+                background: (element.objectFit || 'contain') === fit ? '#e0e7ff' : '#fff',
+                borderColor: (element.objectFit || 'contain') === fit ? '#6366f1' : '#cbd5e1',
+              }}
+            >
+              {fit === 'contain' ? 'ដើម (Contain)' : fit === 'cover' ? 'ពេញប្រអប់ (Cover)' : 'ទាញពេញ (Fill)'}
+            </button>
+          ))}
+          {element.heightMm ? (
+            <button type="button" onClick={() => onUpdate({ heightMm: undefined })} style={pillStyle}>
+              កម្ពស់ Auto
+            </button>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface FloatingEditableBodyProps {
+  html: string;
+  onChangeHtml: (nextHtml: string) => void;
+}
+
+function FloatingEditableBody({ html, onChangeHtml }: FloatingEditableBodyProps) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const lastHtmlRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!ref.current) return;
+    if (lastHtmlRef.current !== html && ref.current.innerHTML !== html) {
+      ref.current.innerHTML = html || '<p style="margin:0;"><br /></p>';
+      lastHtmlRef.current = html;
+    }
+  }, [html]);
+
+  return (
+    <div
+      ref={ref}
+      contentEditable
+      suppressContentEditableWarning
+      className="bsis-print-doc-content"
+      onInput={(e) => {
+        const next = e.currentTarget.innerHTML;
+        lastHtmlRef.current = next;
+        onChangeHtml(next);
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      style={{
+        outline: 'none',
+        minHeight: '14px',
+        cursor: 'text',
+        userSelect: 'text',
+      }}
+    />
+  );
+}
+
+export interface PrintDocFloatingLayerProps {
+  page: LessonPrintPage;
+  effectiveZoom: number;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  onUpdateElement: (id: string, patch: Partial<PrintFloatingElement>) => void;
+}
+
+export default function PrintDocFloatingLayer({
+  page,
+  effectiveZoom,
+  selectedId,
+  onSelect,
+  onUpdateElement,
+}: PrintDocFloatingLayerProps) {
+  const items = page.floatingItems || [];
+  const dims = getPageDimensions(page.template, page.orientation);
+  const pageWMm = dims.widthCm * 10;
+  const pageHMm = dims.heightCm * 10;
+
+  if (items.length === 0) return null;
+
+  const startPointerInteraction = (
+    e: React.PointerEvent,
+    el: PrintFloatingElement,
+    mode: 'drag' | 'resize'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onSelect(el.id);
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origX = el.xMm;
+    const origY = el.yMm;
+    const origW = el.widthMm;
+    const boxEl = (e.currentTarget as HTMLElement).closest('[data-floating-box]') as HTMLElement | null;
+    const origH =
+      el.heightMm ??
+      (boxEl ? Number((boxEl.offsetHeight / MM_TO_PX).toFixed(1)) : 28);
+
+    const pxPerMm = Math.max(0.5, MM_TO_PX * effectiveZoom);
+
+    const onMove = (ev: PointerEvent) => {
+      const dxMm = (ev.clientX - startClientX) / pxPerMm;
+      const dyMm = (ev.clientY - startClientY) / pxPerMm;
+
+      if (mode === 'drag') {
+        const nextX = Math.max(-4, Math.min(pageWMm - 10, Number((origX + dxMm).toFixed(1))));
+        const nextY = Math.max(-4, Math.min(pageHMm - 8, Number((origY + dyMm).toFixed(1))));
+        onUpdateElement(el.id, { xMm: nextX, yMm: nextY });
+      } else {
+        const nextW = Math.max(16, Math.min(pageWMm - origX + 2, Number((origW + dxMm).toFixed(1))));
+        const nextH = Math.max(10, Math.min(pageHMm - origY + 2, Number((origH + dyMm).toFixed(1))));
+        onUpdateElement(el.id, { widthMm: nextW, heightMm: nextH });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  return (
+    <>
+      {items.map((el) => {
+        const isSelected = el.id === selectedId;
+        const boxStyle = getFloatingElementBoxStyle(el);
+
+        return (
+          <div
+            key={el.id}
+            data-floating-box="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(el.id);
+            }}
+            onPointerDown={(e) => {
+              // Images drag directly anywhere on the image; textboxes/callouts drag via border or handle
+              if (el.kind === 'image') {
+                startPointerInteraction(e, el, 'drag');
+              } else {
+                onSelect(el.id);
+              }
+            }}
+            style={{
+              ...boxStyle,
+              overflow: isSelected ? 'visible' : 'hidden',
+              outline: isSelected
+                ? '1.5pt solid #4f46e5'
+                : '0.75pt dashed rgba(100, 116, 139, 0.35)',
+              outlineOffset: '1px',
+              cursor: el.kind === 'image' ? 'move' : 'default',
+              touchAction: el.kind === 'image' ? 'none' : 'auto',
+            }}
+          >
+            {/* Top Drag Handle Pill (always visible when selected, subtle hover grab for easy touch & mouse drag!) */}
+            <div
+              onPointerDown={(e) => startPointerInteraction(e, el, 'drag')}
+              style={{
+                position: 'absolute',
+                top: '-18px',
+                left: '0',
+                height: '18px',
+                padding: '0 6px',
+                borderRadius: '5px 5px 0 0',
+                background: isSelected ? '#4f46e5' : 'rgba(71, 85, 105, 0.78)',
+                color: '#ffffff',
+                fontSize: '9px',
+                fontWeight: 700,
+                display: isSelected ? 'inline-flex' : 'none',
+                alignItems: 'center',
+                gap: '3px',
+                cursor: 'grab',
+                touchAction: 'none',
+                userSelect: 'none',
+                zIndex: 5,
+                whiteSpace: 'nowrap',
+              }}
+              title="ចុចអូសដើម្បីផ្លាស់ទី"
+            >
+              <AppIcon name="move" size={10} />
+              <span>អូសផ្លាស់ទី</span>
+            </div>
+
+            {/* Inner Content */}
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                overflow: 'hidden',
+              }}
+            >
+              {el.kind === 'image' ? (
+                el.imageUrl ? (
+                  <img
+                    src={el.imageUrl}
+                    alt="Floating"
+                    draggable={false}
+                    style={{
+                      width: '100%',
+                      height: el.heightMm ? '100%' : 'auto',
+                      objectFit: el.objectFit || 'contain',
+                      display: 'block',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                ) : (
+                  <div style={{ padding: '6px', fontSize: '10px', color: '#64748b', textAlign: 'center' }}>
+                    គ្មានរូបភាព
+                  </div>
+                )
+              ) : (
+                <>
+                  {el.kind === 'callout' && el.calloutTitle ? (
+                    <div
+                      onPointerDown={(e) => startPointerInteraction(e, el, 'drag')}
+                      style={{
+                        fontWeight: 700,
+                        color: el.calloutAccent || el.strokeColor || '#1d4ed8',
+                        marginBottom: '1.5mm',
+                        cursor: 'grab',
+                        touchAction: 'none',
+                      }}
+                      title="អូសក្បាលប្រអប់ដើម្បីផ្លាស់ទី"
+                    >
+                      {el.calloutTitle}
+                    </div>
+                  ) : null}
+                  <FloatingEditableBody
+                    html={el.html || '<p style="margin:0;"><br /></p>'}
+                    onChangeHtml={(nextHtml) => onUpdateElement(el.id, { html: nextHtml })}
+                  />
+                </>
+              )}
+            </div>
+
+            {/* Bottom-Right Resize Handle (works with Mouse & Touch!) */}
+            {isSelected && (
+              <div
+                onPointerDown={(e) => startPointerInteraction(e, el, 'resize')}
+                style={{
+                  position: 'absolute',
+                  right: '-6px',
+                  bottom: '-6px',
+                  width: '14px',
+                  height: '14px',
+                  borderRadius: '3px',
+                  background: '#4f46e5',
+                  border: '2px solid #ffffff',
+                  boxShadow: '0 1px 4px rgba(0,0,0,0.3)',
+                  cursor: 'nwse-resize',
+                  touchAction: 'none',
+                  zIndex: 6,
+                }}
+                title="អូសដើម្បីសារ៉េទំហំ"
+              />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}

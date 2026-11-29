@@ -2,6 +2,9 @@
 
 import { useEffect, useState, use } from 'react';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
+import { AppIcon } from '@/components/AppIcons';
+import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 function getHtmlContent(content: string) {
   const fontInject = `<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@100;300;400;700;900&family=Suwannaphum:wght@100;300;400;700;900&family=Hanuman:wght@100;300;400;700;900&display=swap');</style>`;
@@ -25,6 +28,7 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
   const [error, setError] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [availableTags, setAvailableTags] = useState<any[]>([]);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
   // Mobile Desktop View state
   const [isMobile, setIsMobile] = useState(false);
@@ -218,6 +222,31 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
                 </span>
               );
             })}
+
+            {hasSavedPrintPages(post) && (
+              <button
+                type="button"
+                onClick={() => setIsPrintModalOpen(true)}
+                className="btn"
+                style={{
+                  marginLeft: 'auto',
+                  padding: '0.35rem 0.75rem',
+                  background: '#4f46e5',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="printer" size={15} />
+                <span>ព្រីនឯកសារ ({post.printPages.length} ទំព័រ)</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -347,6 +376,16 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             )}
           </div>
         </div>
+
+        {hasSavedPrintPages(post) && (
+          <LessonPrintPagesModal
+            isOpen={isPrintModalOpen}
+            onClose={() => setIsPrintModalOpen(false)}
+            postTitle={post.title || ''}
+            postCode={post.postCode}
+            pages={post.printPages}
+          />
+        )}
         
       </div>
     </div>

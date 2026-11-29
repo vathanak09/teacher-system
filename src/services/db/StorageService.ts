@@ -30,3 +30,6 @@ export const uploadPostCoverPhoto = async (file: Blob | File, fileName?: string)
 
 export const uploadCertificateFrame = async (file: Blob | File, fileName?: string): Promise<string> =>
   uploadPhotoToFolder(file, 'certificate_frames', 'certificate_frame.png', fileName);
+
+export const uploadLessonPrintImage = async (file: Blob | File, fileName?: string): Promise<string> =>
+  uploadPhotoToFolder(file, 'lesson_print_images', 'print_image.png', fileName);

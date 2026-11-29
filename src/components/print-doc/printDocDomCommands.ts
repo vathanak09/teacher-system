@@ -1,0 +1,720 @@
+"use client";
+
+export type TableInsertPreset = 'grid' | 'header' | 'striped' | 'borderless';
+export type TableBorderMode = 'all' | 'outer' | 'horizontal' | 'dashed' | 'borderless';
+export type TablePaddingPreset = 'compact' | 'normal' | 'relaxed';
+export type ColumnsBlockPreset = '2_equal' | '2_60_40' | '2_40_60' | '3_equal' | '2_boxed' | '3_boxed';
+export type CalloutPreset = 'info' | 'note' | 'success' | 'question';
+export type ImageAlignMode = 'left' | 'center' | 'right' | 'float-left' | 'float-right' | 'inline';
+
+export interface ActiveTableContext {
+  cell: HTMLTableCellElement;
+  row: HTMLTableRowElement;
+  table: HTMLTableElement;
+}
+
+export function isNodeInside(root: HTMLElement | null, node: Node | null): boolean {
+  if (!root || !node) return false;
+  return root === node || root.contains(node);
+}
+
+export function getActiveRange(root: HTMLElement | null, fallbackRange: Range | null): Range | null {
+  if (!root) return null;
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount > 0) {
+    const r = sel.getRangeAt(0);
+    if (isNodeInside(root, r.commonAncestorContainer)) {
+      return r;
+    }
+  }
+  if (fallbackRange && isNodeInside(root, fallbackRange.commonAncestorContainer)) {
+    return fallbackRange;
+  }
+  return null;
+}
+
+export function restoreRange(range: Range | null) {
+  if (!range) return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  try {
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch {
+    // ignore stale range
+  }
+}
+
+function getSelectedTextNodes(root: HTMLElement, range: Range): Text[] {
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || node.nodeValue.length === 0) return NodeFilter.FILTER_REJECT;
+      try {
+        if (range.intersectsNode(node)) return NodeFilter.FILTER_ACCEPT;
+      } catch {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_REJECT;
+    },
+  });
+  let current = walker.nextNode();
+  while (current) {
+    nodes.push(current as Text);
+    current = walker.nextNode();
+  }
+  return nodes;
+}
+
+/**
+ * Applies arbitrary inline CSS property (exact pt font-size, font-family, color,
+ * background-color highlight, letter-spacing, etc.) cleanly across any selection
+ * — including selections spanning multiple paragraphs or table cells!
+ */
+export function applyInlineStyleToSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  styles: Partial<Record<'fontSize' | 'fontFamily' | 'color' | 'backgroundColor' | 'letterSpacing' | 'fontWeight' | 'textDecoration', string>>
+): Range | null {
+  root.focus();
+  const range = getActiveRange(root, fallbackRange);
+  if (!range) return null;
+  restoreRange(range);
+
+  if (range.collapsed) {
+    const span = document.createElement('span');
+    Object.entries(styles).forEach(([k, v]) => {
+      if (v !== undefined) (span.style as any)[k] = v;
+    });
+    const zwsp = document.createTextNode('\u200B');
+    span.appendChild(zwsp);
+    range.insertNode(span);
+    const nextRange = document.createRange();
+    nextRange.setStart(zwsp, 1);
+    nextRange.setEnd(zwsp, 1);
+    restoreRange(nextRange);
+    return nextRange;
+  }
+
+  // Extract boundary offsets before splitting
+  const startContainer = range.startContainer;
+  const startOffset = range.startOffset;
+  const endContainer = range.endContainer;
+  const endOffset = range.endOffset;
+
+  const textNodes = getSelectedTextNodes(root, range);
+  if (textNodes.length === 0) return range;
+
+  let firstSpan: HTMLElement | null = null;
+  let lastSpan: HTMLElement | null = null;
+
+  for (const textNode of textNodes) {
+    let targetNode = textNode;
+    let sliceStart = 0;
+    let sliceEnd = targetNode.data.length;
+
+    if (targetNode === startContainer) {
+      sliceStart = startOffset;
+    }
+    if (targetNode === endContainer) {
+      sliceEnd = endOffset;
+    }
+
+    if (sliceStart >= sliceEnd) continue;
+
+    // Split off trailing unselected part first so offsets stay valid
+    if (sliceEnd < targetNode.data.length) {
+      targetNode.splitText(sliceEnd);
+    }
+    if (sliceStart > 0) {
+      targetNode = targetNode.splitText(sliceStart);
+    }
+
+    const parent = targetNode.parentElement;
+    // Reuse existing single-child inline <span> to avoid deep nested spans
+    if (
+      parent &&
+      parent.tagName === 'SPAN' &&
+      parent.childNodes.length === 1 &&
+      parent !== root
+    ) {
+      Object.entries(styles).forEach(([k, v]) => {
+        if (v !== undefined) (parent.style as any)[k] = v;
+      });
+      if (!firstSpan) firstSpan = parent;
+      lastSpan = parent;
+    } else {
+      const span = document.createElement('span');
+      Object.entries(styles).forEach(([k, v]) => {
+        if (v !== undefined) (span.style as any)[k] = v;
+      });
+      targetNode.parentNode?.insertBefore(span, targetNode);
+      span.appendChild(targetNode);
+      if (!firstSpan) firstSpan = span;
+      lastSpan = span;
+    }
+  }
+
+  if (firstSpan && lastSpan) {
+    const newRange = document.createRange();
+    newRange.setStartBefore(firstSpan);
+    newRange.setEndAfter(lastSpan);
+    restoreRange(newRange);
+    return newRange;
+  }
+
+  return range;
+}
+
+const BLOCK_TAG_NAMES = new Set([
+  'P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'TD', 'TH',
+]);
+
+function findClosestBlock(root: HTMLElement, node: Node | null): HTMLElement | null {
+  let curr: Node | null = node;
+  while (curr && curr !== root) {
+    if (curr.nodeType === Node.ELEMENT_NODE) {
+      const el = curr as HTMLElement;
+      if (BLOCK_TAG_NAMES.has(el.tagName) && !el.hasAttribute('data-columns')) {
+        return el;
+      }
+    }
+    curr = curr.parentNode;
+  }
+  return null;
+}
+
+export function applyBlockStyleToSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  styles: Partial<Record<'lineHeight' | 'marginBottom' | 'marginTop' | 'letterSpacing' | 'textAlign' | 'paddingLeft', string>>
+): boolean {
+  const range = getActiveRange(root, fallbackRange);
+  if (!range) return false;
+  restoreRange(range);
+
+  const blocks = new Set<HTMLElement>();
+  const startBlock = findClosestBlock(root, range.startContainer);
+  const endBlock = findClosestBlock(root, range.endContainer);
+  if (startBlock) blocks.add(startBlock);
+  if (endBlock) blocks.add(endBlock);
+
+  if (!range.collapsed) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(node) {
+        const el = node as HTMLElement;
+        if (!BLOCK_TAG_NAMES.has(el.tagName) || el.hasAttribute('data-columns')) {
+          return NodeFilter.FILTER_SKIP;
+        }
+        try {
+          if (range.intersectsNode(el)) return NodeFilter.FILTER_ACCEPT;
+        } catch {
+          return NodeFilter.FILTER_SKIP;
+        }
+        return NodeFilter.FILTER_SKIP;
+      },
+    });
+    let curr = walker.nextNode();
+    while (curr) {
+      blocks.add(curr as HTMLElement);
+      curr = walker.nextNode();
+    }
+  }
+
+  if (blocks.size === 0) {
+    // Wrap direct content or apply on root children
+    return false;
+  }
+
+  blocks.forEach((blk) => {
+    Object.entries(styles).forEach(([k, v]) => {
+      if (v !== undefined) (blk.style as any)[k] = v;
+    });
+  });
+
+  return true;
+}
+
+export function insertHtmlAtCaret(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  html: string
+): Range | null {
+  root.focus();
+  let range = getActiveRange(root, fallbackRange);
+  if (!range) {
+    range = document.createRange();
+    range.selectNodeContents(root);
+    range.collapse(false);
+  }
+  restoreRange(range);
+
+  range.deleteContents();
+  const temp = document.createElement('div');
+  temp.innerHTML = html;
+  const frag = document.createDocumentFragment();
+  let lastNode: Node | null = null;
+  while (temp.firstChild) {
+    lastNode = frag.appendChild(temp.firstChild);
+  }
+  range.insertNode(frag);
+
+  if (lastNode) {
+    const nextRange = document.createRange();
+    nextRange.setStartAfter(lastNode);
+    nextRange.collapse(true);
+    restoreRange(nextRange);
+    return nextRange;
+  }
+  return range;
+}
+
+export function applyHeadingFormat(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  styleKey: 'p' | 'title' | 'subtitle' | 'h1' | 'h2' | 'h3' | 'h4' | 'blockquote'
+) {
+  root.focus();
+  const range = getActiveRange(root, fallbackRange);
+  if (range) restoreRange(range);
+
+  if (styleKey === 'title') {
+    document.execCommand('formatBlock', false, 'h1');
+    applyBlockStyleToSelection(root, getActiveRange(root, range), {
+      lineHeight: '1.25',
+      marginBottom: '6pt',
+    });
+    applyInlineStyleToSelection(root, getActiveRange(root, range), {
+      fontSize: '22pt',
+      fontWeight: '800',
+    });
+    return;
+  }
+
+  if (styleKey === 'subtitle') {
+    document.execCommand('formatBlock', false, 'p');
+    applyInlineStyleToSelection(root, getActiveRange(root, range), {
+      fontSize: '14pt',
+      color: '#475569',
+      fontWeight: '500',
+    });
+    return;
+  }
+
+  document.execCommand('formatBlock', false, styleKey);
+}
+
+export function getActiveTableContext(
+  root: HTMLElement | null,
+  fallbackRange: Range | null
+): ActiveTableContext | null {
+  if (!root) return null;
+  const range = getActiveRange(root, fallbackRange);
+  if (!range) return null;
+  let curr: Node | null = range.startContainer;
+  let cell: HTMLTableCellElement | null = null;
+  let row: HTMLTableRowElement | null = null;
+  let table: HTMLTableElement | null = null;
+
+  while (curr && curr !== root) {
+    if (curr.nodeType === Node.ELEMENT_NODE) {
+      const el = curr as HTMLElement;
+      if (!cell && (el.tagName === 'TD' || el.tagName === 'TH')) {
+        cell = el as HTMLTableCellElement;
+      } else if (!row && el.tagName === 'TR') {
+        row = el as HTMLTableRowElement;
+      } else if (!table && el.tagName === 'TABLE') {
+        table = el as HTMLTableElement;
+        break;
+      }
+    }
+    curr = curr.parentNode;
+  }
+
+  if (cell && row && table) {
+    return { cell, row, table };
+  }
+  return null;
+}
+
+export function buildTableHtml(
+  rows: number,
+  cols: number,
+  preset: TableInsertPreset = 'header'
+): string {
+  const safeRows = Math.max(1, Math.min(30, rows));
+  const safeCols = Math.max(1, Math.min(12, cols));
+  const colWidthPct = (100 / safeCols).toFixed(2);
+  const isBorderless = preset === 'borderless';
+  const cellBorder = isBorderless ? 'border: none;' : 'border: 1px solid #475569;';
+  const cellPad = isBorderless ? 'padding: 4px 6px;' : 'padding: 5px 8px;';
+
+  const rowHtmls: string[] = [];
+  for (let r = 0; r < safeRows; r++) {
+    const isHeaderRow = r === 0 && (preset === 'header' || preset === 'striped');
+    const isStripedRow = preset === 'striped' && r > 0 && r % 2 === 0;
+    const cells: string[] = [];
+    for (let c = 0; c < safeCols; c++) {
+      const bg = isHeaderRow
+        ? 'background-color: #e2e8f0; font-weight: 700;'
+        : isStripedRow
+        ? 'background-color: #f8fafc;'
+        : '';
+      const tag = isHeaderRow ? 'th' : 'td';
+      const label = isHeaderRow ? `ក្បាល ${c + 1}` : '<br />';
+      cells.push(
+        `<${tag} style="${cellBorder} ${cellPad} width: ${colWidthPct}%; text-align: left; ${bg}">${label}</${tag}>`
+      );
+    }
+    rowHtmls.push(`<tr>${cells.join('')}</tr>`);
+  }
+
+  const attr = isBorderless ? ' data-table-style="borderless"' : '';
+  return `<table${attr} style="width: 100%; border-collapse: collapse; margin: 6pt 0;"><tbody>${rowHtmls.join('')}</tbody></table><p><br /></p>`;
+}
+
+function getRowVisualColCount(row: HTMLTableRowElement): number {
+  let total = 0;
+  Array.from(row.cells).forEach((c) => {
+    total += c.colSpan || 1;
+  });
+  return Math.max(1, total);
+}
+
+function cloneCellShell(refCell: HTMLTableCellElement, asTd = true): HTMLTableCellElement {
+  const created = document.createElement(asTd ? 'td' : refCell.tagName.toLowerCase()) as HTMLTableCellElement;
+  created.style.border = refCell.style.border || '1px solid #475569';
+  created.style.padding = refCell.style.padding || '5px 8px';
+  created.style.textAlign = refCell.style.textAlign || 'left';
+  created.style.verticalAlign = refCell.style.verticalAlign || 'top';
+  created.innerHTML = '<br />';
+  return created;
+}
+
+export function addTableRow(ctx: ActiveTableContext, position: 'above' | 'below') {
+  const { cell, row } = ctx;
+  const colCount = getRowVisualColCount(row);
+  const newRow = document.createElement('tr');
+  for (let i = 0; i < colCount; i++) {
+    newRow.appendChild(cloneCellShell(cell, true));
+  }
+  if (position === 'above') {
+    row.parentNode?.insertBefore(newRow, row);
+  } else {
+    row.parentNode?.insertBefore(newRow, row.nextSibling);
+  }
+}
+
+export function addTableColumn(ctx: ActiveTableContext, position: 'left' | 'right') {
+  const { cell, table } = ctx;
+  const targetColIdx = cell.cellIndex;
+  const rows = Array.from(table.rows);
+  rows.forEach((tr) => {
+    const refCell = tr.cells[Math.min(targetColIdx, tr.cells.length - 1)] || cell;
+    const isHeader = refCell.tagName === 'TH';
+    const created = cloneCellShell(refCell, !isHeader);
+    if (isHeader) {
+      created.style.backgroundColor = refCell.style.backgroundColor || '#e2e8f0';
+      created.style.fontWeight = '700';
+      created.textContent = 'ក្បាលថ្មី';
+    }
+    const insertIdx = position === 'left' ? targetColIdx : targetColIdx + 1;
+    if (insertIdx >= tr.cells.length) {
+      tr.appendChild(created);
+    } else {
+      tr.insertBefore(created, tr.cells[insertIdx]);
+    }
+  });
+}
+
+export function deleteTableRow(ctx: ActiveTableContext) {
+  const { row, table } = ctx;
+  if (table.rows.length <= 1) {
+    table.remove();
+  } else {
+    row.remove();
+  }
+}
+
+export function deleteTableColumn(ctx: ActiveTableContext) {
+  const { cell, table } = ctx;
+  const idx = cell.cellIndex;
+  const rows = Array.from(table.rows);
+  const maxCols = Math.max(...rows.map((r) => r.cells.length));
+  if (maxCols <= 1) {
+    table.remove();
+    return;
+  }
+  rows.forEach((tr) => {
+    if (tr.cells[idx]) {
+      tr.cells[idx].remove();
+    }
+  });
+}
+
+export function mergeTableCellRight(ctx: ActiveTableContext): boolean {
+  const { cell } = ctx;
+  const next = cell.nextElementSibling as HTMLTableCellElement | null;
+  if (!next || (next.tagName !== 'TD' && next.tagName !== 'TH')) return false;
+  if ((cell.rowSpan || 1) !== (next.rowSpan || 1)) return false;
+  const nextText = next.innerHTML.replace(/^<br\s*\/?>$/i, '').trim();
+  if (nextText) {
+    const curClean = cell.innerHTML.replace(/^<br\s*\/?>$/i, '').trim();
+    cell.innerHTML = curClean ? `${curClean} ${nextText}` : nextText;
+  }
+  cell.colSpan = (cell.colSpan || 1) + (next.colSpan || 1);
+  next.remove();
+  return true;
+}
+
+export function mergeTableCellDown(ctx: ActiveTableContext): boolean {
+  const { cell, row, table } = ctx;
+  const rowIdx = row.rowIndex;
+  const span = cell.rowSpan || 1;
+  const targetRow = table.rows[rowIdx + span];
+  if (!targetRow) return false;
+  const below = targetRow.cells[cell.cellIndex] as HTMLTableCellElement | undefined;
+  if (!below) return false;
+  if ((below.colSpan || 1) !== (cell.colSpan || 1)) return false;
+
+  const belowText = below.innerHTML.replace(/^<br\s*\/?>$/i, '').trim();
+  if (belowText) {
+    const curClean = cell.innerHTML.replace(/^<br\s*\/?>$/i, '').trim();
+    cell.innerHTML = curClean ? `${curClean}<br />${belowText}` : belowText;
+  }
+  cell.rowSpan = span + (below.rowSpan || 1);
+  below.remove();
+  return true;
+}
+
+export function splitTableCell(ctx: ActiveTableContext): boolean {
+  const { cell, row, table } = ctx;
+  const cSpan = cell.colSpan || 1;
+  const rSpan = cell.rowSpan || 1;
+  if (cSpan <= 1 && rSpan <= 1) return false;
+
+  cell.colSpan = 1;
+  cell.rowSpan = 1;
+
+  for (let c = 1; c < cSpan; c++) {
+    row.insertBefore(cloneCellShell(cell, cell.tagName === 'TD'), cell.nextSibling);
+  }
+
+  for (let r = 1; r < rSpan; r++) {
+    const tr = table.rows[row.rowIndex + r];
+    if (!tr) continue;
+    for (let c = 0; c < cSpan; c++) {
+      const refIdx = Math.min(cell.cellIndex + c, tr.cells.length);
+      const created = cloneCellShell(cell, true);
+      if (refIdx >= tr.cells.length) tr.appendChild(created);
+      else tr.insertBefore(created, tr.cells[refIdx]);
+    }
+  }
+  return true;
+}
+
+export function applyTableBorders(
+  table: HTMLTableElement,
+  mode: TableBorderMode,
+  borderColor = '#475569',
+  borderWidthPx = 1
+) {
+  const w = `${Math.max(0.5, borderWidthPx)}px`;
+  if (mode === 'borderless') {
+    table.setAttribute('data-table-style', 'borderless');
+    table.style.border = 'none';
+    Array.from(table.querySelectorAll('td, th')).forEach((el) => {
+      const c = el as HTMLTableCellElement;
+      c.style.border = 'none';
+    });
+    return;
+  }
+
+  table.removeAttribute('data-table-style');
+  const styleLine = mode === 'dashed' ? `${w} dashed ${borderColor}` : `${w} solid ${borderColor}`;
+
+  if (mode === 'outer') {
+    table.style.border = styleLine;
+    Array.from(table.querySelectorAll('td, th')).forEach((el) => {
+      (el as HTMLTableCellElement).style.border = 'none';
+    });
+  } else if (mode === 'horizontal') {
+    table.style.border = 'none';
+    Array.from(table.querySelectorAll('td, th')).forEach((el) => {
+      const c = el as HTMLTableCellElement;
+      c.style.border = 'none';
+      c.style.borderTop = styleLine;
+      c.style.borderBottom = styleLine;
+    });
+  } else {
+    table.style.border = 'none';
+    Array.from(table.querySelectorAll('td, th')).forEach((el) => {
+      (el as HTMLTableCellElement).style.border = styleLine;
+    });
+  }
+}
+
+export function applyTablePadding(table: HTMLTableElement, preset: TablePaddingPreset) {
+  const pad =
+    preset === 'compact' ? '2px 5px' : preset === 'relaxed' ? '8px 12px' : '5px 8px';
+  Array.from(table.querySelectorAll('td, th')).forEach((el) => {
+    (el as HTMLTableCellElement).style.padding = pad;
+  });
+}
+
+export function applyTableZebraStriping(table: HTMLTableElement, enable: boolean) {
+  Array.from(table.rows).forEach((tr, idx) => {
+    if (idx === 0) return;
+    Array.from(tr.cells).forEach((c) => {
+      c.style.backgroundColor = enable && idx % 2 === 0 ? '#f1f5f9' : '';
+    });
+  });
+}
+
+export function toggleTableHeaderRow(table: HTMLTableElement) {
+  const firstRow = table.rows[0];
+  if (!firstRow) return;
+  const isAlreadyHeader =
+    firstRow.cells[0]?.style.fontWeight === '700' ||
+    firstRow.cells[0]?.tagName === 'TH';
+  Array.from(firstRow.cells).forEach((c) => {
+    if (isAlreadyHeader) {
+      c.style.backgroundColor = '';
+      c.style.fontWeight = '400';
+      c.style.color = '';
+    } else {
+      c.style.backgroundColor = '#e2e8f0';
+      c.style.fontWeight = '700';
+      c.style.color = '#0f172a';
+    }
+  });
+}
+
+export function equalizeTableColumns(table: HTMLTableElement) {
+  const firstRow = table.rows[0];
+  if (!firstRow || firstRow.cells.length === 0) return;
+  const pct = `${(100 / firstRow.cells.length).toFixed(2)}%`;
+  Array.from(table.rows).forEach((tr) => {
+    Array.from(tr.cells).forEach((c) => {
+      if ((c.colSpan || 1) === 1) c.style.width = pct;
+    });
+  });
+}
+
+export function buildColumnsBlockHtml(preset: ColumnsBlockPreset): string {
+  const boxStyle =
+    'border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 9px; background-color: #f8fafc;';
+  const plainStyle = 'padding: 2px 4px;';
+
+  if (preset === '2_equal') {
+    return `<div data-columns="2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6pt 0;"><div style="${plainStyle}"><p>ជួរឈរទី ១...</p></div><div style="${plainStyle}"><p>ជួរឈរទី ២...</p></div></div><p><br /></p>`;
+  }
+  if (preset === '2_60_40') {
+    return `<div data-columns="2" style="display: grid; grid-template-columns: 3fr 2fr; gap: 10px; margin: 6pt 0;"><div style="${plainStyle}"><p>ផ្នែកធំ (60%)...</p></div><div style="${plainStyle}"><p>ផ្នែកតូច (40%)...</p></div></div><p><br /></p>`;
+  }
+  if (preset === '2_40_60') {
+    return `<div data-columns="2" style="display: grid; grid-template-columns: 2fr 3fr; gap: 10px; margin: 6pt 0;"><div style="${plainStyle}"><p>ផ្នែកតូច (40%)...</p></div><div style="${plainStyle}"><p>ផ្នែកធំ (60%)...</p></div></div><p><br /></p>`;
+  }
+  if (preset === '3_equal') {
+    return `<div data-columns="3" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 6pt 0;"><div style="${plainStyle}"><p>ជួរឈរទី ១...</p></div><div style="${plainStyle}"><p>ជួរឈរទី ២...</p></div><div style="${plainStyle}"><p>ជួរឈរទី ៣...</p></div></div><p><br /></p>`;
+  }
+  if (preset === '2_boxed') {
+    return `<div data-columns="2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6pt 0;"><div style="${boxStyle}"><p><strong>ផ្នែកទី ១</strong></p><p>សរសេរខ្លឹមសារទីនេះ...</p></div><div style="${boxStyle}"><p><strong>ផ្នែកទី ២</strong></p><p>សរសេរខ្លឹមសារទីនេះ...</p></div></div><p><br /></p>`;
+  }
+  return `<div data-columns="3" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 6pt 0;"><div style="${boxStyle}"><p><strong>ផ្នែកទី ១</strong></p><p>ខ្លឹមសារ...</p></div><div style="${boxStyle}"><p><strong>ផ្នែកទី ២</strong></p><p>ខ្លឹមសារ...</p></div><div style="${boxStyle}"><p><strong>ផ្នែកទី ៣</strong></p><p>ខ្លឹមសារ...</p></div></div><p><br /></p>`;
+}
+
+export function buildCalloutHtml(preset: CalloutPreset): string {
+  const map: Record<CalloutPreset, { bg: string; border: string; titleColor: string; title: string }> = {
+    info: { bg: '#eff6ff', border: '#2563eb', titleColor: '#1d4ed8', title: 'ចំណាំសំខាន់ (Note)' },
+    note: { bg: '#fffbeb', border: '#d97706', titleColor: '#b45309', title: 'សំគាល់ / គន្លឹះ (Tip)' },
+    success: { bg: '#ecfdf5', border: '#059669', titleColor: '#047857', title: 'ឧទាហរណ៍ (Example)' },
+    question: { bg: '#f5f3ff', border: '#7c3aed', titleColor: '#6d28d9', title: 'សំណួរអនុវត្តន៍ (Exercise)' },
+  };
+  const cfg = map[preset];
+  return `<div data-callout="${preset}" style="border: 1px solid ${cfg.border}; border-left: 4px solid ${cfg.border}; background-color: ${cfg.bg}; border-radius: 6px; padding: 6pt 10pt; margin: 6pt 0;"><p style="margin: 0 0 3pt 0; font-weight: 700; color: ${cfg.titleColor};">${cfg.title}</p><p style="margin: 0;">សរសេរខ្លឹមសារនៅទីនេះ...</p></div><p><br /></p>`;
+}
+
+export function buildWritingLinesHtml(count: number, style: 'dotted' | 'solid' = 'dotted'): string {
+  const safe = Math.max(1, Math.min(20, count));
+  const lineCss = style === 'dotted' ? '1px dotted #64748b' : '1px solid #94a3b8';
+  const rows = Array.from({ length: safe })
+    .map(() => `<div style="border-bottom: ${lineCss}; height: 22pt; width: 100%;"></div>`)
+    .join('');
+  return `<div data-writing-lines="${safe}" style="margin: 4pt 0 8pt 0;">${rows}</div><p><br /></p>`;
+}
+
+export function applyImageStyle(
+  img: HTMLImageElement,
+  patch: {
+    widthPct?: number;
+    align?: ImageAlignMode;
+    borderRadiusPx?: number;
+    bordered?: boolean;
+  }
+) {
+  if (patch.widthPct !== undefined) {
+    img.style.width = `${Math.max(10, Math.min(100, patch.widthPct))}%`;
+    img.style.height = 'auto';
+  }
+  if (patch.align !== undefined) {
+    img.style.float = 'none';
+    if (patch.align === 'inline') {
+      img.style.display = 'inline-block';
+      img.style.margin = '2pt 4pt';
+      img.style.verticalAlign = 'middle';
+    } else if (patch.align === 'left') {
+      img.style.display = 'block';
+      img.style.margin = '6pt auto 6pt 0';
+    } else if (patch.align === 'center') {
+      img.style.display = 'block';
+      img.style.margin = '6pt auto';
+    } else if (patch.align === 'right') {
+      img.style.display = 'block';
+      img.style.margin = '6pt 0 6pt auto';
+    } else if (patch.align === 'float-left') {
+      img.style.display = 'block';
+      img.style.float = 'left';
+      img.style.margin = '2pt 10pt 6pt 0';
+    } else if (patch.align === 'float-right') {
+      img.style.display = 'block';
+      img.style.float = 'right';
+      img.style.margin = '2pt 0 6pt 10pt';
+    }
+  }
+  if (patch.borderRadiusPx !== undefined) {
+    img.style.borderRadius = patch.borderRadiusPx >= 50 ? '50%' : `${patch.borderRadiusPx}px`;
+  }
+  if (patch.bordered !== undefined) {
+    img.style.border = patch.bordered ? '1.5px solid #cbd5e1' : 'none';
+    img.style.padding = patch.bordered ? '2px' : '0';
+    img.style.backgroundColor = patch.bordered ? '#ffffff' : 'transparent';
+  }
+}
+
+export const DOC_TEXT_COLORS = [
+  '#000000', '#0f172a', '#334155', '#64748b', '#94a3b8', '#ffffff',
+  '#991b1b', '#dc2626', '#ea580c', '#d97706', '#ca8a04', '#65a30d',
+  '#15803d', '#047857', '#0f766e', '#0369a1', '#1d4ed8', '#1e3a8a',
+  '#4338ca', '#6d28d9', '#7e22ce', '#a21caf', '#be185d', '#9f1239',
+];
+
+export const DOC_HIGHLIGHT_COLORS = [
+  'transparent', '#fef08a', '#fde047', '#fed7aa', '#fecaca', '#fbcfe8',
+  '#e9d5ff', '#ddd6fe', '#bfdbfe', '#bae6fd', '#a7f3d0', '#bbf7d0',
+  '#d9f99d', '#e2e8f0', '#f1f5f9', '#dcfce7', '#ffedd5', '#fee2e2',
+];
+
+export const DOC_FONT_SIZES_PT = [
+  7, 8, 9, 10, 10.5, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 60, 72,
+];
+
+export const DOC_LINE_HEIGHTS = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.5, 3.0];
+
+export const DOC_LETTER_SPACINGS_PX = [-1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 4, 6];
+
+export const DOC_SPECIAL_SYMBOLS = [
+  '៖', '។', 'ៗ', '«', '»', '៛', '□', '■', '○', '△', '•', '◦',
+  '→', '←', '↔', '⇒', '×', '÷', '±', '≈', '≠', '≤', '≥', '∞',
+  '°', '½', '¼', '¾', '²', '³', '√', 'π', '●', '◆', '▲', '§',
+];

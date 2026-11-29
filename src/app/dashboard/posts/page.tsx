@@ -4,14 +4,11 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import Papa from 'papaparse';
-import dynamic from 'next/dynamic';
-import 'react-quill-new/dist/quill.snow.css';
-import ImageUploadBox from '@/components/ImageUploadBox';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
-
-const ReactQuill = dynamic(() => import('react-quill-new'), { ssr: false });
+import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 export default function PostsManagementPage() {
   const confirmDialog = useConfirm();
@@ -22,22 +19,8 @@ export default function PostsManagementPage() {
   const [methodsPosts, setMethodsPosts] = useState<any[]>([]);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isEditorOpen, setIsEditorOpen] = useState(false);
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [postCodeField, setPostCodeField] = useState('');
-  const [selectedTags, setSelectedTags] = useState<number[]>([]);
-  const [editorMode, setEditorMode] = useState<'word' | 'html'>('word');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingCollection, setEditingCollection] = useState<'lessons' | 'methodologies'>('lessons');
-  const [coverPhotoField, setCoverPhotoField] = useState('');
-  const [isUploadingCover, setIsUploadingCover] = useState(false);
-  const [isUploadSuccess, setIsUploadSuccess] = useState(false);
-  const coverInputRef = useRef<HTMLInputElement>(null);
+  const [printModalPost, setPrintModalPost] = useState<any | null>(null);
   
-  // View Modal State
-
-
   const [role, setRole] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState('all');
@@ -48,7 +31,6 @@ export default function PostsManagementPage() {
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
   const [availableTags, setAvailableTags] = useState<any[]>([]);
-  const [tagGroups, setTagGroups] = useState<any[]>([]);
 
   // --- Caching Logic ---
   useEffect(() => {
@@ -74,7 +56,6 @@ export default function PostsManagementPage() {
     const unsubSettings = settingsService.subscribeOne('global', (data) => {
       if (data) {
         if (data.appTags) setAvailableTags(data.appTags);
-        if (data.appTagGroups) setTagGroups(data.appTagGroups);
       }
     });
 
@@ -101,77 +82,18 @@ export default function PostsManagementPage() {
     }
   };
 
-  const openEditModal = (post: any) => {
-    setTitle(post.title);
-    setContent(post.content);
-    setSelectedTags(post.tags || []);
-    setPostCodeField(post.postCode || '');
-    setEditingId(post.id);
-    setEditingCollection(post.collectionName);
-    setEditorMode(post.editorMode || 'word');
-    setCoverPhotoField(post.coverPhoto || '');
-    setIsEditorOpen(true);
+  const openEditModal = (post: any, initialTab?: 'print' | 'html' | 'word') => {
+    const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+    const params = new URLSearchParams({
+      id: String(post.id),
+      collection: coll,
+      returnTo: '/dashboard/posts',
+    });
+    if (initialTab) params.set('tab', initialTab);
+    router.push(`/dashboard/lessons/editor?${params.toString()}`);
   };
 
   const openReadModal = (post: any) => { router.push(`/dashboard/view/${post.postCode || post.id}`); };
-
-  const handleSave = async () => {
-    if (!title) return alert("សូមបញ្ចូលចំណងជើង!");
-    if (!postCodeField) return alert("សូមបញ្ចូលលេខកូដ (ID)!");
-    
-    // Check uniqueness across collections
-    try {
-      const [res1, res2] = await Promise.all([
-        lessonService.getByQuery('postCode', '==', postCodeField),
-        methodologyService.getByQuery('postCode', '==', postCodeField)
-      ]);
-      const isDuplicate = [...res1, ...res2].some((d: any) => d.id !== editingId);
-      if (isDuplicate) {
-        return alert("លេខកូដនេះមានរួចហើយ សូមប្រើលេខកូដផ្សេង!");
-      }
-    } catch (error) {
-      console.error("Error checking post code uniqueness", error);
-      return alert("មានបញ្ហាក្នុងការត្រួតពិនិត្យលេខកូដ!");
-    }
-
-    const postData: any = {
-      title,
-      content,
-      editorMode,
-      tags: selectedTags,
-      postCode: postCodeField,
-      coverPhoto: coverPhotoField
-    };
-
-    if (editingId) {
-      if (editingCollection === 'lessons') await lessonService.update(editingId, postData);
-      else await methodologyService.update(editingId, postData);
-    }
-    
-    setIsEditorOpen(false);
-  };
-
-  const handleCoverUpload = async (file: File) => {
-    if (file) {
-      try {
-        setIsUploadingCover(true);
-        setIsUploadSuccess(false);
-        const { compressImage } = await import('@/utils/imageCompressor');
-        const { uploadPostCoverPhoto } = await import('@/services/db/StorageService');
-        const compressedBlob = await compressImage(file, 800, 1024); // slightly larger for cover
-        const formattedName = postCodeField ? postCodeField.replace(/\s+/g, '') : `post_${Date.now()}`;
-        const url = await uploadPostCoverPhoto(compressedBlob, formattedName);
-        setCoverPhotoField(url);
-        setIsUploadSuccess(true);
-        setTimeout(() => setIsUploadSuccess(false), 3000);
-      } catch (err) {
-        console.error("Failed to upload cover", err);
-        alert("បរាជ័យក្នុងការបញ្ចូលរូបថត Cover។");
-      } finally {
-        setIsUploadingCover(false);
-      }
-    }
-  };
 
   const handleSort = (column: string) => {
     if (sortColumn === column) {
@@ -427,6 +349,31 @@ export default function PostsManagementPage() {
                 <tr key={post.id + post.collectionName} onClick={() => openReadModal(post)} style={{ borderBottom: '1px solid var(--border-color)', transition: 'background 0.2s', cursor: 'pointer' }} className="hover-row">
                   <td style={tdStyle}>
                     <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                      {hasSavedPrintPages(post) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPrintModalPost(post);
+                          }}
+                          className="btn"
+                          style={{
+                            padding: '0.3rem 0.5rem',
+                            background: 'rgba(79, 70, 229, 0.12)',
+                            color: '#4f46e5',
+                            border: '1px solid rgba(79, 70, 229, 0.28)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                          }}
+                          title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                        >
+                          <AppIcon name="printer" size={14} />
+                          <span>{post.printPages.length}</span>
+                        </button>
+                      )}
                       <button onClick={(e) => { e.stopPropagation(); openEditModal(post); }} className="btn" style={{ padding: '0.35rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: 'none' }} title="កែប្រែ">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                       </button>
@@ -482,205 +429,22 @@ export default function PostsManagementPage() {
         </table>
       </div>
 
-      {isEditorOpen && (
-        <div 
-          onClick={() => setIsEditorOpen(false)}
-          style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }}
-        >
-          <div 
-            onClick={e => e.stopPropagation()}
-            className="glass-panel animate-fade-in post-editor-modal" 
-            style={{ display: 'flex', flexDirection: 'column', background: 'var(--modal-bg)' }}
-          >
-            <div style={{ padding: '1.5rem 2rem', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--modal-bg)' }}>
-              <h2 style={{ margin: 0, fontSize: '1.3rem' }}>កែប្រែផុស</h2>
-              <span style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-secondary)', padding: '0.5rem 1rem', borderRadius: '8px', background: 'rgba(0,0,0,0.05)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                របៀបសរសេរ៖ {editorMode === 'word' ? 'Word Style' : 'HTML Style'}
-              </span>
-            </div>
-            
-            <div style={{ padding: '2rem', flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: '300px' }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>ចំណងជើង</label>
-                  <input 
-                    type="text" 
-                    className="input-field" 
-                    placeholder="វាយបញ្ចូលចំណងជើង..." 
-                    value={title} 
-                    onChange={e => setTitle(e.target.value)} 
-                    style={{ fontSize: '1.1rem', padding: '1rem', background: 'var(--main-bg)' }}
-                  />
-                </div>
-                <div style={{ width: '150px' }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>លេខកូដ (ID)</label>
-                  <input 
-                    type="text" 
-                    className="input-field" 
-                    value={postCodeField}
-                    onChange={e => setPostCodeField(e.target.value)}
-                    placeholder="XXXX"
-                    style={{ fontSize: '1.1rem', padding: '1rem', background: 'var(--main-bg)' }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>រូបថតគម្រប (Cover Photo)</label>
-                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', background: 'var(--main-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                  <ImageUploadBox
-                    onFileSelect={handleCoverUpload}
-                    currentImage={coverPhotoField || undefined}
-                    isUploading={isUploadingCover}
-                    isUploadSuccess={isUploadSuccess}
-                    shape="rect"
-                    width="120px"
-                    height="80px"
-                    emptyText="គ្មានរូបថត"
-                    isActiveModal={isEditorOpen}
-                  />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <input type="text" className="input-field" value={coverPhotoField} onChange={e => setCoverPhotoField(e.target.value)} placeholder="URL រូបថត" style={{ flex: 1, padding: '0.5rem', fontSize: '0.875rem' }} />
-                    </div>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>ខ្នាតដែលល្អបំផុត (Ratio 16:9)។ វានឹងប្រើឈ្មោះកូដផុសជាឈ្មោះរូបថត។ (ទាញរូបថតទម្លាក់លើប្រអប់ផ្ទាល់ ឬ Paste (Ctrl+V) ក៏បាន)</span>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', marginBottom: '0.75rem', fontWeight: 600 }}>ស្លាកពាក្យ (Tags)</label>
-                {availableTags.length === 0 ? (
-                  <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>មិនទាន់មានស្លាកពាក្យនៅឡើយទេ។ (គ្រប់គ្រងស្លាកពាក្យក្នុងទំព័រ Settings)</span>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', background: 'var(--main-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                    {tagGroups.map(group => {
-                      const groupTags = availableTags.filter(t => t.groupId === group.id);
-                      if (groupTags.length === 0) return null;
-                      return (
-                        <div key={group.id}>
-                          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.5rem' }}>
-                            <AppIcon name="folder" size={15} /> {group.name}
-                          </span>
-                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            {groupTags.map(tag => {
-                              const isSelected = selectedTags.includes(tag.id);
-                              return (
-                                <div 
-                                  key={tag.id}
-                                  onClick={() => {
-                                    if (isSelected) {
-                                      setSelectedTags(selectedTags.filter(id => id !== tag.id));
-                                    } else {
-                                      setSelectedTags([...selectedTags, tag.id]);
-                                    }
-                                  }}
-                                  style={{
-                                    padding: '0.4rem 0.8rem',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                    background: isSelected ? tag.color : 'var(--modal-bg)',
-                                    color: isSelected ? 'white' : 'var(--text-secondary)',
-                                    border: `1px solid ${isSelected ? tag.color : 'var(--border-color)'}`,
-                                    transition: 'all 0.2s'
-                                  }}
-                                >
-                                  {tag.name}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {/* Ungrouped Tags */}
-                    {(() => {
-                      const ungroupedTags = availableTags.filter(t => !t.groupId);
-                      if (ungroupedTags.length === 0) return null;
-                      return (
-                        <div>
-                          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.5rem' }}>
-                            <AppIcon name="tag" size={15} /> ស្លាកពាក្យផ្សេងៗ (Others)
-                          </span>
-                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            {ungroupedTags.map(tag => {
-                              const isSelected = selectedTags.includes(tag.id);
-                              return (
-                                <div 
-                                  key={tag.id}
-                                  onClick={() => {
-                                    if (isSelected) {
-                                      setSelectedTags(selectedTags.filter(id => id !== tag.id));
-                                    } else {
-                                      setSelectedTags([...selectedTags, tag.id]);
-                                    }
-                                  }}
-                                  style={{
-                                    padding: '0.4rem 0.8rem',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                    background: isSelected ? tag.color : 'var(--modal-bg)',
-                                    color: isSelected ? 'white' : 'var(--text-secondary)',
-                                    border: `1px solid ${isSelected ? tag.color : 'var(--border-color)'}`,
-                                    transition: 'all 0.2s'
-                                  }}
-                                >
-                                  {tag.name}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>អត្ថបទ</label>
-                {editorMode === 'word' ? (
-                  <div style={{ background: 'var(--main-bg)', borderRadius: '8px', overflow: 'hidden' }}>
-                    <ReactQuill 
-                      theme="snow" 
-                      value={content} 
-                      onChange={setContent}
-                      modules={{
-                        toolbar: [
-                          [{ 'header': [1, 2, 3, false] }],
-                          ['bold', 'italic', 'underline', 'strike'],
-                          [{ 'list': 'ordered'}, { 'list': 'bullet' }],
-                          [{ 'align': [] }],
-                          ['link', 'image', 'video'],
-                          ['clean']
-                        ],
-                      }}
-                      style={{ height: '350px', background: 'var(--main-bg)', color: 'var(--text-primary)' }} 
-                    />
-                  </div>
-                ) : (
-                  <textarea 
-                    className="input-field" 
-                    value={content} 
-                    onChange={e => setContent(e.target.value)} 
-                    style={{ height: '350px', fontFamily: 'monospace', fontSize: '1rem', background: 'var(--main-bg)' }}
-                    placeholder="<p>សរសេរកូដ HTML នៅទីនេះ...</p>"
-                  />
-                )}
-              </div>
-            </div>
-
-            <div style={{ padding: '1.5rem 2rem', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'flex-end', gap: '1rem', background: 'var(--modal-bg)' }}>
-              <button className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }} onClick={() => setIsEditorOpen(false)}>បោះបង់</button>
-              <button className="btn btn-primary" onClick={handleSave} style={{ minWidth: '150px' }}>រក្សាទុក (Update)</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <LessonPrintPagesModal
+        isOpen={Boolean(printModalPost)}
+        onClose={() => setPrintModalPost(null)}
+        postTitle={printModalPost?.title || ''}
+        postCode={printModalPost?.postCode}
+        pages={printModalPost?.printPages || []}
+        onEditPrintPages={
+          printModalPost
+            ? () => {
+                const target = printModalPost;
+                setPrintModalPost(null);
+                openEditModal(target, 'print');
+              }
+            : undefined
+        }
+      />
 
 
     </div>

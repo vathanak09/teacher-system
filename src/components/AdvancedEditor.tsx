@@ -3,6 +3,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import 'react-quill-new/dist/quill.snow.css';
 import ReactQuill from 'react-quill-new';
+import { AppIcon } from '@/components/AppIcons';
+import { LessonPrintPage } from '@/components/print-doc/printDocTypes';
+import PrintDocEditor from '@/components/print-doc/PrintDocEditor';
+import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 // Register fonts and sizes globally if window exists
 if (typeof window !== 'undefined') {
@@ -17,6 +21,8 @@ if (typeof window !== 'undefined') {
   Quill.register(Size, true);
 }
 
+export type AdvancedEditorTab = 'print' | 'html' | 'word';
+
 interface AdvancedEditorProps {
   content: string;
   onChange: (val: string) => void;
@@ -25,13 +31,59 @@ interface AdvancedEditorProps {
   placeholder?: string;
   editorMode?: 'word' | 'html';
   onEditorModeChange?: (mode: 'word' | 'html') => void;
+  /** Optional controlled active tab including the dedicated Print Content tab */
+  activeTab?: AdvancedEditorTab;
+  onActiveTabChange?: (tab: AdvancedEditorTab) => void;
+  /** Saved print pages attached to this lesson/methodology post */
+  printPages?: LessonPrintPage[];
+  onPrintPagesChange?: (pages: LessonPrintPage[]) => void;
+  postTitle?: string;
+  postCode?: string;
+  onQuickSavePrintPages?: (pages: LessonPrintPage[]) => Promise<void> | void;
 }
 
-export default function AdvancedEditor({ content, onChange, embeddedCodes, onEmbeddedCodesChange, placeholder, editorMode = 'word', onEditorModeChange }: AdvancedEditorProps) {
+export default function AdvancedEditor({
+  content,
+  onChange,
+  embeddedCodes,
+  onEmbeddedCodesChange,
+  placeholder,
+  editorMode = 'word',
+  onEditorModeChange,
+  activeTab,
+  onActiveTabChange,
+  printPages,
+  onPrintPagesChange,
+  postTitle,
+  postCode,
+  onQuickSavePrintPages,
+}: AdvancedEditorProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const [codeToEmbed, setCodeToEmbed] = useState('');
+  const [showEmbedBar, setShowEmbedBar] = useState(false);
+  const [internalTab, setInternalTab] = useState<AdvancedEditorTab>(editorMode);
+  const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
   const quillRef = useRef<any>(null);
+
+  const currentTab: AdvancedEditorTab = activeTab ?? internalTab;
+
+  // Keep internal tab synchronized when uncontrolled and editorMode changes
+  useEffect(() => {
+    if (activeTab === undefined && internalTab !== 'print') {
+      setInternalTab(editorMode);
+    }
+  }, [editorMode, activeTab, internalTab]);
+
+  const handleSelectTab = (tab: AdvancedEditorTab) => {
+    if (activeTab === undefined) {
+      setInternalTab(tab);
+    }
+    onActiveTabChange?.(tab);
+    if (tab === 'html' || tab === 'word') {
+      onEditorModeChange?.(tab);
+    }
+  };
 
   const modules = {
     toolbar: [
@@ -54,31 +106,31 @@ export default function AdvancedEditor({ content, onChange, embeddedCodes, onEmb
     let finalCode = codeToEmbed.trim();
     // Auto wrap bare youtube links
     if (finalCode.startsWith('http') && !finalCode.includes('<')) {
-        if (finalCode.includes('youtube.com/embed') || finalCode.includes('youtu.be/')) {
-            let src = finalCode;
-            if (finalCode.includes('youtu.be/')) {
-                const id = finalCode.split('youtu.be/')[1].split('?')[0];
-                src = `https://www.youtube.com/embed/${id}`;
-            }
-            finalCode = `<iframe width="100%" height="450" src="${src}" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="border-radius: 12px; margin: 1rem 0;"></iframe>`;
+      if (finalCode.includes('youtube.com/embed') || finalCode.includes('youtu.be/')) {
+        let src = finalCode;
+        if (finalCode.includes('youtu.be/')) {
+          const id = finalCode.split('youtu.be/')[1].split('?')[0];
+          src = `https://www.youtube.com/embed/${id}`;
         }
+        finalCode = `<iframe width="100%" height="450" src="${src}" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="border-radius: 12px; margin: 1rem 0;"></iframe>`;
+      }
     }
 
     // Add to embedded codes array so it's not lost
     const newCodes = [...(embeddedCodes || []), finalCode];
     onEmbeddedCodesChange(newCodes);
     const embedIndex = newCodes.length - 1;
-    const placeholder = `[EMBED_${embedIndex}]`;
+    const placeholderToken = `[EMBED_${embedIndex}]`;
 
     // Insert into editor
     if (quillRef.current) {
       const editor = quillRef.current.getEditor();
       const range = editor.getSelection(true);
-      editor.insertText(range.index, `\n${placeholder}\n`);
-      editor.setSelection(range.index + placeholder.length + 2);
+      editor.insertText(range.index, `\n${placeholderToken}\n`);
+      editor.setSelection(range.index + placeholderToken.length + 2);
     } else {
       // Fallback if not in word mode
-      onChange(content + '\n' + placeholder + '\n');
+      onChange(content + '\n' + placeholderToken + '\n');
     }
 
     setCodeToEmbed('');
@@ -96,42 +148,156 @@ export default function AdvancedEditor({ content, onChange, embeddedCodes, onEmb
     onEmbeddedCodesChange(newCodes);
   };
 
-  if (!mounted) return <div style={{ minHeight: '400px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>កំពុងផ្ទុកផ្ទាំងសរសេរ...</div>;
+  if (!mounted) {
+    return (
+      <div style={{ minHeight: '400px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        កំពុងផ្ទុកផ្ទាំងសរសេរ...
+      </div>
+    );
+  }
+
+  const safePrintPages = printPages || [];
+  const showPrintTab = Boolean(onPrintPagesChange);
 
   return (
     <div className="advanced-editor" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       
       {/* Toolbars & Mode Selector */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-secondary)', padding: '0.75rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-        
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button type="button" onClick={() => onEditorModeChange?.('html')} style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: 'none', background: editorMode === 'html' ? 'var(--primary-color)' : 'transparent', color: editorMode === 'html' ? 'white' : 'var(--text-primary)', fontWeight: 600, cursor: 'pointer' }}>HTML Style</button>
-          <button type="button" onClick={() => onEditorModeChange?.('word')} style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: 'none', background: editorMode === 'word' ? 'var(--primary-color)' : 'transparent', color: editorMode === 'word' ? 'white' : 'var(--text-primary)', fontWeight: 600, cursor: 'pointer' }}>Word Style</button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', background: 'var(--bg-secondary)', padding: '0.6rem 0.75rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+            {showPrintTab && (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('print')}
+                style={{
+                  padding: '0.45rem 0.85rem',
+                  borderRadius: '8px',
+                  border: currentTab === 'print' ? 'none' : '1px solid rgba(79, 70, 229, 0.35)',
+                  background: currentTab === 'print' ? '#4f46e5' : 'rgba(79, 70, 229, 0.08)',
+                  color: currentTab === 'print' ? '#ffffff' : '#4338ca',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                }}
+              >
+                <AppIcon name="printer" size={15} />
+                <span>ខ្លឹមសារសម្រាប់ Print</span>
+                {safePrintPages.length > 0 && (
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      padding: '0.08rem 0.42rem',
+                      borderRadius: '999px',
+                      background: currentTab === 'print' ? 'rgba(255,255,255,0.22)' : '#4f46e5',
+                      color: '#ffffff',
+                    }}
+                  >
+                    {safePrintPages.length}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSelectTab('html')}
+              style={{
+                padding: '0.45rem 0.85rem',
+                borderRadius: '8px',
+                border: 'none',
+                background: currentTab === 'html' ? 'var(--primary-color)' : 'transparent',
+                color: currentTab === 'html' ? 'white' : 'var(--text-primary)',
+                fontWeight: 600,
+                fontSize: '0.86rem',
+                cursor: 'pointer',
+              }}
+            >
+              HTML Style
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab('word')}
+              style={{
+                padding: '0.45rem 0.85rem',
+                borderRadius: '8px',
+                border: 'none',
+                background: currentTab === 'word' ? 'var(--primary-color)' : 'transparent',
+                color: currentTab === 'word' ? 'white' : 'var(--text-primary)',
+                fontWeight: 600,
+                fontSize: '0.86rem',
+                cursor: 'pointer',
+              }}
+            >
+              Word Style
+            </button>
+          </div>
+
+          {currentTab !== 'print' && (
+            <button
+              type="button"
+              onClick={() => setShowEmbedBar((v) => !v)}
+              style={{
+                padding: '0.38rem 0.7rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+                background: showEmbedBar ? 'var(--main-bg)' : 'transparent',
+                color: 'var(--text-secondary)',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.3rem',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>Embed កូដ{embeddedCodes?.length ? ` (${embeddedCodes.length})` : ''}</span>
+              <AppIcon name="chevron-down" size={13} style={{ transform: showEmbedBar ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+            </button>
+          )}
         </div>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flex: 1, minWidth: '250px' }}>
-          <input 
-            type="text" 
-            placeholder="បញ្ចូល Embed កូដ (ឧ. iframe youtube...)" 
-            value={codeToEmbed}
-            onChange={(e) => setCodeToEmbed(e.target.value)}
-            style={{ flex: 1, padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--main-bg)', color: 'var(--text-primary)' }}
-          />
-          <button 
-            type="button" 
-            onClick={handleInsertCode}
-            style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: 'none', background: 'var(--accent-primary)', color: 'white', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
-          >
-            បញ្ចូលកូដ
-          </button>
-        </div>
+        {currentTab !== 'print' && showEmbedBar && (
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', paddingTop: '0.35rem', borderTop: '1px dashed var(--border-color)' }}>
+            <input 
+              type="text" 
+              placeholder="បញ្ចូល Embed កូដ (ឧ. iframe youtube...)" 
+              value={codeToEmbed}
+              onChange={(e) => setCodeToEmbed(e.target.value)}
+              style={{ flex: 1, minWidth: '200px', padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--main-bg)', color: 'var(--text-primary)' }}
+            />
+            <button 
+              type="button" 
+              onClick={handleInsertCode}
+              style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: 'none', background: 'var(--accent-primary)', color: 'white', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              បញ្ចូលកូដ
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Editor Area */}
       <div style={{ display: 'flex', gap: '1rem', flexDirection: 'column' }}>
         
+        {/* Dedicated Print Content Mode (Google Docs-like WYSIWYG) */}
+        {currentTab === 'print' && onPrintPagesChange && (
+          <PrintDocEditor
+            pages={safePrintPages}
+            onChange={onPrintPagesChange}
+            postTitle={postTitle}
+            postCode={postCode}
+            onQuickSave={onQuickSavePrintPages}
+            onOpenPrintPreview={() => setIsPrintPreviewOpen(true)}
+          />
+        )}
+
         {/* HTML Mode */}
-        {editorMode === 'html' && (
+        {currentTab === 'html' && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
             <textarea 
               value={content} 
@@ -143,7 +309,7 @@ export default function AdvancedEditor({ content, onChange, embeddedCodes, onEmb
         )}
 
         {/* Word Mode */}
-        {editorMode === 'word' && (
+        {currentTab === 'word' && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
             <div style={{ background: 'var(--main-bg)', borderRadius: '12px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
               <ReactQuill 
@@ -162,7 +328,7 @@ export default function AdvancedEditor({ content, onChange, embeddedCodes, onEmb
       </div>
 
       {/* Embedded Codes Manager */}
-      {embeddedCodes && embeddedCodes.length > 0 && (
+      {currentTab !== 'print' && embeddedCodes && embeddedCodes.length > 0 && (
         <div style={{ marginTop: '1rem', background: 'rgba(59, 130, 246, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px dashed rgba(59, 130, 246, 0.3)' }}>
           <h4 style={{ margin: '0 0 1rem 0', color: '#3b82f6', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
@@ -193,6 +359,16 @@ export default function AdvancedEditor({ content, onChange, embeddedCodes, onEmb
         </div>
       )}
 
+      {/* Live Preview & Print Modal directly from Editor */}
+      {showPrintTab && (
+        <LessonPrintPagesModal
+          isOpen={isPrintPreviewOpen}
+          onClose={() => setIsPrintPreviewOpen(false)}
+          postTitle={postTitle || 'ឯកសារសម្រាប់ Print'}
+          postCode={postCode}
+          pages={safePrintPages}
+        />
+      )}
     </div>
   );
 }

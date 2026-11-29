@@ -4,12 +4,12 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 
-import ImageUploadBox from '@/components/ImageUploadBox';
-import AdvancedEditor from '@/components/AdvancedEditor';
 import SortDropdown from '@/components/SortDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 type PostCategory = 'lessons' | 'methodologies';
 
@@ -20,13 +20,6 @@ export default function LessonsAndMethodologiesPage() {
   const [lessonsPosts, setLessonsPosts] = useState<any[]>([]);
   const [methodsPosts, setMethodsPosts] = useState<any[]>([]);
 
-  // Modals state
-  const [isEditorOpen, setIsEditorOpen] = useState(false);
-
-  const [coverPhotoField, setCoverPhotoField] = useState('');
-  const [isUploadingCover, setIsUploadingCover] = useState(false);
-  const [isUploadSuccess, setIsUploadSuccess] = useState(false);
-
   const [role, setRole] = useState('');
   const [authorName, setAuthorName] = useState('');
   const [userId, setUserId] = useState('');
@@ -34,7 +27,6 @@ export default function LessonsAndMethodologiesPage() {
   // Search, Filter, Sort states
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [postCodeField, setPostCodeField] = useState('');
   const [filterType, setFilterType] = useState<'all' | PostCategory>('all');
   const [filterAuthor, setFilterAuthor] = useState('all');
   const [sortBy, setSortBy] = useState('date');
@@ -44,18 +36,9 @@ export default function LessonsAndMethodologiesPage() {
   // Tag & Tag Group lists
   const [availableTags, setAvailableTags] = useState<any[]>([]);
   const [tagGroups, setTagGroups] = useState<any[]>([]);
-  const [selectedTags, setSelectedTags] = useState<number[]>([]);
 
-  // Editor states
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [embeddedCodes, setEmbeddedCodes] = useState<string[]>([]);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [postCategory, setPostCategory] = useState<PostCategory>('lessons');
-  const [editingOriginalCollection, setEditingOriginalCollection] = useState<PostCategory>('lessons');
-  const [editingPostLikes, setEditingPostLikes] = useState<string[]>([]);
-  const [editingPostViews, setEditingPostViews] = useState<number>(0);
-  const [editorMode, setEditorMode] = useState<'word' | 'html'>('word');
+  // Print preview modal state
+  const [printModalPost, setPrintModalPost] = useState<any | null>(null);
 
   const getService = (collName: PostCategory) =>
     collName === 'lessons' ? lessonService : methodologyService;
@@ -115,131 +98,25 @@ export default function LessonsAndMethodologiesPage() {
     };
   }, []);
 
-  const generatePostCode = () => {
-    return Math.floor(1000 + Math.random() * 9000).toString();
-  };
-
   const openCreateModal = () => {
     const defaultCategory: PostCategory = filterType === 'methodologies' ? 'methodologies' : 'lessons';
-    setTitle('');
-    setContent('');
-    setEmbeddedCodes([]);
-    setSelectedTags([]);
-    setPostCodeField(generatePostCode());
-    setEditingId(null);
-    setPostCategory(defaultCategory);
-    setEditingOriginalCollection(defaultCategory);
-    setEditingPostLikes([]);
-    setEditingPostViews(0);
-    setEditorMode('word');
-    setCoverPhotoField('');
-
-    setIsEditorOpen(true);
+    router.push(`/dashboard/lessons/editor?category=${defaultCategory}&returnTo=/dashboard/lessons`);
   };
 
-  const openEditModal = (post: any, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const openEditModal = (post: any, e?: React.MouseEvent, initialTab?: 'print' | 'html' | 'word') => {
+    e?.stopPropagation();
     const coll: PostCategory = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
-    setTitle(post.title);
-    setContent(post.content);
-    setEmbeddedCodes(post.embeddedCodes || []);
-    setSelectedTags(post.tags || []);
-    setPostCodeField(post.postCode || '');
-    setEditingId(post.id);
-    setPostCategory(coll);
-    setEditingOriginalCollection(coll);
-    setEditingPostLikes(post.likes || []);
-    setEditingPostViews(post.views || 0);
-    setEditorMode(post.editorMode || 'word');
-    setCoverPhotoField(post.coverPhoto || '');
-
-    setIsEditorOpen(true);
+    const params = new URLSearchParams({
+      id: String(post.id),
+      collection: coll,
+      returnTo: '/dashboard/lessons',
+    });
+    if (initialTab) params.set('tab', initialTab);
+    router.push(`/dashboard/lessons/editor?${params.toString()}`);
   };
 
   const openReadModal = (post: any) => {
     router.push(`/dashboard/view/${post.postCode || post.id}`);
-  };
-
-  const handleSave = async () => {
-    if (!title) return alert("សូមបំពេញចំណងជើង!");
-    if (!postCodeField) return alert("សូមបញ្ចូលលេខកូដ (ID)!");
-
-    // Check for uniqueness across lessons and methodologies
-    try {
-      const [res1, res2] = await Promise.all([
-        lessonService.getByQuery('postCode', '==', postCodeField),
-        methodologyService.getByQuery('postCode', '==', postCodeField)
-      ]);
-      const isDuplicate = [
-        ...res1.map((d: any) => ({ ...d, _coll: 'lessons' })),
-        ...res2.map((d: any) => ({ ...d, _coll: 'methodologies' }))
-      ].some((d: any) => !(d.id === editingId && d._coll === editingOriginalCollection));
-      if (isDuplicate) {
-        return alert("លេខកូដនេះមានរួចហើយ សូមប្រើលេខកូដផ្សេង!");
-      }
-    } catch (error) {
-      console.error("Error checking post code uniqueness", error);
-      return alert("មានបញ្ហាក្នុងការត្រួតពិនិត្យលេខកូដ!");
-    }
-
-    const postData: any = {
-      title,
-      content,
-      author: authorName,
-      date: new Date().toLocaleDateString('km-KH'),
-      timestamp: Date.now(),
-      embeddedCodes,
-      authorId: userId,
-      authorRole: role,
-      tags: selectedTags,
-      postCode: postCodeField,
-      editorMode,
-      coverPhoto: coverPhotoField
-    };
-
-    if (editingId) {
-      if (postCategory === editingOriginalCollection) {
-        await getService(postCategory).update(editingId.toString(), postData);
-      } else {
-        await getService(postCategory).add({
-          ...postData,
-          likes: editingPostLikes,
-          views: editingPostViews
-        });
-        await getService(editingOriginalCollection).delete(editingId.toString());
-      }
-    } else {
-      postData.likes = [];
-      await getService(postCategory).add(postData);
-    }
-
-    setIsEditorOpen(false);
-    setTitle('');
-    setContent('');
-    setSelectedTags([]);
-    setEditingId(null);
-  };
-
-  const handleCoverUpload = async (file: File) => {
-    if (file) {
-      try {
-        setIsUploadingCover(true);
-        setIsUploadSuccess(false);
-        const { compressImage } = await import('@/utils/imageCompressor');
-        const { uploadPostCoverPhoto } = await import('@/services/db/StorageService');
-        const compressedBlob = await compressImage(file, 800, 1024);
-        const formattedName = postCodeField ? postCodeField.replace(/\s+/g, '') : `post_${Date.now()}`;
-        const url = await uploadPostCoverPhoto(compressedBlob, formattedName);
-        setCoverPhotoField(url);
-        setIsUploadSuccess(true);
-        setTimeout(() => setIsUploadSuccess(false), 3000);
-      } catch (err) {
-        console.error("Failed to upload cover", err);
-        alert("បរាជ័យក្នុងការបញ្ចូលរូបថត Cover។");
-      } finally {
-        setIsUploadingCover(false);
-      }
-    }
   };
 
   const handleDelete = async (id: string, collName: PostCategory, e: React.MouseEvent) => {
@@ -509,6 +386,31 @@ export default function LessonsAndMethodologiesPage() {
                       </td>
                       <td style={{ padding: '1rem', fontSize: '0.95rem', color: 'var(--text-primary)', borderBottom: '1px solid var(--border-color)', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                          {hasSavedPrintPages(post) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPrintModalPost(post);
+                              }}
+                              className="btn"
+                              style={{
+                                padding: '0.32rem 0.55rem',
+                                background: 'rgba(79, 70, 229, 0.12)',
+                                color: '#4f46e5',
+                                border: '1px solid rgba(79, 70, 229, 0.28)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.28rem',
+                                fontSize: '0.78rem',
+                                fontWeight: 700,
+                              }}
+                              title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                            >
+                              <AppIcon name="printer" size={14} />
+                              <span>Print ({post.printPages.length})</span>
+                            </button>
+                          )}
                           {(role === 'admin' || post.author === authorName) ? (
                             <>
                               <button onClick={(e) => openEditModal(post, e)} className="btn" style={{ padding: '0.35rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: 'none' }} title="កែប្រែ">
@@ -628,7 +530,32 @@ export default function LessonsAndMethodologiesPage() {
                         </span>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {hasSavedPrintPages(post) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPrintModalPost(post);
+                            }}
+                            className="btn"
+                            style={{
+                              padding: '0.36rem 0.65rem',
+                              background: 'rgba(79, 70, 229, 0.12)',
+                              color: '#4f46e5',
+                              border: '1px solid rgba(79, 70, 229, 0.3)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.32rem',
+                              fontSize: '0.8rem',
+                              fontWeight: 700,
+                            }}
+                            title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                          >
+                            <AppIcon name="printer" size={15} />
+                            <span>Print ({post.printPages.length})</span>
+                          </button>
+                        )}
                         <button onClick={(e) => handleShare(e, post.postCode, post.id)} className="btn" style={{ padding: '0.4rem', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: 'none' }} title="Share">
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
                         </button>
@@ -652,208 +579,23 @@ export default function LessonsAndMethodologiesPage() {
         )}
       </div>
 
-      {/* EDITOR MODAL */}
-      {isEditorOpen && (
-        <div
-          onClick={() => setIsEditorOpen(false)}
-          style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="glass-panel animate-fade-in post-editor-modal"
-            style={{ display: 'flex', flexDirection: 'column', background: 'var(--modal-bg)' }}
-          >
-            <div style={{ padding: '1.5rem 2rem', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--modal-bg)' }}>
-              <h2 style={{ margin: 0, fontSize: '1.3rem' }}>{editingId ? 'កែប្រែអត្ថបទ' : 'សរសេរអត្ថបទថ្មី'}</h2>
-            </div>
-
-            <div style={{ padding: '2rem', flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: '250px' }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>ចំណងជើង</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="វាយបញ្ចូលចំណងជើង..."
-                    value={title}
-                    onChange={e => setTitle(e.target.value)}
-                    style={{ fontSize: '1.1rem', padding: '1rem', background: 'var(--main-bg)' }}
-                  />
-                </div>
-                <div style={{ width: '180px' }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>ប្រភេទ</label>
-                  <CustomSelectDropdown
-                    value={postCategory}
-                    onChange={(v) => setPostCategory(v as PostCategory)}
-                    searchable={false}
-                    style={{ fontSize: '1.05rem', padding: '0.95rem 1rem', background: 'var(--main-bg)' }}
-                    options={[
-                      { value: 'lessons', label: 'មេរៀន' },
-                      { value: 'methodologies', label: 'វិធីសាស្ត្រ' },
-                    ]}
-                  />
-                </div>
-                <div style={{ width: '150px' }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>លេខកូដ (ID)</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    value={postCodeField}
-                    onChange={e => setPostCodeField(e.target.value)}
-                    placeholder="XXXX"
-                    style={{ fontSize: '1.1rem', padding: '1rem', background: 'var(--main-bg)' }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>រូបថតគម្រប (Cover Photo)</label>
-                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', background: 'var(--main-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                  <ImageUploadBox
-                    onFileSelect={handleCoverUpload}
-                    currentImage={coverPhotoField || undefined}
-                    isUploading={isUploadingCover}
-                    isUploadSuccess={isUploadSuccess}
-                    shape="rect"
-                    width="120px"
-                    height="80px"
-                    emptyText="គ្មានរូបថត"
-                    isActiveModal={isEditorOpen}
-                  />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <input type="text" className="input-field" value={coverPhotoField} onChange={e => setCoverPhotoField(e.target.value)} placeholder="URL រូបថត" style={{ flex: 1, padding: '0.5rem', fontSize: '0.875rem' }} />
-                    </div>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>ខ្នាតដែលល្អបំផុត (Ratio 16:9)។ វានឹងប្រើឈ្មោះកូដផុសជាឈ្មោះរូបថត។ (ទាញរូបថតទម្លាក់លើប្រអប់ផ្ទាល់ ឬ Paste (Ctrl+V) ក៏បាន)</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Grouped Tag Selection in Editor */}
-              <div>
-                <label style={{ display: 'block', marginBottom: '0.75rem', fontWeight: 600 }}>ស្លាកពាក្យ (Tags)</label>
-                {availableTags.length === 0 ? (
-                  <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>មិនទាន់មានស្លាកពាក្យនៅឡើយទេ។ (គ្រប់គ្រងស្លាកពាក្យក្នុងទំព័រ Settings)</span>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', background: 'var(--main-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                    {/* Grouped Tags */}
-                    {tagGroups.map(group => {
-                      const groupTags = availableTags.filter(t => t.groupId === group.id);
-                      if (groupTags.length === 0) return null;
-                      return (
-                        <div key={group.id}>
-                          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.5rem' }}>
-                            <AppIcon name="folder" size={15} /> {group.name}
-                          </span>
-                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            {groupTags.map(tag => {
-                              const isSelected = selectedTags.includes(tag.id);
-                              return (
-                                <div
-                                  key={tag.id}
-                                  onClick={() => {
-                                    if (isSelected) {
-                                      setSelectedTags(selectedTags.filter(id => id !== tag.id));
-                                    } else {
-                                      setSelectedTags([...selectedTags, tag.id]);
-                                    }
-                                  }}
-                                  style={{
-                                    padding: '0.4rem 0.8rem',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                    background: isSelected ? tag.color : 'var(--modal-bg)',
-                                    color: isSelected ? 'white' : 'var(--text-secondary)',
-                                    border: `1px solid ${isSelected ? tag.color : 'var(--border-color)'}`,
-                                    transition: 'all 0.2s'
-                                  }}
-                                >
-                                  {tag.name}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {/* Ungrouped Tags */}
-                    {(() => {
-                      const ungroupedTags = availableTags.filter(t => !t.groupId);
-                      if (ungroupedTags.length === 0) return null;
-                      return (
-                        <div>
-                          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.5rem' }}>
-                            <AppIcon name="tag" size={15} /> ស្លាកពាក្យផ្សេងៗ (Others)
-                          </span>
-                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            {ungroupedTags.map(tag => {
-                              const isSelected = selectedTags.includes(tag.id);
-                              return (
-                                <div
-                                  key={tag.id}
-                                  onClick={() => {
-                                    if (isSelected) {
-                                      setSelectedTags(selectedTags.filter(id => id !== tag.id));
-                                    } else {
-                                      setSelectedTags([...selectedTags, tag.id]);
-                                    }
-                                  }}
-                                  style={{
-                                    padding: '0.4rem 0.8rem',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                    background: isSelected ? tag.color : 'var(--modal-bg)',
-                                    color: isSelected ? 'white' : 'var(--text-secondary)',
-                                    border: `1px solid ${isSelected ? tag.color : 'var(--border-color)'}`,
-                                    transition: 'all 0.2s'
-                                  }}
-                                >
-                                  {tag.name}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>ខ្លឹមសារ</label>
-                <AdvancedEditor
-                  content={content}
-                  onChange={setContent}
-                  embeddedCodes={embeddedCodes}
-                  onEmbeddedCodesChange={setEmbeddedCodes}
-                  placeholder="សរសេរទីនេះ..."
-                  editorMode={editorMode}
-                  onEditorModeChange={setEditorMode}
-                />
-              </div>
-            </div>
-
-            <div style={{ padding: '1.5rem 2rem', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'flex-end', gap: '1rem', background: 'var(--modal-bg)' }}>
-              <button className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }} onClick={() => setIsEditorOpen(false)}>បោះបង់</button>
-              <button className="btn btn-primary" onClick={handleSave} style={{ minWidth: '150px' }}>{editingId ? 'រក្សាទុក (Update)' : 'ផ្សព្វផ្សាយ (Publish)'}</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <style dangerouslySetInnerHTML={{
-        __html: `
-          .ql-container { flex: 1; overflow-y: auto; font-family: inherit !important; font-size: 1rem !important; }
-          .ql-editor { min-height: 300px; padding: 1.5rem !important; }
-          .ql-toolbar { border: none !important; border-bottom: 1px solid #e2e8f0 !important; background: #f8fafc; padding: 12px !important; }
-        `
-      }} />
+      {/* SAVED PRINT PAGES PREVIEW & A4 TILING MODAL */}
+      <LessonPrintPagesModal
+        isOpen={Boolean(printModalPost)}
+        onClose={() => setPrintModalPost(null)}
+        postTitle={printModalPost?.title || ''}
+        postCode={printModalPost?.postCode}
+        pages={printModalPost?.printPages || []}
+        onEditPrintPages={
+          printModalPost && (role === 'admin' || printModalPost.author === authorName)
+            ? () => {
+                const target = printModalPost;
+                setPrintModalPost(null);
+                openEditModal(target, undefined, 'print');
+              }
+            : undefined
+        }
+      />
     </>
   );
 }

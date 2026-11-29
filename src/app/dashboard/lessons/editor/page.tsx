@@ -1,0 +1,970 @@
+"use client";
+
+import React, { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { settingsService, lessonService, methodologyService } from '@/services/db';
+import ImageUploadBox from '@/components/ImageUploadBox';
+import AdvancedEditor, { AdvancedEditorTab } from '@/components/AdvancedEditor';
+import CustomSelectDropdown from '@/components/CustomSelectDropdown';
+import { AppIcon } from '@/components/AppIcons';
+import {
+  LessonPrintPage,
+  normalizePrintPagesList,
+  serializePrintPagesForDb,
+  stripUndefinedDeep,
+} from '@/components/print-doc/printDocTypes';
+
+type PostCategory = 'lessons' | 'methodologies';
+
+function generatePostCode(): string {
+  return Math.floor(1000 + Math.random() * 9000).toString();
+}
+
+function getSafeReturnPath(raw: string | null): string {
+  if (raw && raw.startsWith('/dashboard/')) return raw;
+  return '/dashboard/lessons';
+}
+
+function LessonEditorPageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const editingIdParam = searchParams.get('id');
+  const collectionParam = searchParams.get('collection');
+  const categoryParam = searchParams.get('category');
+  const tabParam = searchParams.get('tab');
+  const returnTo = getSafeReturnPath(searchParams.get('returnTo'));
+
+  const isEditMode = Boolean(editingIdParam);
+
+  // User identity
+  const [role, setRole] = useState('');
+  const [authorName, setAuthorName] = useState('');
+  const [userId, setUserId] = useState('');
+
+  // Loading / saving states
+  const [loadingPost, setLoadingPost] = useState<boolean>(isEditMode);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Tags & settings
+  const [availableTags, setAvailableTags] = useState<any[]>([]);
+  const [tagGroups, setTagGroups] = useState<any[]>([]);
+
+  // Post fields
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [embeddedCodes, setEmbeddedCodes] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<number[]>([]);
+  const [postCodeField, setPostCodeField] = useState(() => (isEditMode ? '' : generatePostCode()));
+  const [postCategory, setPostCategory] = useState<PostCategory>(
+    categoryParam === 'methodologies' || collectionParam === 'methodologies'
+      ? 'methodologies'
+      : 'lessons'
+  );
+  const [editingOriginalCollection, setEditingOriginalCollection] = useState<PostCategory>(
+    collectionParam === 'methodologies' ? 'methodologies' : 'lessons'
+  );
+  const [editingPostLikes, setEditingPostLikes] = useState<string[]>([]);
+  const [editingPostViews, setEditingPostViews] = useState<number>(0);
+  const [editingPostAuthor, setEditingPostAuthor] = useState<string>('');
+  const [editingPostAuthorId, setEditingPostAuthorId] = useState<string>('');
+  const [editorMode, setEditorMode] = useState<'word' | 'html'>('word');
+  const [editorTab, setEditorTab] = useState<AdvancedEditorTab>(
+    tabParam === 'print' || tabParam === 'html' || tabParam === 'word' ? tabParam : 'word'
+  );
+  const [printPages, setPrintPages] = useState<LessonPrintPage[]>([]);
+  const [coverPhotoField, setCoverPhotoField] = useState('');
+  const [isUploadingCover, setIsUploadingCover] = useState(false);
+  const [isUploadSuccess, setIsUploadSuccess] = useState(false);
+
+  // Collapsible option toggles for spacious mobile & desktop editing
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [showMetaSection, setShowMetaSection] = useState<boolean>(!isEditMode);
+  const [showCoverSection, setShowCoverSection] = useState<boolean>(false);
+  const [showTagsSection, setShowTagsSection] = useState<boolean>(false);
+
+  const getService = (collName: PostCategory) =>
+    collName === 'lessons' ? lessonService : methodologyService;
+
+  // Responsive initial collapse: keep secondary options collapsed on mobile screens
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setShowMetaSection(false);
+      setShowCoverSection(false);
+      setShowTagsSection(false);
+    }
+  }, []);
+
+  // Load user & global tags
+  useEffect(() => {
+    setRole(localStorage.getItem('userRole') || '');
+    setAuthorName(localStorage.getItem('userName') || 'Admin');
+    setUserId(localStorage.getItem('userId') || '');
+
+    const unsubSettings = settingsService.subscribeOne('global', (data) => {
+      if (data) {
+        if (data.appTags) setAvailableTags(data.appTags);
+        if (data.appTagGroups) setTagGroups(data.appTagGroups);
+      }
+    });
+
+    return () => {
+      unsubSettings();
+    };
+  }, []);
+
+  // Load existing post when editing
+  useEffect(() => {
+    if (!editingIdParam) {
+      setLoadingPost(false);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchPost = async () => {
+      setLoadingPost(true);
+      setLoadError(null);
+      try {
+        const primaryColl: PostCategory =
+          collectionParam === 'methodologies' ? 'methodologies' : 'lessons';
+        const fallbackColl: PostCategory =
+          primaryColl === 'lessons' ? 'methodologies' : 'lessons';
+
+        let found = await getService(primaryColl).getById(editingIdParam);
+        let foundColl: PostCategory = primaryColl;
+
+        if (!found) {
+          found = await getService(fallbackColl).getById(editingIdParam);
+          foundColl = fallbackColl;
+        }
+
+        if (cancelled) return;
+
+        if (!found) {
+          setLoadError('រកមិនឃើញអត្ថបទដែលត្រូវកែប្រែទេ។');
+          return;
+        }
+
+        const normalizedPrint = normalizePrintPagesList(found.printPages);
+        const strippedContent = (found.content || '').replace(/<[^>]+>/g, '').trim();
+        const savedMode: 'word' | 'html' = found.editorMode === 'html' ? 'html' : 'word';
+
+        setTitle(found.title || '');
+        setContent(found.content || '');
+        setEmbeddedCodes(found.embeddedCodes || []);
+        setSelectedTags(found.tags || []);
+        setPostCodeField(found.postCode || '');
+        setPostCategory(foundColl);
+        setEditingOriginalCollection(foundColl);
+        setEditingPostLikes(found.likes || []);
+        setEditingPostViews(found.views || 0);
+        setEditingPostAuthor(found.author || '');
+        setEditingPostAuthorId(found.authorId || '');
+        setEditorMode(savedMode);
+        setPrintPages(normalizedPrint);
+        setCoverPhotoField(found.coverPhoto || '');
+
+        if (tabParam === 'print' || tabParam === 'html' || tabParam === 'word') {
+          setEditorTab(tabParam);
+        } else {
+          setEditorTab(!strippedContent && normalizedPrint.length > 0 ? 'print' : savedMode);
+        }
+      } catch (err) {
+        console.error('Error loading post for editing:', err);
+        if (!cancelled) setLoadError('មានបញ្ហាក្នុងការទាញយកទិន្នន័យអត្ថបទ។');
+      } finally {
+        if (!cancelled) setLoadingPost(false);
+      }
+    };
+
+    fetchPost();
+    return () => {
+      cancelled = true;
+    };
+  }, [editingIdParam, collectionParam, tabParam]);
+
+  const handleCoverUpload = async (file: File) => {
+    if (!file) return;
+    try {
+      setIsUploadingCover(true);
+      setIsUploadSuccess(false);
+      const { compressImage } = await import('@/utils/imageCompressor');
+      const { uploadPostCoverPhoto } = await import('@/services/db/StorageService');
+      const compressedBlob = await compressImage(file, 800, 1024);
+      const formattedName = postCodeField
+        ? postCodeField.replace(/\s+/g, '')
+        : `post_${Date.now()}`;
+      const url = await uploadPostCoverPhoto(compressedBlob, formattedName);
+      setCoverPhotoField(url);
+      setIsUploadSuccess(true);
+      window.setTimeout(() => setIsUploadSuccess(false), 3000);
+    } catch (err) {
+      console.error('Failed to upload cover:', err);
+      alert('បរាជ័យក្នុងការបញ្ចូលរូបថត Cover។');
+    } finally {
+      setIsUploadingCover(false);
+    }
+  };
+
+  const handleQuickSavePrintPages = async (nextPages: LessonPrintPage[]) => {
+    if (!editingIdParam) return;
+    await getService(editingOriginalCollection).update(editingIdParam, {
+      printPages: serializePrintPagesForDb(nextPages),
+    });
+    setStatusNotice('បានរក្សាទុកទំព័រ Print ចូល Database រួចរាល់!');
+    window.setTimeout(() => setStatusNotice(null), 2600);
+  };
+
+  const handleSave = async () => {
+    if (!title.trim()) {
+      setFocusMode(false);
+      return alert('សូមបំពេញចំណងជើង!');
+    }
+    if (!postCodeField.trim()) {
+      setFocusMode(false);
+      setShowMetaSection(true);
+      return alert('សូមបញ្ចូលលេខកូដ (ID)!');
+    }
+
+    setIsSaving(true);
+    try {
+      const [res1, res2] = await Promise.all([
+        lessonService.getByQuery('postCode', '==', postCodeField),
+        methodologyService.getByQuery('postCode', '==', postCodeField),
+      ]);
+      const isDuplicate = [
+        ...res1.map((d: any) => ({ ...d, _coll: 'lessons' })),
+        ...res2.map((d: any) => ({ ...d, _coll: 'methodologies' })),
+      ].some((d: any) => !(d.id === editingIdParam && d._coll === editingOriginalCollection));
+
+      if (isDuplicate) {
+        setFocusMode(false);
+        setShowMetaSection(true);
+        alert('លេខកូដនេះមានរួចហើយ សូមប្រើលេខកូដផ្សេង!');
+        return;
+      }
+
+      const postData: any = stripUndefinedDeep({
+        title: title.trim(),
+        content,
+        author: isEditMode && editingPostAuthor ? editingPostAuthor : authorName,
+        date: new Date().toLocaleDateString('km-KH'),
+        timestamp: Date.now(),
+        embeddedCodes,
+        authorId: isEditMode && editingPostAuthorId ? editingPostAuthorId : userId,
+        authorRole: role,
+        tags: selectedTags,
+        postCode: postCodeField.trim(),
+        editorMode,
+        coverPhoto: coverPhotoField,
+        printPages: serializePrintPagesForDb(printPages),
+      });
+
+      if (editingIdParam) {
+        if (postCategory === editingOriginalCollection) {
+          await getService(postCategory).update(editingIdParam, postData);
+        } else {
+          await getService(postCategory).add({
+            ...postData,
+            likes: editingPostLikes,
+            views: editingPostViews,
+          });
+          await getService(editingOriginalCollection).delete(editingIdParam);
+        }
+      } else {
+        postData.likes = [];
+        await getService(postCategory).add(postData);
+      }
+
+      router.push(returnTo);
+    } catch (error) {
+      console.error('Error saving post:', error);
+      alert('មានបញ្ហាក្នុងការរក្សាទុកអត្ថបទ! សូមសាកល្បងម្តងទៀត។');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const anyOptionExpanded = showMetaSection || showCoverSection || showTagsSection;
+  const toggleAllOptions = () => {
+    const next = !anyOptionExpanded;
+    setShowMetaSection(next);
+    setShowCoverSection(next);
+    setShowTagsSection(next);
+  };
+
+  const hasEditPermission =
+    !role ||
+    role === 'admin' ||
+    (!isEditMode && role === 'teacher') ||
+    (isEditMode &&
+      (editingPostAuthor === authorName ||
+        (Boolean(editingPostAuthorId) && editingPostAuthorId === userId)));
+
+  if (loadingPost) {
+    return (
+      <div
+        className="page-container animate-fade-in"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: '60vh',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        កំពុងផ្ទុកទិន្នន័យអត្ថបទ...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="page-container animate-fade-in" style={{ maxWidth: '640px', margin: '2rem auto', textAlign: 'center' }}>
+        <div className="glass-panel" style={{ padding: '2rem' }}>
+          <h2 style={{ marginTop: 0 }}>{loadError}</h2>
+          <button type="button" className="btn btn-primary" onClick={() => router.push(returnTo)}>
+            ត្រឡប់ក្រោយ
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasEditPermission) {
+    return (
+      <div className="page-container animate-fade-in" style={{ maxWidth: '640px', margin: '2rem auto', textAlign: 'center' }}>
+        <div className="glass-panel" style={{ padding: '2rem' }}>
+          <h2 style={{ marginTop: 0 }}>អ្នកគ្មានសិទ្ធិកែប្រែអត្ថបទនេះទេ</h2>
+          <button type="button" className="btn btn-primary" onClick={() => router.push(returnTo)}>
+            ត្រឡប់ក្រោយ
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const pillBtnStyle = (active: boolean): React.CSSProperties => ({
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    padding: '0.4rem 0.72rem',
+    borderRadius: '999px',
+    border: active ? '1.5px solid var(--primary-color)' : '1px solid var(--border-color)',
+    background: active ? 'rgba(79, 70, 229, 0.1)' : 'var(--main-bg)',
+    color: active ? 'var(--primary-color)' : 'var(--text-primary)',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  });
+
+  return (
+    <div
+      className="page-container animate-fade-in"
+      style={{
+        maxWidth: '1460px',
+        margin: '0 auto',
+        paddingBottom: '4.5rem',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.85rem',
+      }}
+    >
+      {/* STICKY TOP ACTION BAR */}
+      <div
+        className="glass-panel"
+        style={{
+          position: 'sticky',
+          top: '0.4rem',
+          zIndex: 55,
+          padding: '0.65rem 0.9rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.6rem',
+          backdropFilter: 'blur(12px)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+          <button
+            type="button"
+            onClick={() => router.push(returnTo)}
+            className="btn"
+            style={{
+              padding: '0.42rem 0.7rem',
+              background: 'var(--main-bg)',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-primary)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+              fontSize: '0.84rem',
+              fontWeight: 600,
+            }}
+            title="ត្រឡប់ទៅបញ្ជីវិញ"
+          >
+            <AppIcon name="chevron-left" size={16} />
+            <span>ត្រឡប់</span>
+          </button>
+
+          <div style={{ minWidth: 0 }}>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: 'clamp(1rem, 2.5vw, 1.25rem)',
+                lineHeight: 1.25,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {isEditMode ? 'កែប្រែអត្ថបទ' : 'សរសេរអត្ថបទថ្មី'}
+            </h1>
+            {focusMode && title.trim() && (
+              <div
+                style={{
+                  fontSize: '0.75rem',
+                  color: 'var(--text-secondary)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: '240px',
+                }}
+              >
+                {title} · #{postCodeField}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setFocusMode((v) => !v)}
+            className="btn"
+            style={{
+              padding: '0.42rem 0.72rem',
+              background: focusMode ? 'rgba(79, 70, 229, 0.14)' : 'var(--main-bg)',
+              border: focusMode ? '1px solid #4f46e5' : '1px solid var(--border-color)',
+              color: focusMode ? '#4338ca' : 'var(--text-secondary)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.32rem',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+            }}
+            title="លាក់ ឬបង្ហាញផ្នែកចំណងជើង និង Option ខាងលើ ដើម្បីឱ្យអេក្រង់សរសេរទូលាយ"
+          >
+            <AppIcon name="maximize" size={14} />
+            <span>{focusMode ? 'បង្ហាញព័ត៌មាន' : 'លាក់ព័ត៌មាន'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={handleSave}
+            className="btn btn-primary"
+            style={{
+              padding: '0.45rem 1rem',
+              fontSize: '0.86rem',
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+            }}
+          >
+            <AppIcon name="check" size={15} />
+            <span>
+              {isSaving
+                ? 'កំពុងរក្សាទុក...'
+                : isEditMode
+                ? 'រក្សាទុក (Update)'
+                : 'ផ្សព្វផ្សាយ (Publish)'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {statusNotice && (
+        <div
+          style={{
+            padding: '0.55rem 0.9rem',
+            borderRadius: '10px',
+            background: 'rgba(16, 185, 129, 0.12)',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            color: '#047857',
+            fontSize: '0.85rem',
+            fontWeight: 700,
+          }}
+        >
+          {statusNotice}
+        </div>
+      )}
+
+      {/* COLLAPSIBLE METADATA & OPTIONS PANEL (Hidden completely in Focus Mode) */}
+      {!focusMode && (
+        <div
+          className="glass-panel"
+          style={{
+            padding: '0.9rem 1rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.8rem',
+          }}
+        >
+          {/* Always-handy Title Input */}
+          <div>
+            <label style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 700, fontSize: '0.88rem' }}>
+              ចំណងជើង
+            </label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="វាយបញ្ចូលចំណងជើងមេរៀន ឬ វិធីសាស្ត្រ..."
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              style={{
+                fontSize: '1.05rem',
+                padding: '0.72rem 0.9rem',
+                background: 'var(--main-bg)',
+                fontWeight: 600,
+              }}
+            />
+          </div>
+
+          {/* Collapsible Option Toggle Chips */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={() => setShowMetaSection((v) => !v)}
+              style={pillBtnStyle(showMetaSection)}
+            >
+              <AppIcon name="hash" size={13} />
+              <span>
+                {postCategory === 'lessons' ? 'មេរៀន' : 'វិធីសាស្ត្រ'} · #{postCodeField || '---'}
+              </span>
+              <AppIcon
+                name="chevron-down"
+                size={13}
+                style={{ transform: showMetaSection ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowCoverSection((v) => !v)}
+              style={pillBtnStyle(showCoverSection)}
+            >
+              <AppIcon name="image" size={13} />
+              <span>រូបគម្រប{coverPhotoField ? ' (មាន)' : ''}</span>
+              <AppIcon
+                name="chevron-down"
+                size={13}
+                style={{ transform: showCoverSection ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowTagsSection((v) => !v)}
+              style={pillBtnStyle(showTagsSection)}
+            >
+              <AppIcon name="tag" size={13} />
+              <span>ស្លាក ({selectedTags.length})</span>
+              <AppIcon
+                name="chevron-down"
+                size={13}
+                style={{ transform: showTagsSection ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleAllOptions}
+              style={{
+                marginLeft: 'auto',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-secondary)',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: '0.3rem 0.45rem',
+              }}
+            >
+              {anyOptionExpanded ? 'លាក់ Option ទាំងអស់' : 'បើក Option ទាំងអស់'}
+            </button>
+          </div>
+
+          {/* Selected Tags Preview Strip (when Tags section is collapsed) */}
+          {!showTagsSection && selectedTags.length > 0 && (
+            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+              {selectedTags.map((tagId) => {
+                const tag = availableTags.find((t) => t.id === tagId);
+                if (!tag) return null;
+                return (
+                  <span
+                    key={tagId}
+                    style={{
+                      background: tag.color,
+                      color: '#ffffff',
+                      padding: '0.16rem 0.55rem',
+                      borderRadius: '999px',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {tag.name}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* OPTION 1: Category & Post ID */}
+          {showMetaSection && (
+            <div
+              style={{
+                display: 'flex',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+                padding: '0.75rem',
+                borderRadius: '10px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+              }}
+            >
+              <div style={{ flex: '1 1 170px' }}>
+                <label style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.84rem' }}>
+                  ប្រភេទ
+                </label>
+                <CustomSelectDropdown
+                  value={postCategory}
+                  onChange={(v) => setPostCategory(v as PostCategory)}
+                  searchable={false}
+                  style={{ fontSize: '0.95rem', padding: '0.62rem 0.85rem', background: 'var(--main-bg)' }}
+                  options={[
+                    { value: 'lessons', label: 'មេរៀន' },
+                    { value: 'methodologies', label: 'វិធីសាស្ត្រ' },
+                  ]}
+                />
+              </div>
+
+              <div style={{ flex: '1 1 160px' }}>
+                <label style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.84rem' }}>
+                  លេខកូដ (ID)
+                </label>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={postCodeField}
+                    onChange={(e) => setPostCodeField(e.target.value)}
+                    placeholder="XXXX"
+                    style={{ flex: 1, fontSize: '0.95rem', padding: '0.62rem 0.85rem', background: 'var(--main-bg)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPostCodeField(generatePostCode())}
+                    className="btn"
+                    style={{
+                      padding: '0.5rem 0.65rem',
+                      background: 'var(--main-bg)',
+                      border: '1px solid var(--border-color)',
+                      color: 'var(--text-secondary)',
+                    }}
+                    title="បង្កើតលេខកូដថ្មី"
+                  >
+                    <AppIcon name="refresh-cw" size={15} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* OPTION 2: Cover Photo */}
+          {showCoverSection && (
+            <div
+              style={{
+                display: 'flex',
+                gap: '0.85rem',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                background: 'var(--bg-secondary)',
+                padding: '0.8rem',
+                borderRadius: '10px',
+                border: '1px solid var(--border-color)',
+              }}
+            >
+              <ImageUploadBox
+                onFileSelect={handleCoverUpload}
+                currentImage={coverPhotoField || undefined}
+                isUploading={isUploadingCover}
+                isUploadSuccess={isUploadSuccess}
+                shape="rect"
+                width="120px"
+                height="80px"
+                emptyText="គ្មានរូបថត"
+                isActiveModal={showCoverSection}
+              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', flex: 1, minWidth: '200px' }}>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={coverPhotoField}
+                    onChange={(e) => setCoverPhotoField(e.target.value)}
+                    placeholder="URL រូបថតគម្រប (Cover Photo)"
+                    style={{ flex: 1, padding: '0.5rem 0.7rem', fontSize: '0.85rem', background: 'var(--main-bg)' }}
+                  />
+                  {coverPhotoField && (
+                    <button
+                      type="button"
+                      onClick={() => setCoverPhotoField('')}
+                      className="btn"
+                      style={{
+                        padding: '0.45rem 0.6rem',
+                        background: 'rgba(239, 68, 68, 0.1)',
+                        color: '#ef4444',
+                        border: 'none',
+                      }}
+                      title="លុបរូបគម្រប"
+                    >
+                      <AppIcon name="trash" size={15} />
+                    </button>
+                  )}
+                </div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  ខ្នាតល្អបំផុត 16:9 ។ អាចទាញរូបទម្លាក់ ឬ Paste (Ctrl+V) ផ្ទាល់បាន។
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* OPTION 3: Grouped Tag Selection */}
+          {showTagsSection && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.85rem',
+                background: 'var(--bg-secondary)',
+                padding: '0.85rem',
+                borderRadius: '10px',
+                border: '1px solid var(--border-color)',
+              }}
+            >
+              {availableTags.length === 0 ? (
+                <span style={{ color: 'var(--text-secondary)', fontSize: '0.86rem' }}>
+                  មិនទាន់មានស្លាកពាក្យនៅឡើយទេ។ (គ្រប់គ្រងស្លាកពាក្យក្នុងទំព័រ Settings)
+                </span>
+              ) : (
+                <>
+                  {tagGroups.map((group) => {
+                    const groupTags = availableTags.filter((t) => t.groupId === group.id);
+                    if (groupTags.length === 0) return null;
+                    return (
+                      <div key={group.id}>
+                        <span
+                          style={{
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            color: 'var(--text-secondary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            marginBottom: '0.45rem',
+                          }}
+                        >
+                          <AppIcon name="folder" size={14} /> {group.name}
+                        </span>
+                        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                          {groupTags.map((tag) => {
+                            const isSelected = selectedTags.includes(tag.id);
+                            return (
+                              <button
+                                key={tag.id}
+                                type="button"
+                                onClick={() => {
+                                  if (isSelected) {
+                                    setSelectedTags(selectedTags.filter((id) => id !== tag.id));
+                                  } else {
+                                    setSelectedTags([...selectedTags, tag.id]);
+                                  }
+                                }}
+                                style={{
+                                  padding: '0.36rem 0.75rem',
+                                  borderRadius: '999px',
+                                  fontSize: '0.82rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  background: isSelected ? tag.color : 'var(--main-bg)',
+                                  color: isSelected ? '#ffffff' : 'var(--text-secondary)',
+                                  border: `1px solid ${isSelected ? tag.color : 'var(--border-color)'}`,
+                                  transition: 'all 0.15s',
+                                }}
+                              >
+                                {tag.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {(() => {
+                    const ungroupedTags = availableTags.filter((t) => !t.groupId);
+                    if (ungroupedTags.length === 0) return null;
+                    return (
+                      <div>
+                        <span
+                          style={{
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            color: 'var(--text-secondary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            marginBottom: '0.45rem',
+                          }}
+                        >
+                          <AppIcon name="tag" size={14} /> ស្លាកពាក្យផ្សេងៗ (Others)
+                        </span>
+                        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                          {ungroupedTags.map((tag) => {
+                            const isSelected = selectedTags.includes(tag.id);
+                            return (
+                              <button
+                                key={tag.id}
+                                type="button"
+                                onClick={() => {
+                                  if (isSelected) {
+                                    setSelectedTags(selectedTags.filter((id) => id !== tag.id));
+                                  } else {
+                                    setSelectedTags([...selectedTags, tag.id]);
+                                  }
+                                }}
+                                style={{
+                                  padding: '0.36rem 0.75rem',
+                                  borderRadius: '999px',
+                                  fontSize: '0.82rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  background: isSelected ? tag.color : 'var(--main-bg)',
+                                  color: isSelected ? '#ffffff' : 'var(--text-secondary)',
+                                  border: `1px solid ${isSelected ? tag.color : 'var(--border-color)'}`,
+                                  transition: 'all 0.15s',
+                                }}
+                              >
+                                {tag.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MAIN FULL-WIDTH EDITOR SECTION */}
+      <div className="glass-panel" style={{ padding: '0.75rem', flex: 1, display: 'flex', flexDirection: 'column' }}>
+        <AdvancedEditor
+          content={content}
+          onChange={setContent}
+          embeddedCodes={embeddedCodes}
+          onEmbeddedCodesChange={setEmbeddedCodes}
+          placeholder="សរសេរទីនេះ..."
+          editorMode={editorMode}
+          onEditorModeChange={setEditorMode}
+          activeTab={editorTab}
+          onActiveTabChange={setEditorTab}
+          printPages={printPages}
+          onPrintPagesChange={setPrintPages}
+          postTitle={title}
+          postCode={postCodeField}
+          onQuickSavePrintPages={editingIdParam ? handleQuickSavePrintPages : undefined}
+        />
+      </div>
+
+      {/* BOTTOM ACTION BAR */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'flex-end',
+          gap: '0.65rem',
+          flexWrap: 'wrap',
+          paddingTop: '0.25rem',
+        }}
+      >
+        <button
+          type="button"
+          className="btn"
+          style={{
+            background: 'var(--card-bg)',
+            border: '1px solid var(--border-color)',
+            color: 'var(--text-primary)',
+          }}
+          onClick={() => router.push(returnTo)}
+        >
+          បោះបង់
+        </button>
+        <button
+          type="button"
+          disabled={isSaving}
+          className="btn btn-primary"
+          onClick={handleSave}
+          style={{ minWidth: '160px' }}
+        >
+          {isSaving
+            ? 'កំពុងរក្សាទុក...'
+            : isEditMode
+            ? 'រក្សាទុក (Update)'
+            : 'ផ្សព្វផ្សាយ (Publish)'}
+        </button>
+      </div>
+
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            .ql-container { flex: 1; overflow-y: auto; font-family: inherit !important; font-size: 1rem !important; }
+            .ql-editor { min-height: 320px; padding: 1.25rem !important; }
+            .ql-toolbar { border: none !important; border-bottom: 1px solid #e2e8f0 !important; background: #f8fafc; padding: 10px !important; }
+          `,
+        }}
+      />
+    </div>
+  );
+}
+
+export default function LessonEditorPage() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          className="page-container"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '60vh',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          កំពុងផ្ទុកទំព័រកែប្រែអត្ថបទ...
+        </div>
+      }
+    >
+      <LessonEditorPageInner />
+    </Suspense>
+  );
+}
