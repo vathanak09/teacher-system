@@ -52,6 +52,166 @@ export interface GeneralInvoiceData {
   padMinRows: number;
 }
 
+export interface GeneralInvoiceColorTheme {
+  id: string;
+  label: string;
+  /** Stored in GeneralInvoiceData.accentColor for backward compatibility */
+  value: string;
+  isSoft: boolean;
+  /** Bar / Table Header / Payment Pill background */
+  barBg: string;
+  /** Readable text color on top of barBg */
+  barText: string;
+  /** Crisp border color for soft pastel bars & headers */
+  barBorder?: string;
+  /** High-contrast ink color for headings, totals, dividers, and signatory */
+  inkColor: string;
+  /** Subtle matching alternating table row tint */
+  zebraBg: string;
+}
+
+export const GENERAL_INVOICE_COLOR_THEMES: GeneralInvoiceColorTheme[] = [
+  // Classic Bold Themes
+  {
+    id: 'navy',
+    label: 'Navy (គំរូ)',
+    value: '#233349',
+    isSoft: false,
+    barBg: '#233349',
+    barText: '#ffffff',
+    inkColor: '#233349',
+    zebraBg: '#eef1f4',
+  },
+  {
+    id: 'royal-blue',
+    label: 'ខៀវចាស់',
+    value: '#1e3a8a',
+    isSoft: false,
+    barBg: '#1e3a8a',
+    barText: '#ffffff',
+    inkColor: '#1e3a8a',
+    zebraBg: '#eff6ff',
+  },
+  {
+    id: 'forest-green',
+    label: 'បៃតងចាស់',
+    value: '#065f46',
+    isSoft: false,
+    barBg: '#065f46',
+    barText: '#ffffff',
+    inkColor: '#065f46',
+    zebraBg: '#ecfdf5',
+  },
+  {
+    id: 'charcoal',
+    label: 'ខ្មៅ',
+    value: '#111827',
+    isSoft: false,
+    barBg: '#111827',
+    barText: '#ffffff',
+    inkColor: '#111827',
+    zebraBg: '#f3f4f6',
+  },
+  {
+    id: 'burgundy',
+    label: 'ក្រហមចាស់',
+    value: '#881337',
+    isSoft: false,
+    barBg: '#881337',
+    barText: '#ffffff',
+    inkColor: '#881337',
+    zebraBg: '#fff1f2',
+  },
+  // 5 Popular Soft / Pastel Themes (ពណ៌ស្រាលៗពេញនិយម)
+  {
+    id: 'soft-sky',
+    label: 'ខៀវស្រាល',
+    value: '#dbeafe',
+    isSoft: true,
+    barBg: '#dbeafe',
+    barText: '#1e3a8a',
+    barBorder: '#93c5fd',
+    inkColor: '#1d4ed8',
+    zebraBg: '#f0f7ff',
+  },
+  {
+    id: 'soft-mint',
+    label: 'បៃតងស្រាល',
+    value: '#d1fae5',
+    isSoft: true,
+    barBg: '#d1fae5',
+    barText: '#065f46',
+    barBorder: '#6ee7b7',
+    inkColor: '#047857',
+    zebraBg: '#f0fdf7',
+  },
+  {
+    id: 'soft-lavender',
+    label: 'ស្វាយស្រាល',
+    value: '#ede9fe',
+    isSoft: true,
+    barBg: '#ede9fe',
+    barText: '#4c1d95',
+    barBorder: '#c4b5fd',
+    inkColor: '#6d28d9',
+    zebraBg: '#f7f5ff',
+  },
+  {
+    id: 'soft-rose',
+    label: 'ផ្កាឈូកស្រាល',
+    value: '#fce7f3',
+    isSoft: true,
+    barBg: '#fce7f3',
+    barText: '#831843',
+    barBorder: '#f9a8d4',
+    inkColor: '#be185d',
+    zebraBg: '#fdf2f8',
+  },
+  {
+    id: 'soft-cream',
+    label: 'លឿងស្រាល',
+    value: '#fef3c7',
+    isSoft: true,
+    barBg: '#fef3c7',
+    barText: '#78350f',
+    barBorder: '#fcd34d',
+    inkColor: '#b45309',
+    zebraBg: '#fffbeb',
+  },
+];
+
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return false;
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.68;
+}
+
+export function resolveGeneralInvoiceTheme(accentColor?: string): GeneralInvoiceColorTheme {
+  const normalized = String(accentColor || '#233349').trim().toLowerCase();
+  const preset = GENERAL_INVOICE_COLOR_THEMES.find(
+    (c) => c.value.toLowerCase() === normalized
+  );
+  if (preset) return preset;
+
+  const isSoft = isLightHexColor(normalized);
+  return {
+    id: 'custom',
+    label: 'Custom',
+    value: accentColor || '#233349',
+    isSoft,
+    barBg: accentColor || '#233349',
+    barText: isSoft ? '#1e293b' : '#ffffff',
+    barBorder: isSoft ? '#cbd5e1' : undefined,
+    inkColor: isSoft ? '#1e293b' : accentColor || '#233349',
+    zebraBg: '#eef1f4',
+  };
+}
+
 const LABELS: Record<
   GeneralInvoiceLang,
   {
@@ -213,7 +373,8 @@ export interface GeneralInvoiceSheetProps {
 
 export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) {
   const t = LABELS[data.lang || 'bilingual'];
-  const accent = data.accentColor || '#233349';
+  const theme = resolveGeneralInvoiceTheme(data.accentColor);
+  const accent = theme.inkColor;
   const totals = computeGeneralInvoiceTotals(data);
   const hasDiscount = Number(data.discount || 0) > 0;
   const logoSrc = resolveGeneralLogoSrc(data.logoUrl);
@@ -325,7 +486,7 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
           </div>
         </div>
 
-        {/* Two Protruding Navy Bars: INVOICE TO (Left) & INVOICE FROM (Right) */}
+        {/* Two Protruding Accent Bars: INVOICE TO (Left) & INVOICE FROM (Right) */}
         <div
           data-print-section="doc-header"
           style={{
@@ -341,12 +502,16 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
               width: '50%',
               marginLeft: '-8.5mm',
               padding: '1.8mm 3.6mm 1.8mm 8.5mm',
-              background: accent,
-              color: '#ffffff',
+              background: theme.barBg,
+              color: theme.barText,
+              borderTop: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+              borderBottom: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+              borderRight: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+              borderRadius: theme.isSoft ? '0 3px 3px 0' : undefined,
               boxSizing: 'border-box',
             }}
           >
-            <div style={{ fontSize: '6.8pt', fontWeight: 500, opacity: 0.9, letterSpacing: '0.02em' }}>
+            <div style={{ fontSize: '6.8pt', fontWeight: theme.isSoft ? 700 : 500, opacity: theme.isSoft ? 0.85 : 0.9, letterSpacing: '0.02em' }}>
               {t.invoiceTo}
             </div>
             <div style={{ fontSize: '10.2pt', fontWeight: 800, lineHeight: 1.25, marginTop: '0.3mm' }}>
@@ -360,13 +525,17 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
               width: '50%',
               marginRight: '-8.5mm',
               padding: '1.8mm 8.5mm 1.8mm 3.6mm',
-              background: accent,
-              color: '#ffffff',
+              background: theme.barBg,
+              color: theme.barText,
+              borderTop: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+              borderBottom: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+              borderLeft: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+              borderRadius: theme.isSoft ? '3px 0 0 3px' : undefined,
               textAlign: 'right',
               boxSizing: 'border-box',
             }}
           >
-            <div style={{ fontSize: '6.8pt', fontWeight: 500, opacity: 0.9, letterSpacing: '0.02em' }}>
+            <div style={{ fontSize: '6.8pt', fontWeight: theme.isSoft ? 700 : 500, opacity: theme.isSoft ? 0.85 : 0.9, letterSpacing: '0.02em' }}>
               {t.invoiceFrom}
             </div>
             <div style={{ fontSize: '10.2pt', fontWeight: 800, lineHeight: 1.25, marginTop: '0.3mm' }}>
@@ -424,7 +593,7 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
           </div>
         </div>
 
-        {/* Line Items Table (matching reference design: dark header + vertical borders + zebra rows) */}
+        {/* Line Items Table (matching reference design: themed header + vertical borders + zebra rows) */}
         <table
           style={{
             width: '100%',
@@ -442,8 +611,10 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
           <thead>
             <tr
               style={{
-                background: accent,
-                color: '#ffffff',
+                background: theme.barBg,
+                color: theme.barText,
+                borderTop: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+                borderBottom: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
               }}
             >
               <th
@@ -451,8 +622,8 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
                 style={{
                   padding: '2.1mm 2.6mm',
                   textAlign: 'left',
-                  fontWeight: 700,
-                  color: '#ffffff',
+                  fontWeight: 800,
+                  color: theme.barText,
                 }}
               >
                 {t.colDesc}
@@ -462,8 +633,8 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
                 style={{
                   padding: '2.1mm 2mm',
                   textAlign: 'center',
-                  fontWeight: 700,
-                  color: '#ffffff',
+                  fontWeight: 800,
+                  color: theme.barText,
                 }}
               >
                 {t.colPrice}
@@ -473,8 +644,8 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
                 style={{
                   padding: '2.1mm 1.5mm',
                   textAlign: 'center',
-                  fontWeight: 700,
-                  color: '#ffffff',
+                  fontWeight: 800,
+                  color: theme.barText,
                 }}
               >
                 {t.colQty}
@@ -484,8 +655,8 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
                 style={{
                   padding: '2.1mm 2.4mm',
                   textAlign: 'right',
-                  fontWeight: 700,
-                  color: '#ffffff',
+                  fontWeight: 800,
+                  color: theme.barText,
                 }}
               >
                 {t.colAmount}
@@ -494,7 +665,7 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
           </thead>
           <tbody>
             {visibleItems.map((it, idx) => {
-              const rowBg = idx % 2 === 1 ? '#eef1f4' : '#ffffff';
+              const rowBg = idx % 2 === 1 ? theme.zebraBg : '#ffffff';
               const lineAmount = Math.max(0, Number(it.price || 0)) * Math.max(0, Number(it.qty || 0));
               return (
                 <tr key={it.id || idx} style={{ background: rowBg }}>
@@ -551,7 +722,7 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
 
             {Array.from({ length: emptyRowsCount }).map((_, eIdx) => {
               const rowIdx = visibleItems.length + eIdx;
-              const rowBg = rowIdx % 2 === 1 ? '#eef1f4' : '#ffffff';
+              const rowBg = rowIdx % 2 === 1 ? theme.zebraBg : '#ffffff';
               return (
                 <tr key={`pad-${eIdx}`} style={{ background: rowBg }}>
                   <td style={{ padding: '2.4mm 2.6mm', height: '7.5mm' }}>&nbsp;</td>
@@ -581,10 +752,12 @@ export default function GeneralInvoiceSheet({ data }: GeneralInvoiceSheetProps) 
               style={{
                 display: 'inline-block',
                 padding: '1mm 3mm',
-                background: accent,
-                color: '#ffffff',
+                background: theme.barBg,
+                color: theme.barText,
+                border: theme.barBorder ? `1px solid ${theme.barBorder}` : undefined,
+                borderRadius: theme.isSoft ? '3px' : undefined,
                 fontSize: '7.5pt',
-                fontWeight: 700,
+                fontWeight: 800,
                 marginBottom: '1.6mm',
               }}
             >
