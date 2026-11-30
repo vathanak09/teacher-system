@@ -13,6 +13,7 @@ import PrintableAttendanceSheet, {
   getAttendanceSheetSpec,
 } from './PrintableAttendanceSheet';
 import { AppIcon } from '../AppIcons';
+import SearchClearButton from '../SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
@@ -495,22 +496,31 @@ export default function AttendancePrintModal({
                       gap: '0.4rem',
                     }}
                   >
-                    <input
-                      type="text"
-                      value={classSearch}
-                      onChange={(e) => setClassSearch(e.target.value)}
-                      placeholder="ស្វែងរកលេខបន្ទប់ ឈ្មោះថ្នាក់ ឬគ្រូ..."
-                      style={{
-                        width: '100%',
-                        padding: '0.32rem 0.55rem',
-                        borderRadius: '6px',
-                        border: '1px solid #334155',
-                        background: '#1e293b',
-                        color: '#f8fafc',
-                        fontSize: '0.78rem',
-                        outline: 'none',
-                      }}
-                    />
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type="text"
+                        value={classSearch}
+                        onChange={(e) => setClassSearch(e.target.value)}
+                        placeholder="ស្វែងរកលេខបន្ទប់ ឈ្មោះថ្នាក់ ឬគ្រូ..."
+                        style={{
+                          width: '100%',
+                          padding: '0.32rem 1.8rem 0.32rem 0.55rem',
+                          borderRadius: '6px',
+                          border: '1px solid #334155',
+                          background: '#1e293b',
+                          color: '#f8fafc',
+                          fontSize: '0.78rem',
+                          outline: 'none',
+                        }}
+                      />
+                      <SearchClearButton
+                        visible={Boolean(classSearch)}
+                        onClear={() => setClassSearch('')}
+                        size={17}
+                        rightOffset="0.32rem"
+                        title="សម្អាតការស្វែងរក"
+                      />
+                    </div>
                     <div style={{ display: 'flex', gap: '0.4rem' }}>
                       <button
                         type="button"

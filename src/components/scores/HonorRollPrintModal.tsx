@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from '@/components/AppIcons';
+import SearchClearButton from '@/components/SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
@@ -850,13 +851,22 @@ export default function HonorRollPrintModal({
                     gap: '0.45rem',
                   }}
                 >
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
-                    value={classSearch}
-                    onChange={(e) => setClassSearch(e.target.value)}
-                    style={fieldInputStyle}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
+                      value={classSearch}
+                      onChange={(e) => setClassSearch(e.target.value)}
+                      style={{ ...fieldInputStyle, paddingRight: '1.9rem' }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(classSearch)}
+                      onClear={() => setClassSearch('')}
+                      size={18}
+                      rightOffset="0.35rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
                   <div style={{ display: 'flex', gap: '0.32rem' }}>
                     <button
                       type="button"

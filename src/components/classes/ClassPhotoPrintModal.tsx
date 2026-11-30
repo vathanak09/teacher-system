@@ -9,6 +9,7 @@ import {
   SchoolProfileInfo,
 } from '@/components/settings/SchoolInfoSettingsPanel';
 import { AppIcon } from '@/components/AppIcons';
+import SearchClearButton from '@/components/SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
 import { collectPrintSheetElements } from '@/utils/printExport';
 
@@ -848,13 +849,22 @@ export default function ClassPhotoPrintModal({
                 <AppIcon name="users" size={14} />
                 <span>ជ្រើសរើសថ្នាក់រៀន ({sortedClasses.length})</span>
               </div>
-              <input
-                type="text"
-                value={classSearch}
-                onChange={(e) => setClassSearch(e.target.value)}
-                placeholder="ស្វែងរកឈ្មោះថ្នាក់ កូដ ឬគ្រូ..."
-                style={inputCtrlStyle}
-              />
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="text"
+                  value={classSearch}
+                  onChange={(e) => setClassSearch(e.target.value)}
+                  placeholder="ស្វែងរកឈ្មោះថ្នាក់ កូដ ឬគ្រូ..."
+                  style={{ ...inputCtrlStyle, width: '100%', paddingRight: '1.9rem' }}
+                />
+                <SearchClearButton
+                  visible={Boolean(classSearch)}
+                  onClear={() => setClassSearch('')}
+                  size={18}
+                  rightOffset="0.35rem"
+                  title="សម្អាតការស្វែងរក"
+                />
+              </div>
               <select
                 value={activeClass?.id || ''}
                 onChange={(e) => {

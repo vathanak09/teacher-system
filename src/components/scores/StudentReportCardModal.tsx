@@ -856,13 +856,22 @@ export default function StudentReportCardModal({
                     gap: '0.45rem',
                   }}
                 >
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
-                    value={classSearch}
-                    onChange={(e) => setClassSearch(e.target.value)}
-                    style={fieldInputStyle}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
+                      value={classSearch}
+                      onChange={(e) => setClassSearch(e.target.value)}
+                      style={{ ...fieldInputStyle, paddingRight: '1.9rem' }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(classSearch)}
+                      onClear={() => setClassSearch('')}
+                      size={18}
+                      rightOffset="0.35rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
                   <div style={{ display: 'flex', gap: '0.32rem' }}>
                     <button
                       type="button"
@@ -1186,13 +1195,22 @@ export default function StudentReportCardModal({
                   <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#fde68a' }}>
                     មុខវិជ្ជាពីតារាងបញ្ចូលពិន្ទុ (បង្ហាញ/លាក់ពេល Print)
                   </div>
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកមុខវិជ្ជា..."
-                    value={subjectSearch}
-                    onChange={(e) => setSubjectSearch(e.target.value)}
-                    style={fieldInputStyle}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="ស្វែងរកមុខវិជ្ជា..."
+                      value={subjectSearch}
+                      onChange={(e) => setSubjectSearch(e.target.value)}
+                      style={{ ...fieldInputStyle, paddingRight: '1.9rem' }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(subjectSearch)}
+                      onClear={() => setSubjectSearch('')}
+                      size={18}
+                      rightOffset="0.35rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
                   <div style={{ display: 'flex', gap: '0.32rem' }}>
                     <button
                       type="button"

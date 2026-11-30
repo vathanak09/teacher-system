@@ -1619,7 +1619,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     padding: 0.36rem 0.46rem !important;
   }
 
-  .dashboard-main button:not(.btn):not(.input-field):not(.glass-panel):not(.theme-toggle-btn):not(.dashboard-kpi-card):not([style*="border-radius: 50%"]):not([style*="width:"]):not([style*="height:"]):not([style*="padding: 0"]):not(:has(> svg:only-child)):not(table button) {
+  .dashboard-main button:not(.btn):not(.input-field):not(.glass-panel):not(.theme-toggle-btn):not(.dashboard-kpi-card):not([data-search-clear="true"]):not([style*="border-radius: 50%"]):not([style*="width:"]):not([style*="height:"]):not([style*="padding: 0"]):not(:has(> svg:only-child)):not(table button) {
     padding: 0.34rem 0.58rem !important;
     font-size: 0.8rem !important;
     line-height: 1.25 !important;
@@ -1629,6 +1629,11 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     padding: 0.34rem 0.58rem !important;
     font-size: 0.82rem !important;
     border-radius: 8px !important;
+  }
+
+  .dashboard-main *:has(> button[data-search-clear="true"]) > input.input-field,
+  .dashboard-main *:has(> button[data-search-clear="true"]) > input {
+    padding-right: 1.95rem !important;
   }
 
   .dashboard-main input[type="text"]:not(.input-field):not(.class-student-search-input):not([data-score-col]):not(.no-spinner),

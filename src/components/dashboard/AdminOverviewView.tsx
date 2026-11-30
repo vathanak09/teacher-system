@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { formatRiels, parseLocalDate } from '@/utils/paymentBilling';
 import { AppIcon } from '@/components/AppIcons';
+import SearchClearButton from '@/components/SearchClearButton';
 import KhmerMonthPicker from '@/components/KhmerMonthPicker';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
@@ -626,23 +627,31 @@ export default function AdminOverviewView({
               />
             )}
 
-            <input
-              type="text"
-              value={teacherSearch}
-              onChange={(e) => setTeacherSearch(e.target.value)}
-              placeholder="ស្វែងរកឈ្មោះគ្រូ..."
-              style={{
-                padding: '0.38rem 0.7rem',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                background: 'var(--modal-bg)',
-                color: 'var(--text-primary)',
-                fontSize: '0.79rem',
-                outline: 'none',
-                minWidth: '155px',
-                flex: '1 1 155px',
-              }}
-            />
+            <div style={{ position: 'relative', minWidth: '155px', flex: '1 1 155px' }}>
+              <input
+                type="text"
+                value={teacherSearch}
+                onChange={(e) => setTeacherSearch(e.target.value)}
+                placeholder="ស្វែងរកឈ្មោះគ្រូ..."
+                style={{
+                  width: '100%',
+                  padding: '0.38rem 1.85rem 0.38rem 0.7rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--modal-bg)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.79rem',
+                  outline: 'none',
+                }}
+              />
+              <SearchClearButton
+                visible={Boolean(teacherSearch)}
+                onClear={() => setTeacherSearch('')}
+                size={18}
+                rightOffset="0.35rem"
+                title="សម្អាតការស្វែងរក"
+              />
+            </div>
 
             <div
               style={{

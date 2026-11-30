@@ -1386,34 +1386,12 @@ export default function ClassesPage() {
                                 aria-label="ស្វែងរកឈ្មោះសិស្សទាំងអង់គ្លេស និងខ្មែរ"
                                 className="class-student-search-input"
                               />
-                              {enrolledStudentSearch && (
-                                <button
-                                  type="button"
-                                  onClick={() => setEnrolledStudentSearch('')}
-                                  title="សម្អាតការស្វែងរក"
-                                  aria-label="សម្អាតការស្វែងរក"
-                                  style={{
-                                    position: 'absolute',
-                                    right: '0.45rem',
-                                    top: '50%',
-                                    transform: 'translateY(-50%)',
-                                    width: '22px',
-                                    height: '22px',
-                                    borderRadius: '50%',
-                                    border: 'none',
-                                    background: 'rgba(148, 163, 184, 0.2)',
-                                    color: 'var(--text-secondary)',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: 'pointer',
-                                    fontSize: '0.8rem',
-                                    lineHeight: 1,
-                                  }}
-                                >
-                                  ×
-                                </button>
-                              )}
+                              <SearchClearButton
+                                visible={Boolean(enrolledStudentSearch)}
+                                onClear={() => setEnrolledStudentSearch('')}
+                                rightOffset="0.45rem"
+                                title="សម្អាតការស្វែងរក"
+                              />
                             </div>
 
                             {/* Add Button */}

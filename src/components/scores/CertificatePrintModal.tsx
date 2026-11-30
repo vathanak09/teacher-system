@@ -6,6 +6,7 @@ import { ENGLISH_MONTH_NAMES } from '@/utils/cambodiaHolidays';
 import { photoFrameTemplateService, scoreCoefficientService, scoreService, settingsService } from '@/services/db';
 import { uploadCertificateFrame } from '@/services/db/StorageService';
 import { SchoolProfileInfo, DEFAULT_SCHOOL_PROFILE } from '@/components/settings/SchoolInfoSettingsPanel';
+import SearchClearButton from '@/components/SearchClearButton';
 import {
   A4_PORTRAIT_SPEC,
   MonthlyResultClassPacket,
@@ -1568,22 +1569,31 @@ export default function CertificatePrintModal({
                     gap: '0.4rem',
                   }}
                 >
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
-                    value={classSearch}
-                    onChange={(e) => setClassSearch(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '0.38rem 0.6rem',
-                      borderRadius: '7px',
-                      border: '1px solid rgba(148, 163, 184, 0.3)',
-                      background: '#0f172a',
-                      color: '#f8fafc',
-                      fontSize: '0.8rem',
-                      outline: 'none',
-                    }}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
+                      value={classSearch}
+                      onChange={(e) => setClassSearch(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '0.38rem 1.85rem 0.38rem 0.6rem',
+                        borderRadius: '7px',
+                        border: '1px solid rgba(148, 163, 184, 0.3)',
+                        background: '#0f172a',
+                        color: '#f8fafc',
+                        fontSize: '0.8rem',
+                        outline: 'none',
+                      }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(classSearch)}
+                      onClear={() => setClassSearch('')}
+                      size={17}
+                      rightOffset="0.32rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
                   <div style={{ display: 'flex', gap: '0.3rem' }}>
                     <button
                       type="button"

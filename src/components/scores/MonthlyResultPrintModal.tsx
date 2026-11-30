@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { settingsService } from '@/services/db';
 import { SchoolProfileInfo, DEFAULT_SCHOOL_PROFILE } from '@/components/settings/SchoolInfoSettingsPanel';
+import SearchClearButton from '@/components/SearchClearButton';
 import MonthlyResultSheet, {
   A4_PORTRAIT_SPEC,
   DEFAULT_MONTHLY_RESULT_FOOTER_LAYOUT,
@@ -635,22 +636,31 @@ export default function MonthlyResultPrintModal({
                     gap: '0.45rem',
                   }}
                 >
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
-                    value={classSearch}
-                    onChange={(e) => setClassSearch(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '0.4rem 0.65rem',
-                      borderRadius: '7px',
-                      border: '1px solid rgba(148, 163, 184, 0.3)',
-                      background: '#0f172a',
-                      color: '#f8fafc',
-                      fontSize: '0.82rem',
-                      outline: 'none',
-                    }}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="ស្វែងរកថ្នាក់ ឬគ្រូ..."
+                      value={classSearch}
+                      onChange={(e) => setClassSearch(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '0.4rem 1.85rem 0.4rem 0.65rem',
+                        borderRadius: '7px',
+                        border: '1px solid rgba(148, 163, 184, 0.3)',
+                        background: '#0f172a',
+                        color: '#f8fafc',
+                        fontSize: '0.82rem',
+                        outline: 'none',
+                      }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(classSearch)}
+                      onClear={() => setClassSearch('')}
+                      size={18}
+                      rightOffset="0.35rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
 
                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                     <button

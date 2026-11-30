@@ -18,16 +18,19 @@ export default function SearchClearButton({
   size = 20,
   rightOffset = '0.42rem',
 }: SearchClearButtonProps) {
-  if (!visible) return null;
   return (
     <button
       type="button"
+      data-search-clear="true"
+      disabled={!visible}
+      aria-disabled={!visible}
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => {
+        if (!visible) return;
         e.stopPropagation();
         onClear();
       }}
-      title={title}
+      title={visible ? title : 'សម្អាត'}
       aria-label={title}
       style={{
         position: 'absolute',
@@ -37,16 +40,18 @@ export default function SearchClearButton({
         width: `${size}px`,
         height: `${size}px`,
         borderRadius: '999px',
-        border: 'none',
-        background: 'rgba(148, 163, 184, 0.24)',
-        color: 'var(--text-secondary)',
+        border: visible ? '1px solid rgba(148, 163, 184, 0.35)' : '1px solid transparent',
+        background: visible ? 'rgba(148, 163, 184, 0.24)' : 'rgba(148, 163, 184, 0.12)',
+        color: visible ? 'var(--text-primary)' : 'var(--text-secondary)',
+        opacity: visible ? 1 : 0.48,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        cursor: 'pointer',
+        cursor: visible ? 'pointer' : 'default',
+        pointerEvents: visible ? 'auto' : 'none',
         padding: 0,
-        zIndex: 2,
-        transition: 'background 0.14s ease, color 0.14s ease',
+        zIndex: 5,
+        transition: 'opacity 0.14s ease, background 0.14s ease, color 0.14s ease',
       }}
     >
       <svg

@@ -9,6 +9,7 @@ import {
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import SearchClearButton from '@/components/SearchClearButton';
 import { doesClassBelongToTeacher } from '@/components/dashboard/dashboardMetrics';
 import ScheduleTimetable from '@/components/schedule/ScheduleTimetable';
 import {
@@ -717,7 +718,7 @@ export default function SchedulePage() {
             placeholder="ស្វែងរកកាលវិភាគ ឈ្មោះថ្នាក់ គ្រូ ឬមុខវិជ្ជា..."
             style={{
               width: '100%',
-              padding: '0.52rem 0.75rem 0.52rem 2.2rem',
+              padding: '0.52rem 2rem 0.52rem 2.2rem',
               borderRadius: '10px',
               border: '1px solid var(--border-color)',
               background: 'var(--main-bg)',
@@ -726,6 +727,11 @@ export default function SchedulePage() {
               outline: 'none',
               boxSizing: 'border-box',
             }}
+          />
+          <SearchClearButton
+            visible={Boolean(searchQuery)}
+            onClear={() => setSearchQuery('')}
+            title="សម្អាតការស្វែងរក"
           />
         </div>
 
