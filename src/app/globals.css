@@ -581,11 +581,10 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  padding: 1rem 2rem;
-  position: sticky;
-  top: 0;
+  padding: 0.75rem 2rem 0.5rem;
+  position: relative;
   z-index: 30;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.35rem;
 }
 
 .theme-toggle-btn {
@@ -1969,9 +1968,44 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 }
 
-/* Scores Table: Frozen Sticky Header + Clean Single-Pixel Borders with border-collapse: separate */
+/* Global Dashboard Viewport-Sticky Table Headers (freezes when scrolled to top of screen, un-freezes smoothly when scrolling back up) */
+.dashboard-content thead[data-sticky-active="true"] th,
+.dashboard-content thead[data-sticky-active="true"] td {
+  position: relative;
+  z-index: 20;
+  transform: translate3d(0, var(--bsis-sticky-y, 0px), 0);
+  background-color: color-mix(in srgb, var(--text-primary) 4%, var(--modal-bg, #ffffff));
+  box-shadow:
+    inset 0 1px 0 var(--border-color),
+    inset 0 -2px 0 color-mix(in srgb, var(--text-primary) 16%, transparent),
+    inset -1px 0 0 var(--border-color),
+    0 4px 12px -2px rgba(15, 23, 42, 0.14);
+  will-change: transform;
+}
+
+.dashboard-content thead[data-sticky-active="true"] th[data-sticky-corner="true"],
+.dashboard-content .table-responsive table.payments-sticky-table thead[data-sticky-active="true"] th.pay-student-col {
+  position: sticky !important;
+  left: 0;
+  z-index: 30 !important;
+  box-shadow:
+    inset 0 1px 0 var(--border-color),
+    inset 0 -2px 0 color-mix(in srgb, var(--text-primary) 16%, transparent),
+    3px 0 8px -2px rgba(15, 23, 42, 0.16),
+    0 4px 12px -2px rgba(15, 23, 42, 0.14) !important;
+}
+
+@media print {
+  .dashboard-content thead[data-sticky-active="true"] th,
+  .dashboard-content thead[data-sticky-active="true"] td {
+    transform: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* Scores Table: Clean Single-Pixel Borders with border-collapse: separate */
 .scores-table-scroll-wrap {
-  overscroll-behavior: contain;
+  position: relative;
 }
 .scores-entry-table th,
 .scores-entry-table td {
@@ -1987,11 +2021,6 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .scores-entry-table tr > th:first-child,
 .scores-entry-table tr > td:first-child {
   border-left-width: 1px !important;
-}
-@media (max-width: 768px) {
-  .scores-table-scroll-wrap {
-    max-height: calc(100dvh - 140px) !important;
-  }
 }
 
 /* Scores Table: Per-Header Score/Evaluation Mode Toggle & Evaluation Dropdown */

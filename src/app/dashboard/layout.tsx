@@ -8,6 +8,7 @@ import { teacherService } from '@/services/db';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { ConfirmProvider } from '@/components/ConfirmDialog';
 import MobileBottomNav from '@/components/MobileBottomNav';
+import DashboardStickyTableHeaders from '@/components/DashboardStickyTableHeaders';
 import {
   NAV_CATEGORY_LABELS,
   NAV_LINKS,
@@ -439,6 +440,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </div>
             </div>
             <div className="dashboard-content">
+              <DashboardStickyTableHeaders />
               {children}
             </div>
           </main>

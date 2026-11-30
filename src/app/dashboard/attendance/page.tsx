@@ -874,13 +874,13 @@ export default function AttendancePage() {
                         verticalAlign: 'bottom',
                         border: '1px solid var(--border-color)',
                         background: isUnlocked
-                          ? 'rgba(59, 130, 246, 0.14)'
+                          ? 'color-mix(in srgb, #3b82f6 14%, var(--modal-bg, #ffffff))'
                           : isWeekend
-                            ? 'rgba(239, 68, 68, 0.08)'
-                            : 'var(--bg-secondary)',
+                            ? 'color-mix(in srgb, #ef4444 9%, var(--modal-bg, #ffffff))'
+                            : 'var(--bg-secondary, var(--modal-bg, #ffffff))',
                         color: isUnlocked ? 'var(--primary-color)' : isWeekend ? '#ef4444' : 'var(--text-primary)',
                         cursor: isUnlocked ? 'pointer' : 'not-allowed',
-                        boxShadow: isUnlocked ? 'inset 0 2.5px 0 var(--primary-color)' : 'none',
+                        boxShadow: isUnlocked ? 'inset 0 2.5px 0 var(--primary-color)' : undefined,
                       }}
                     >
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', gap: '2px' }}>
