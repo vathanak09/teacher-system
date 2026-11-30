@@ -12,6 +12,7 @@ import SortDropdown from '@/components/SortDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
 
 // 15 Icons
 const ICONS = [
@@ -62,6 +63,7 @@ export default function ClassesPage() {
   const [studentsLoaded, setStudentsLoaded] = useState(false);
   const [allTeachers, setAllTeachers] = useState<any[]>([]);
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
+  const [isPhotoPrintOpen, setIsPhotoPrintOpen] = useState(false);
   const [classEditId, setClassEditId] = useState<string | null>(null);
 
   // Student interaction states
@@ -704,6 +706,31 @@ export default function ClassesPage() {
               </div>
 
               <button
+                type="button"
+                onClick={() => setIsPhotoPrintOpen(true)}
+                disabled={classes.length === 0}
+                style={{
+                  padding: '0.48rem 0.9rem',
+                  background: 'rgba(37, 99, 235, 0.12)',
+                  color: '#2563eb',
+                  border: '1px solid rgba(37, 99, 235, 0.35)',
+                  borderRadius: '10px',
+                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  whiteSpace: 'nowrap',
+                  opacity: classes.length === 0 ? 0.5 : 1,
+                }}
+                title="រៀបចំ និងព្រីនរូបថតសិស្សក្នុងថ្នាក់លើក្រដាស A4"
+              >
+                <AppIcon name="camera" size={16} />
+                <span>ព្រីនរូបថត (A4)</span>
+              </button>
+
+              <button
                 onClick={handleOpenAddClass}
                 style={{
                   padding: '0.48rem 0.95rem',
@@ -1059,8 +1086,29 @@ export default function ClassesPage() {
                   {viewingClass.description && <p style={{ color: 'var(--text-secondary)', marginTop: '0.5rem', marginBottom: 0, fontStyle: 'italic' }}>{viewingClass.description}</p>}
                 </div>
 
-                {/* Class Edit & Delete Actions inside Class Detail Header */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+                {/* Class Print Photos, Edit & Delete Actions inside Class Detail Header */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setIsPhotoPrintOpen(true)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      padding: '0.48rem 0.85rem',
+                      background: 'rgba(16, 185, 129, 0.14)',
+                      color: '#059669',
+                      border: '1px solid rgba(16, 185, 129, 0.38)',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                    }}
+                    title="ព្រីនបញ្ជីរូបថតសិស្សថ្នាក់នេះលើក្រដាស A4"
+                  >
+                    <AppIcon name="printer" size={15} />
+                    <span>ព្រីនរូបថត A4</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleOpenEditClass(viewingClass)}
@@ -2467,6 +2515,14 @@ export default function ClassesPage() {
           </div>
         )}
     
+      <ClassPhotoPrintModal
+        isOpen={isPhotoPrintOpen}
+        onClose={() => setIsPhotoPrintOpen(false)}
+        classes={classes}
+        allStudents={allStudents}
+        initialClassId={viewingClass?.id || null}
+      />
+
       {fullScreenPhoto && typeof window !== 'undefined' && createPortal(
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100000, background: 'rgba(0,0,0,0.85)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(8px)' }} onClick={() => setFullScreenPhoto(null)}>
           <img src={fullScreenPhoto} alt="Full Size" style={{ maxWidth: '90%', maxHeight: '75vh', objectFit: 'contain', borderRadius: '16px', boxShadow: '0 20px 40px rgba(0,0,0,0.4)', border: '4px solid rgba(255,255,255,0.1)' }} onClick={e => e.stopPropagation()} />
