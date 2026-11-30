@@ -36,12 +36,57 @@ const studentFirebaseConfig = {
 
 const studentApp = getApps().find(a => a.name === 'StudentApp') || initializeApp(studentFirebaseConfig, 'StudentApp');
 
+const FIRESTORE_CLOCK_GUARD_SYM = Symbol.for("bsis.firestoreClockSkewGuard");
+
+/**
+ * Firebase JS SDK's IndexedDbPersistence validates multi-tab client timestamps with 0ms skew tolerance
+ * (`updateTimeMs > Date.now()`). Cross-tab Chromium timer jitter (typically 1-5ms) logs a non-fatal
+ * `console.error` ("Detected an update time that is in the future") that Next.js DevTools turns into
+ * a blocking overlay. Downgrade only that specific diagnostic to `console.warn` while preserving all
+ * real Firestore errors cleanly.
+ */
+function installFirestoreClockSkewGuard(): void {
+  if (typeof window === "undefined" || typeof console === "undefined") return;
+  const currentError = console.error as typeof console.error & {
+    [FIRESTORE_CLOCK_GUARD_SYM]?: boolean;
+  };
+  if (typeof currentError !== "function" || currentError[FIRESTORE_CLOCK_GUARD_SYM]) {
+    return;
+  }
+
+  const wrappedError = function (this: unknown, ...args: unknown[]) {
+    let summary = "";
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (typeof arg === "string") {
+        summary += (summary ? " " : "") + arg;
+      } else if (arg instanceof Error && arg.message) {
+        summary += (summary ? " " : "") + arg.message;
+      }
+    }
+
+    if (
+      summary.includes("Detected an update time that is in the future:") &&
+      (summary.includes("@firebase/firestore") || summary.includes("Firestore ("))
+    ) {
+      console.warn.apply(console, args);
+      return;
+    }
+
+    return currentError.apply(this, args);
+  } as typeof console.error & { [FIRESTORE_CLOCK_GUARD_SYM]?: boolean };
+
+  wrappedError[FIRESTORE_CLOCK_GUARD_SYM] = true;
+  console.error = wrappedError;
+}
+
 // Initialize Firestore with multi-tab IndexedDB persistent cache in browser
 // so page reloads serve cached docs immediately and only fetch server deltas.
 function createFirestoreInstance(firebaseApp: FirebaseApp) {
   if (typeof window === "undefined") {
     return getFirestore(firebaseApp);
   }
+  installFirestoreClockSkewGuard();
   try {
     return initializeFirestore(firebaseApp, {
       localCache: persistentLocalCache({
