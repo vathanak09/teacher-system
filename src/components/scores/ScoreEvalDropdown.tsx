@@ -190,7 +190,7 @@ export default function ScoreEvalDropdown({
         }}
         style={{
           color: visual.color,
-          background: normalizedVal ? visual.background : 'var(--main-bg)',
+          background: normalizedVal ? visual.background : 'transparent',
           borderColor: isOpen
             ? 'var(--accent-primary)'
             : normalizedVal

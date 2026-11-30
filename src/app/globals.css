@@ -2003,7 +2003,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 }
 
-/* Scores Table: Clean Single-Pixel Borders with border-collapse: separate */
+/* Scores Table: Clean Single-Pixel Borders with border-collapse: separate + Alternating Row Colors + Excel-Style Drag Selection */
 .scores-table-scroll-wrap {
   position: relative;
 }
@@ -2021,6 +2021,42 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .scores-entry-table tr > th:first-child,
 .scores-entry-table tr > td:first-child {
   border-left-width: 1px !important;
+}
+.scores-entry-table.is-dragging-cells {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: cell !important;
+}
+.scores-entry-table.is-dragging-cells input,
+.scores-entry-table.is-dragging-cells button {
+  cursor: cell !important;
+}
+.scores-entry-table tbody tr[data-score-row="1"] {
+  --score-row-bg: var(--modal-bg, #ffffff);
+  background-color: var(--score-row-bg);
+}
+.scores-entry-table tbody tr[data-score-row="1"]:nth-child(even) {
+  --score-row-bg: color-mix(in srgb, #3b82f6 5.5%, var(--modal-bg, #ffffff));
+  background-color: var(--score-row-bg);
+}
+[data-theme="dark"] .scores-entry-table tbody tr[data-score-row="1"]:nth-child(even) {
+  --score-row-bg: color-mix(in srgb, #93c5fd 8%, var(--modal-bg, #1e293b));
+  background-color: var(--score-row-bg);
+}
+.scores-entry-table tbody tr[data-score-row="1"]:hover {
+  --score-row-bg: color-mix(in srgb, var(--accent-primary) 9%, var(--modal-bg, #ffffff));
+  background-color: var(--score-row-bg);
+}
+.scores-entry-table tbody tr[data-score-row="1"] td.score-sticky-name-cell {
+  background-color: var(--score-row-bg) !important;
+}
+.scores-entry-table tbody td.score-cell-selected {
+  background-color: color-mix(in srgb, #2563eb 17%, var(--score-row-bg, var(--modal-bg, #ffffff))) !important;
+  position: relative;
+}
+.scores-entry-table tbody td.score-cell-copied {
+  outline: 1.5px dashed #10b981;
+  outline-offset: -2px;
 }
 
 /* Scores Table: Per-Header Score/Evaluation Mode Toggle & Evaluation Dropdown */

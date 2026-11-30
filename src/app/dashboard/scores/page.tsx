@@ -181,6 +181,29 @@ export default function ScoresPage() {
   const [scores, setScores] = useState<any[]>([]); // Snapshot score records for the selected month/class
   const [allScores, setAllScores] = useState<any[]>([]); // Global scores for computing progress
   const scoreTableContainerRef = useRef<HTMLDivElement>(null);
+
+  // Excel / Google Sheets-style Hold-and-Drag Multi-Cell Selection + Copy/Paste
+  type EditableScoreCol =
+    | { kind: 'trait'; key: TraitFieldKey; label: string }
+    | { kind: 'subject_eval'; key: string; label: string }
+    | { kind: 'subject_num'; key: string; label: string };
+  interface ScoreCellRange {
+    groupKey: string;
+    startRow: number;
+    startCol: number;
+    endRow: number;
+    endCol: number;
+  }
+  const [cellSelection, setCellSelection] = useState<ScoreCellRange | null>(null);
+  const [isDraggingCells, setIsDraggingCells] = useState(false);
+  const [copiedRange, setCopiedRange] = useState<ScoreCellRange | null>(null);
+  const [copiedMatrix, setCopiedMatrix] = useState<string[][] | null>(null);
+  const [cellActionToast, setCellActionToast] = useState<string>('');
+  const cellDragAnchorRef = useRef<{ groupKey: string; row: number; col: number } | null>(null);
+  const didDragCellsRef = useRef<boolean>(false);
+  const suppressDropdownClickRef = useRef<boolean>(false);
+  const renderedGroupRowsRef = useRef<Record<string, any[]>>({});
+  const cellToastTimerRef = useRef<number | null>(null);
   const [selectedClassIdsFilter, setSelectedClassIdsFilter] = useState<string[] | null>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('scoreSelectedClassIdsFilter');
@@ -1883,24 +1906,494 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     await settingsService.add(nextSettings, 'scoreSettings');
   };
 
+  const editableScoreCols = useMemo<EditableScoreCol[]>(() => {
+    const traitCols: EditableScoreCol[] = TRAIT_EVALUATION_COLUMNS.map((t) => ({
+      kind: 'trait',
+      key: t.key,
+      label: t.labelKh,
+    }));
+    const subjCols: EditableScoreCol[] = activeSubjectColumns.map((col) => ({
+      kind: col.inputMode === 'evaluation' ? 'subject_eval' : 'subject_num',
+      key: col.key,
+      label: col.label,
+    }));
+    return [...traitCols, ...subjCols];
+  }, [activeSubjectColumns]);
+
+  const showCellToast = (msg: string, durationMs = 2600) => {
+    setCellActionToast(msg);
+    if (cellToastTimerRef.current) window.clearTimeout(cellToastTimerRef.current);
+    cellToastTimerRef.current = window.setTimeout(() => {
+      setCellActionToast('');
+      cellToastTimerRef.current = null;
+    }, durationMs);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (cellToastTimerRef.current) window.clearTimeout(cellToastTimerRef.current);
+    };
+  }, []);
+
+  // Clear selection when switching class or month
+  useEffect(() => {
+    setCellSelection(null);
+    setCopiedRange(null);
+    setIsDraggingCells(false);
+    cellDragAnchorRef.current = null;
+  }, [selectedClassId, selectedMonth]);
+
+  const normalizeCellRange = (rng: ScoreCellRange) => ({
+    groupKey: rng.groupKey,
+    r1: Math.min(rng.startRow, rng.endRow),
+    r2: Math.max(rng.startRow, rng.endRow),
+    c1: Math.min(rng.startCol, rng.endCol),
+    c2: Math.max(rng.startCol, rng.endCol),
+  });
+
+  const getEditableCellValue = (rec: any, col: EditableScoreCol): string => {
+    if (!rec || !col) return '';
+    if (col.kind === 'trait') return normalizeEvaluationValue(rec[col.key]);
+    if (col.kind === 'subject_eval') return getColumnEvalValue(rec, col.key);
+    return String(getColumnNumericValue(rec, col.key) ?? '');
+  };
+
+  const parseClipboardMatrix = (text: string): string[][] => {
+    const cleaned = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = cleaned.split('\n');
+    // Drop a single trailing empty line added by Excel/Sheets copy
+    while (lines.length > 1 && lines[lines.length - 1] === '') {
+      lines.pop();
+    }
+    return lines.map((line) => line.split('\t').map((cell) => cell.trim()));
+  };
+
+  const applyBatchCellUpdates = async (
+    edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }>
+  ): Promise<{ applied: number; skipped: number }> => {
+    if (edits.length === 0) return { applied: 0, skipped: 0 };
+
+    const recordMap = new Map<string, any>();
+    scores.forEach((s) => {
+      if (s?.id) recordMap.set(s.id, { ...s });
+    });
+
+    const changedIds = new Set<string>();
+    const numericChangedIds = new Set<string>();
+    let applied = 0;
+    let skipped = 0;
+
+    for (const edit of edits) {
+      const rec = recordMap.get(edit.scoreId);
+      if (!rec) continue;
+      const raw = String(edit.rawValue ?? '').trim();
+
+      if (edit.col.kind === 'trait') {
+        const norm = raw === '' ? '' : normalizeEvaluationValue(raw);
+        if (raw !== '' && !norm) {
+          skipped += 1;
+          continue;
+        }
+        rec[edit.col.key] = norm;
+        rec.traitsEdited = { ...(rec.traitsEdited || {}), [edit.col.key]: true };
+        changedIds.add(rec.id);
+        applied += 1;
+      } else if (edit.col.kind === 'subject_eval') {
+        const norm = raw === '' ? '' : normalizeEvaluationValue(raw);
+        if (raw !== '' && !norm) {
+          skipped += 1;
+          continue;
+        }
+        rec.evalValues = { ...(rec.evalValues || {}), [edit.col.key]: norm };
+        changedIds.add(rec.id);
+        applied += 1;
+      } else {
+        // Numeric subject column: allow empty string or valid numeric string
+        const normalizedNum = raw.replace(/,/g, '');
+        if (normalizedNum !== '' && !/^-?\d*(\.\d*)?$/.test(normalizedNum)) {
+          skipped += 1;
+          continue;
+        }
+        rec[edit.col.key] = normalizedNum;
+        changedIds.add(rec.id);
+        numericChangedIds.add(rec.id);
+        applied += 1;
+      }
+    }
+
+    if (changedIds.size === 0) return { applied: 0, skipped };
+
+    // First pass: recompute totalScore for all records with numeric edits
+    numericChangedIds.forEach((id) => {
+      const rec = recordMap.get(id);
+      if (!rec) return;
+      const { totalScore, hasNumericValue } = computeNumericTotalForColumns(
+        rec,
+        activeSubjectColumns
+      );
+      if (hasNumericValue) {
+        rec.totalScore = totalScore;
+      } else {
+        rec.totalScore = '';
+        rec.average = '';
+        rec.grade = '';
+        rec.remarks = '';
+      }
+    });
+
+    const nextScoresList = scores.map((s) => (s?.id && recordMap.has(s.id) ? recordMap.get(s.id) : s));
+
+    // Second pass: recompute average, grade, remarks using updated cohort totals
+    numericChangedIds.forEach((id) => {
+      const rec = recordMap.get(id);
+      if (!rec || !rec.totalScore) return;
+      let cohortRows = nextScoresList;
+      let coeffCfg: ClassCoeffConfig = activeClassCoeff;
+      if (activeClassCoeff.splitByLevel) {
+        const targetLevelKey = resolveScoreStudentMeta(rec).effectiveLevel || UNASSIGNED_LEVEL_LABEL;
+        cohortRows = nextScoresList.filter(
+          (r) => (resolveScoreStudentMeta(r).effectiveLevel || UNASSIGNED_LEVEL_LABEL) === targetLevelKey
+        );
+        coeffCfg = getLevelCoeffConfig(activeClassCoeff, targetLevelKey);
+      }
+      const { currentCoeff } = computeClassCoeffValue(cohortRows, coeffCfg);
+      const avgNum = parseFloat(rec.totalScore) / currentCoeff;
+      if (!isNaN(avgNum) && isFinite(avgNum)) {
+        rec.average = avgNum.toFixed(2).replace(/\.00$/, '');
+        rec.grade = calculateAutoGrade(avgNum);
+        rec.remarks = calculateRemarks(rec.grade);
+      }
+    });
+
+    const finalScores = scores.map((s) => (s?.id && recordMap.has(s.id) ? recordMap.get(s.id) : s));
+    setScores(finalScores);
+
+    await Promise.all(
+      Array.from(changedIds).map((id) => {
+        const rec = recordMap.get(id);
+        return rec ? scoreService.update(id, rec) : Promise.resolve();
+      })
+    );
+
+    return { applied, skipped };
+  };
+
+  const handleCopySelectedCells = (explicitRange?: ScoreCellRange | null) => {
+    const rng = explicitRange || cellSelection;
+    if (!rng) return;
+    const { groupKey, r1, r2, c1, c2 } = normalizeCellRange(rng);
+    const groupRows = renderedGroupRowsRef.current[groupKey] || [];
+    if (groupRows.length === 0 || editableScoreCols.length === 0) return;
+
+    const matrix: string[][] = [];
+    for (let r = r1; r <= r2; r++) {
+      const rec = groupRows[r];
+      if (!rec) continue;
+      const rowVals: string[] = [];
+      for (let c = c1; c <= c2; c++) {
+        const col = editableScoreCols[c];
+        rowVals.push(col ? getEditableCellValue(rec, col) : '');
+      }
+      matrix.push(rowVals);
+    }
+    if (matrix.length === 0) return;
+
+    setCopiedMatrix(matrix);
+    setCopiedRange({ groupKey, startRow: r1, startCol: c1, endRow: r2, endCol: c2 });
+
+    const tsv = matrix.map((r) => r.join('\t')).join('\n');
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(tsv).catch(() => {});
+    }
+
+    const totalCells = matrix.length * (matrix[0]?.length || 0);
+    if (totalCells === 1) {
+      const single = matrix[0][0];
+      showCellToast(
+        single
+          ? `បាន Copy «${single}» — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V`
+          : 'បាន Copy ប្រអប់ទទេ — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V'
+      );
+    } else {
+      showCellToast(
+        `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ជ្រើសគោលដៅ រួចចុច Ctrl+V`
+      );
+    }
+  };
+
+  const handlePasteMatrixIntoRange = async (
+    matrix: string[][],
+    targetRange: ScoreCellRange
+  ) => {
+    if (!matrix.length || !matrix[0]?.length) return;
+    const { groupKey, r1, r2, c1, c2 } = normalizeCellRange(targetRange);
+    const groupRows = renderedGroupRowsRef.current[groupKey] || [];
+    if (groupRows.length === 0 || editableScoreCols.length === 0) return;
+
+    const srcRows = matrix.length;
+    const srcCols = matrix[0].length;
+    const selRows = r2 - r1 + 1;
+    const selCols = c2 - c1 + 1;
+
+    // If pasting a multi-cell block onto a single selected cell, expand automatically from that anchor cell
+    const destR2 =
+      selRows === 1 && selCols === 1 && (srcRows > 1 || srcCols > 1)
+        ? Math.min(groupRows.length - 1, r1 + srcRows - 1)
+        : Math.min(groupRows.length - 1, r2);
+    const destC2 =
+      selRows === 1 && selCols === 1 && (srcRows > 1 || srcCols > 1)
+        ? Math.min(editableScoreCols.length - 1, c1 + srcCols - 1)
+        : Math.min(editableScoreCols.length - 1, c2);
+
+    const edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> = [];
+    for (let r = r1; r <= destR2; r++) {
+      const rec = groupRows[r];
+      if (!rec?.id) continue;
+      for (let c = c1; c <= destC2; c++) {
+        const col = editableScoreCols[c];
+        if (!col) continue;
+        const srcRow = matrix[(r - r1) % srcRows];
+        const rawValue = srcRow[(c - c1) % srcRow.length] ?? '';
+        edits.push({ scoreId: rec.id, col, rawValue });
+      }
+    }
+
+    const { applied, skipped } = await applyBatchCellUpdates(edits);
+    setCellSelection({ groupKey, startRow: r1, startCol: c1, endRow: destR2, endCol: destC2 });
+
+    if (applied > 0) {
+      showCellToast(
+        skipped > 0
+          ? `បាន Paste ចូល ${applied} ប្រអប់ (រំលង ${skipped} ប្រអប់មិនត្រូវប្រភេទ)`
+          : `បាន Paste ចូល ${applied} ប្រអប់រួចរាល់!`
+      );
+    } else if (skipped > 0) {
+      showCellToast('ទិន្នន័យដែល Paste មិនត្រូវប្រភេទជួរឈរទេ (លេខ vs វាយតម្លៃ)!', 3000);
+    }
+  };
+
+  const handleClearSelectedCells = async () => {
+    if (!cellSelection) return;
+    const { groupKey, r1, r2, c1, c2 } = normalizeCellRange(cellSelection);
+    const groupRows = renderedGroupRowsRef.current[groupKey] || [];
+    const edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> = [];
+    for (let r = r1; r <= r2; r++) {
+      const rec = groupRows[r];
+      if (!rec?.id) continue;
+      for (let c = c1; c <= c2; c++) {
+        const col = editableScoreCols[c];
+        if (!col) continue;
+        edits.push({ scoreId: rec.id, col, rawValue: '' });
+      }
+    }
+    const { applied } = await applyBatchCellUpdates(edits);
+    if (applied > 0) {
+      showCellToast(`បានសម្អាត ${applied} ប្រអប់រួចរាល់`);
+    }
+  };
+
+  const handleCellMouseDown = (
+    e: React.MouseEvent,
+    groupKey: string,
+    row: number,
+    col: number
+  ) => {
+    if (e.button !== 0) return;
+    if (e.shiftKey && cellSelection && cellSelection.groupKey === groupKey) {
+      e.preventDefault();
+      if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      setCellSelection({
+        groupKey,
+        startRow: cellSelection.startRow,
+        startCol: cellSelection.startCol,
+        endRow: row,
+        endCol: col,
+      });
+      return;
+    }
+    cellDragAnchorRef.current = { groupKey, row, col };
+    didDragCellsRef.current = false;
+    setCellSelection({
+      groupKey,
+      startRow: row,
+      startCol: col,
+      endRow: row,
+      endCol: col,
+    });
+  };
+
+  const handleCellMouseEnter = (groupKey: string, row: number, col: number) => {
+    const anchor = cellDragAnchorRef.current;
+    if (!anchor || anchor.groupKey !== groupKey) return;
+    if (row !== anchor.row || col !== anchor.col) {
+      if (!didDragCellsRef.current) {
+        didDragCellsRef.current = true;
+        setIsDraggingCells(true);
+        if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+        window.getSelection()?.removeAllRanges();
+      }
+      setCellSelection({
+        groupKey,
+        startRow: anchor.row,
+        startCol: anchor.col,
+        endRow: row,
+        endCol: col,
+      });
+    }
+  };
+
+  // Global mouseup to finalize drag selection + click-outside cleanup
+  useEffect(() => {
+    const onWindowMouseUp = () => {
+      if (!cellDragAnchorRef.current) return;
+      if (didDragCellsRef.current) {
+        suppressDropdownClickRef.current = true;
+        window.setTimeout(() => {
+          suppressDropdownClickRef.current = false;
+        }, 50);
+      }
+      cellDragAnchorRef.current = null;
+      setIsDraggingCells(false);
+    };
+
+    const onWindowMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (scoreTableContainerRef.current?.contains(target)) return;
+      if (target.closest('[data-score-selection-bar="true"]')) return;
+      setCellSelection(null);
+    };
+
+    window.addEventListener('mouseup', onWindowMouseUp);
+    window.addEventListener('mousedown', onWindowMouseDown);
+    return () => {
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      window.removeEventListener('mousedown', onWindowMouseDown);
+    };
+  }, []);
+
+  // Global Keyboard Shortcuts (Ctrl+C, Ctrl+V, Delete/Backspace, Escape) for Score Table Cell Selection
+  const cellShortcutsRef = useRef({
+    cellSelection,
+    copiedMatrix,
+    handleCopySelectedCells,
+    handlePasteMatrixIntoRange,
+    handleClearSelectedCells,
+  });
+  cellShortcutsRef.current = {
+    cellSelection,
+    copiedMatrix,
+    handleCopySelectedCells,
+    handlePasteMatrixIntoRange,
+    handleClearSelectedCells,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const {
+        cellSelection: sel,
+        handleCopySelectedCells: doCopy,
+        handleClearSelectedCells: doClear,
+      } = cellShortcutsRef.current;
+      if (!sel) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isInsideScoreTable = Boolean(
+        activeEl && scoreTableContainerRef.current?.contains(activeEl)
+      );
+      const isExternalInput = Boolean(
+        activeEl &&
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) &&
+          !isInsideScoreTable
+      );
+      if (isExternalInput) return;
+
+      const { r1, r2, c1, c2 } = normalizeCellRange(sel);
+      const isMultiCell = r2 > r1 || c2 > c1;
+      const isFocusedScoreInput = Boolean(activeEl && activeEl.tagName === 'INPUT' && isInsideScoreTable);
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (e.key === 'Escape') {
+        setCellSelection(null);
+        setCopiedRange(null);
+        return;
+      }
+
+      if (mod && !e.altKey && e.key.toLowerCase() === 'c') {
+        // Always mirror copied cell(s) into our internal matrix + clipboard!
+        e.preventDefault();
+        doCopy(sel);
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && isMultiCell && !isFocusedScoreInput) {
+        e.preventDefault();
+        void doClear();
+      }
+    };
+
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const {
+        cellSelection: sel,
+        copiedMatrix: fallbackMatrix,
+        handlePasteMatrixIntoRange: doPaste,
+      } = cellShortcutsRef.current;
+      if (!sel) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isInsideScoreTable = Boolean(
+        activeEl && scoreTableContainerRef.current?.contains(activeEl)
+      );
+      const isExternalInput = Boolean(
+        activeEl &&
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) &&
+          !isInsideScoreTable
+      );
+      if (isExternalInput) return;
+
+      const clipText = e.clipboardData?.getData('text/plain') || '';
+      const matrix = clipText ? parseClipboardMatrix(clipText) : fallbackMatrix;
+      if (!matrix || matrix.length === 0) return;
+
+      e.preventDefault();
+      void doPaste(matrix, sel);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onWindowPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onWindowPaste);
+    };
+  }, []);
+
   const handlePaste = async (
     e: React.ClipboardEvent,
     startStudentIndex: number,
-    field: string,
-    visibleRows?: any[]
+    colIndexInEditable: number,
+    groupKey: string
   ) => {
     e.preventDefault();
-    const pasteText = e.clipboardData.getData('text');
-    const rows = pasteText.split(/\r?\n/);
-    const targetList = Array.isArray(visibleRows) && visibleRows.length > 0 ? visibleRows : scores;
-    
-    for (let i = 0; i < rows.length; i++) {
-      const val = rows[i].trim();
-      const studentIndex = startStudentIndex + i;
-      if (studentIndex < targetList.length && val !== '') {
-        await handleScoreChange(targetList[studentIndex], field, val);
-      }
-    }
+    e.stopPropagation();
+    const pasteText = e.clipboardData.getData('text/plain') || '';
+    const matrix = pasteText ? parseClipboardMatrix(pasteText) : copiedMatrix;
+    if (!matrix || matrix.length === 0) return;
+
+    const targetRange: ScoreCellRange =
+      cellSelection && cellSelection.groupKey === groupKey
+        ? cellSelection
+        : {
+            groupKey,
+            startRow: startStudentIndex,
+            startCol: colIndexInEditable,
+            endRow: startStudentIndex,
+            endCol: colIndexInEditable,
+          };
+    await handlePasteMatrixIntoRange(matrix, targetRange);
   };
 
   /**
@@ -3735,7 +4228,49 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           rows: any[];
         }) => {
           const sortedScores = sortGroupRows(group.rows);
+          renderedGroupRowsRef.current[group.levelKey] = sortedScores;
           const groupTotal = sortedScores.length;
+          const activeSelBounds =
+            cellSelection && cellSelection.groupKey === group.levelKey
+              ? normalizeCellRange(cellSelection)
+              : null;
+          const activeCopiedBounds =
+            copiedRange && copiedRange.groupKey === group.levelKey
+              ? normalizeCellRange(copiedRange)
+              : null;
+
+          const getCellSelectionMeta = (rowIdx: number, editableColIdx: number) => {
+            const inSel = Boolean(
+              activeSelBounds &&
+                rowIdx >= activeSelBounds.r1 &&
+                rowIdx <= activeSelBounds.r2 &&
+                editableColIdx >= activeSelBounds.c1 &&
+                editableColIdx <= activeSelBounds.c2
+            );
+            const inCopied = Boolean(
+              activeCopiedBounds &&
+                rowIdx >= activeCopiedBounds.r1 &&
+                rowIdx <= activeCopiedBounds.r2 &&
+                editableColIdx >= activeCopiedBounds.c1 &&
+                editableColIdx <= activeCopiedBounds.c2
+            );
+            let boxShadow: string | undefined;
+            if (inSel && activeSelBounds) {
+              const shadows: string[] = [];
+              if (rowIdx === activeSelBounds.r1) shadows.push('inset 0 2px 0 #2563eb');
+              if (rowIdx === activeSelBounds.r2) shadows.push('inset 0 -2px 0 #2563eb');
+              if (editableColIdx === activeSelBounds.c1) shadows.push('inset 2px 0 0 #2563eb');
+              if (editableColIdx === activeSelBounds.c2) shadows.push('inset -2px 0 0 #2563eb');
+              if (shadows.length > 0) boxShadow = shadows.join(', ');
+            }
+            const className = [
+              inSel ? 'score-cell-selected' : '',
+              inCopied ? 'score-cell-copied' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return { className, boxShadow, inSel };
+          };
           const groupFemale = sortedScores.filter((r: any) => (r.displayGender || r.gender) === 'ស្រី').length;
           const groupMale = groupTotal - groupFemale;
           const groupScored = sortedScores.filter((r: any) => r.totalScore !== '' && r.totalScore !== undefined && r.totalScore !== null);
@@ -3855,7 +4390,13 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 }}
               >
                 <table
-                  className="scores-entry-table"
+                  className={`scores-entry-table${isDraggingCells ? ' is-dragging-cells' : ''}`}
+                  onClickCapture={(e) => {
+                    if (suppressDropdownClickRef.current) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
+                  }}
                   style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, minWidth: '860px' }}
                 >
                   <thead>
@@ -4000,7 +4541,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                         <tr key={scoreRec.id} data-score-row="1" style={{ borderBottom: '1px solid var(--border-color)', transition: 'background 0.2s' }}>
                           <td style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', whiteSpace: 'nowrap', border: '1px solid var(--border-color)' }}>{index + 1}</td>
                           <td style={{ padding: '0.5rem', fontWeight: 500, color: 'var(--text-primary)', whiteSpace: 'nowrap', border: '1px solid var(--border-color)' }}>{displayCode}</td>
-                          <td style={{ padding: '0.5rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', border: '1px solid var(--border-color)', position: 'sticky', left: 0, zIndex: 9, background: 'var(--main-bg)', boxShadow: '2px 0 5px rgba(0,0,0,0.05)' }}>{displayFullName}</td>
+                          <td className="score-sticky-name-cell" style={{ padding: '0.5rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', border: '1px solid var(--border-color)', position: 'sticky', left: 0, zIndex: 9, boxShadow: '2px 0 5px rgba(0,0,0,0.05)' }}>{displayFullName}</td>
                           <td style={{ padding: '0.5rem', textAlign: 'center', color: displayGender === 'ស្រី' ? '#ec4899' : 'var(--text-primary)', whiteSpace: 'nowrap', border: '1px solid var(--border-color)' }}>{displayGender}</td>
                           <td style={{ padding: '0.35rem 0.45rem', textAlign: 'center', whiteSpace: 'nowrap', border: '1px solid var(--border-color)' }}>
                             <button
@@ -4037,16 +4578,21 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                           </td>
                           
                           {/* 3 Trait Evaluation Columns (Morality, Punctuality, Hygiene) */}
-                          {TRAIT_EVALUATION_COLUMNS.map((trait) => {
+                          {TRAIT_EVALUATION_COLUMNS.map((trait, traitIdx) => {
                             const traitVal = normalizeEvaluationValue(scoreRec[trait.key]);
+                            const selMeta = getCellSelectionMeta(index, traitIdx);
                             return (
                               <td
                                 key={trait.key}
+                                className={selMeta.className}
+                                onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, traitIdx)}
+                                onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, traitIdx)}
                                 style={{
                                   padding: '0.2rem',
                                   textAlign: 'center',
                                   border: '1px solid var(--border-color)',
-                                  background: 'rgba(14, 165, 233, 0.025)',
+                                  background: selMeta.inSel ? undefined : 'rgba(14, 165, 233, 0.025)',
+                                  boxShadow: selMeta.boxShadow,
                                 }}
                               >
                                 <ScoreEvalDropdown
@@ -4066,6 +4612,8 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
 
                           {/* Dynamic Subject Columns (Numeric Input OR System Evaluation Dropdown - Uniform Compact Width) */}
                           {activeSubjectColumns.map((col, colIndex) => {
+                            const editableColIdx = TRAIT_EVALUATION_COLUMNS.length + colIndex;
+                            const selMeta = getCellSelectionMeta(index, editableColIdx);
                             const isFirstLocked =
                               col.isLocked &&
                               (colIndex === 0 || !activeSubjectColumns[colIndex - 1]?.isLocked);
@@ -4078,12 +4626,16 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                               return (
                                 <td
                                   key={col.key}
+                                  className={selMeta.className}
+                                  onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, editableColIdx)}
+                                  onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, editableColIdx)}
                                   style={{
                                     padding: '0.2rem',
                                     textAlign: 'center',
                                     border: '1px solid var(--border-color)',
                                     borderLeft: cellBorderLeft,
-                                    background: 'rgba(16, 185, 129, 0.025)',
+                                    background: selMeta.inSel ? undefined : 'rgba(16, 185, 129, 0.025)',
+                                    boxShadow: selMeta.boxShadow,
                                   }}
                                 >
                                   <ScoreEvalDropdown
@@ -4100,14 +4652,20 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                             return (
                               <td
                                 key={col.key}
+                                className={selMeta.className}
+                                onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, editableColIdx)}
+                                onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, editableColIdx)}
                                 style={{
                                   padding: '0.2rem',
                                   textAlign: 'center',
                                   border: '1px solid var(--border-color)',
                                   borderLeft: cellBorderLeft,
-                                  background: col.isLocked
-                                    ? 'rgba(99, 102, 241, 0.02)'
-                                    : undefined,
+                                  background: selMeta.inSel
+                                    ? undefined
+                                    : col.isLocked
+                                      ? 'rgba(99, 102, 241, 0.02)'
+                                      : undefined,
+                                  boxShadow: selMeta.boxShadow,
                                 }}
                               >
                                 <input
@@ -4116,15 +4674,24 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                   data-score-col={colIndex}
                                   value={getColumnNumericValue(scoreRec, col.key)}
                                   onChange={(e) => handleScoreChange(scoreRec, col.key, e.target.value)}
-                                  onPaste={(e) => handlePaste(e, index, col.key, sortedScores)}
+                                  onPaste={(e) => handlePaste(e, index, editableColIdx, group.levelKey)}
                                   onKeyDown={(e) => handleScoreCellKeyDown(e, colIndex)}
                                   onFocus={(e) => {
+                                    setCellSelection({
+                                      groupKey: group.levelKey,
+                                      startRow: index,
+                                      startCol: editableColIdx,
+                                      endRow: index,
+                                      endCol: editableColIdx,
+                                    });
                                     e.currentTarget.style.borderColor = '#3b82f6';
+                                    e.currentTarget.style.background = 'var(--modal-bg, #ffffff)';
                                     e.currentTarget.style.boxShadow = '0 0 0 2px rgba(59, 130, 246, 0.22)';
                                     e.currentTarget.select();
                                   }}
                                   onBlur={(e) => {
                                     e.currentTarget.style.borderColor = 'transparent';
+                                    e.currentTarget.style.background = 'transparent';
                                     e.currentTarget.style.boxShadow = 'none';
                                   }}
                                   style={{
@@ -4133,10 +4700,10 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                     textAlign: 'center',
                                     borderRadius: '4px',
                                     border: '1.5px solid transparent',
-                                    background: 'var(--main-bg)',
+                                    background: 'transparent',
                                     color: 'var(--text-primary)',
                                     outline: 'none',
-                                    transition: 'border-color 0.12s, box-shadow 0.12s',
+                                    transition: 'border-color 0.12s, box-shadow 0.12s, background 0.12s',
                                   }}
                                   placeholder=""
                                 />
@@ -4220,11 +4787,170 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           );
         };
 
+        const selBounds = cellSelection ? normalizeCellRange(cellSelection) : null;
+        const selRowsCount = selBounds ? selBounds.r2 - selBounds.r1 + 1 : 0;
+        const selColsCount = selBounds ? selBounds.c2 - selBounds.c1 + 1 : 0;
+        const selCellsTotal = selRowsCount * selColsCount;
+        const showFloatingBar = Boolean(
+          selCellsTotal > 1 || copiedMatrix || cellActionToast
+        );
+
+        const floatingBar = showFloatingBar ? (
+          <div
+            data-score-selection-bar="true"
+            className="no-print"
+            style={{
+              position: 'fixed',
+              bottom: '18px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 70,
+              background: '#0f172a',
+              color: '#f8fafc',
+              border: '1px solid #334155',
+              borderRadius: '999px',
+              padding: '0.38rem 0.65rem',
+              boxShadow: '0 10px 28px rgba(15, 23, 42, 0.38)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.42rem',
+              flexWrap: 'wrap',
+              maxWidth: '95vw',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+            }}
+          >
+            {selCellsTotal > 0 && (
+              <span style={{ color: '#93c5fd', paddingLeft: '0.25rem' }}>
+                បានជ្រើស {selCellsTotal} ប្រអប់{selCellsTotal > 1 ? ` (${selRowsCount}×${selColsCount})` : ''}
+              </span>
+            )}
+
+            {cellSelection && (
+              <button
+                type="button"
+                onClick={() => handleCopySelectedCells(cellSelection)}
+                style={{
+                  padding: '0.24rem 0.62rem',
+                  borderRadius: '999px',
+                  border: '1px solid #3b82f6',
+                  background: 'rgba(59, 130, 246, 0.2)',
+                  color: '#bfdbfe',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.28rem',
+                }}
+                title="ចម្លងប្រអប់ដែលបានជ្រើស (Ctrl+C)"
+              >
+                <AppIcon name="copy" size={12} />
+                <span>Copy</span>
+              </button>
+            )}
+
+            {copiedMatrix && cellSelection && (
+              <button
+                type="button"
+                onClick={() => void handlePasteMatrixIntoRange(copiedMatrix, cellSelection)}
+                style={{
+                  padding: '0.24rem 0.66rem',
+                  borderRadius: '999px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #10b981, #059669)',
+                  color: '#ffffff',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.28rem',
+                }}
+                title="បិទភ្ជាប់ទិន្នន័យចូលប្រអប់ដែលបានជ្រើស (Ctrl+V)"
+              >
+                <AppIcon name="clipboard-check" size={12} />
+                <span>
+                  Paste
+                  {copiedMatrix.length === 1 && copiedMatrix[0]?.length === 1 && copiedMatrix[0][0]
+                    ? ` «${copiedMatrix[0][0]}»`
+                    : ` (${copiedMatrix.length}×${copiedMatrix[0]?.length || 1})`}
+                </span>
+              </button>
+            )}
+
+            {selCellsTotal > 1 && (
+              <button
+                type="button"
+                onClick={() => void handleClearSelectedCells()}
+                style={{
+                  padding: '0.24rem 0.56rem',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  background: 'rgba(239, 68, 68, 0.16)',
+                  color: '#fca5a5',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.24rem',
+                }}
+                title="សម្អាតទិន្នន័យក្នុងប្រអប់ដែលបានជ្រើស (Delete)"
+              >
+                <AppIcon name="trash" size={12} />
+                <span>សម្អាត</span>
+              </button>
+            )}
+
+            {cellActionToast && (
+              <span style={{ color: '#6ee7b7', fontSize: '0.74rem', padding: '0 0.2rem' }}>
+                ✓ {cellActionToast}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setCellSelection(null);
+                setCopiedRange(null);
+                setCopiedMatrix(null);
+                setCellActionToast('');
+              }}
+              style={{
+                width: '22px',
+                height: '22px',
+                borderRadius: '999px',
+                border: '1px solid #475569',
+                background: '#1e293b',
+                color: '#cbd5e1',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+              title="បិទ (Esc)"
+            >
+              <AppIcon name="x" size={12} />
+            </button>
+          </div>
+        ) : null;
+
         if (computedScores.isSplitByLevel && computedScores.groups.length > 0) {
-          return <div ref={scoreTableContainerRef}>{computedScores.groups.map((grp) => renderScoreTable(grp))}</div>;
+          return (
+            <div ref={scoreTableContainerRef}>
+              {computedScores.groups.map((grp) => renderScoreTable(grp))}
+              {floatingBar}
+            </div>
+          );
         }
         if (!computedScores.groups[0]) return null;
-        return <div ref={scoreTableContainerRef}>{renderScoreTable(computedScores.groups[0])}</div>;
+        return (
+          <div ref={scoreTableContainerRef}>
+            {renderScoreTable(computedScores.groups[0])}
+            {floatingBar}
+          </div>
+        );
       })()}
 
       {scores.length > 0 && (
