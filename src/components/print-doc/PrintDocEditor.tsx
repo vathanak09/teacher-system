@@ -29,13 +29,16 @@ import PrintDocFloatingLayer, {
 } from './PrintDocFloatingLayer';
 import {
   applyPullBackToPages,
+  cascadeDownwardOverflow,
+  cascadeUpwardPullBack,
   extractOverflowFromEditor,
   flowOverflowIntoNestedPage,
   isCaretAtVeryStart,
   isHtmlVisuallyEmpty,
   pullBackContentFromNextPage,
+  shouldFollowCaretOnOverflow,
 } from './printDocAutoFlow';
-import {
+import PrintDocPageRenderer, {
   PRINT_DOC_CONTENT_CSS,
   getPageContentColumnsStyle,
   getPageInnerBorderProps,
@@ -51,6 +54,7 @@ import {
   DOC_LINE_HEIGHTS,
   DOC_SPECIAL_SYMBOLS,
   DOC_TEXT_COLORS,
+  FormatBrushStyle,
   ImageAlignMode,
   InlineToggleFormat,
   TableBorderMode,
@@ -60,6 +64,7 @@ import {
   addTableRow,
   applyAlignmentToSelection,
   applyBlockStyleToSelection,
+  applyFormatBrushToSelection,
   applyHeadingFormat,
   applyImageStyle,
   applyIndentToSelection,
@@ -71,6 +76,7 @@ import {
   buildColumnsBlockHtml,
   buildTableHtml,
   buildWritingLinesHtml,
+  captureFormatBrushFromSelection,
   clearInlineFormattingOnSelection,
   deleteTableColumn,
   deleteTableRow,
@@ -96,6 +102,8 @@ export interface PrintDocEditorProps {
   onQuickSave?: (pages: LessonPrintPage[]) => Promise<void> | void;
   onOpenPrintPreview?: () => void;
 }
+
+const FLOATING_CLIPBOARD_MARKER = '__BSIS_FLOATING_CLIP__:';
 
 type OpenPopover =
   | null
@@ -260,6 +268,16 @@ export default function PrintDocEditor({
   const [autoFlowToast, setAutoFlowToast] = useState<string | null>(null);
   const [selectedTextPreview, setSelectedTextPreview] = useState<string>('');
 
+  // Full-screen edit mode, cross-page floating drag/copy-paste, and MS Word Format Brush
+  const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
+  const [copiedFloatingElement, setCopiedFloatingElement] = useState<PrintFloatingElement | null>(null);
+  const [crossPageDropTargetId, setCrossPageDropTargetId] = useState<string | null>(null);
+  const [isDraggingFloating, setIsDraggingFloating] = useState<boolean>(false);
+  const [formatBrushMode, setFormatBrushMode] = useState<'off' | 'once' | 'locked'>('off');
+  const [formatBrushStyle, setFormatBrushStyle] = useState<FormatBrushStyle | null>(null);
+  const [formatBrushFloatingStyle, setFormatBrushFloatingStyle] =
+    useState<Partial<PrintFloatingElement> | null>(null);
+
   // Refs
   const editorRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -275,6 +293,10 @@ export default function PrintDocEditor({
   const pagesRef = useRef<LessonPrintPage[]>(pages);
   pagesRef.current = pages;
   const overflowTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const lastBrushClickAtRef = useRef<number>(0);
+  const keepSelectedFloatingIdRef = useRef<string | null>(null);
+  const pageCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const focusEndOnPageIdRef = useRef<string | null>(null);
   const pullBackOnPageIdRef = useRef<string | null>(null);
 
@@ -298,6 +320,30 @@ export default function PrintDocEditor({
     () => pages.find((p) => p.id === activePageId) || pages[0] || null,
     [pages, activePageId]
   );
+
+  const selectedFloatingElement = useMemo(
+    () => (activePage?.floatingItems || []).find((el) => el.id === selectedFloatingId) || null,
+    [activePage?.floatingItems, selectedFloatingId]
+  );
+
+  const showQuickToast = useCallback((message: string, durationMs = 2800) => {
+    setAutoFlowToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setAutoFlowToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  // Lock page background scrolling while Post Print Full-Screen edit mode is active
+  useEffect(() => {
+    if (!isFullScreen || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullScreen]);
 
   // Detect compact / mobile viewport and default secondary panels collapsed on phones
   useEffect(() => {
@@ -335,7 +381,7 @@ export default function PrintDocEditor({
     }
     window.addEventListener('resize', updateWidth);
     return () => window.removeEventListener('resize', updateWidth);
-  }, [pages.length, showPagesPanel, isCompactViewport]);
+  }, [pages.length, showPagesPanel, isCompactViewport, isFullScreen]);
 
   // Close popovers when tapping/clicking outside toolbar or starter popover
   useEffect(() => {
@@ -416,18 +462,64 @@ export default function PrintDocEditor({
   const updateActivePage = useCallback(
     (patch: Partial<LessonPrintPage>) => {
       if (!activePage) return;
-      const nextPages = pagesRef.current.map((p) =>
-        p.id === activePage.id ? { ...p, ...patch, updatedAt: Date.now() } : p
-      );
+      const rootId = activePage.parentPageId || activePage.id;
+      // Sync shared document layout properties (columns, margins, typography, frame, header/footer, autoFlow)
+      // across the entire linked nested page group just like Google Docs!
+      const sharedKeys: (keyof LessonPrintPage)[] = [
+        'pageColumns',
+        'pageColumnGapMm',
+        'pageColumnRule',
+        'marginTopMm',
+        'marginRightMm',
+        'marginBottomMm',
+        'marginLeftMm',
+        'fontFamily',
+        'fontSizePt',
+        'lineHeight',
+        'letterSpacingPx',
+        'textColor',
+        'backgroundColor',
+        'borderStyle',
+        'borderColor',
+        'borderWidthPt',
+        'showHeader',
+        'headerText',
+        'showFooter',
+        'footerText',
+        'autoFlow',
+      ];
+      const sharedPatch: Partial<LessonPrintPage> = {};
+      let hasShared = false;
+      for (const k of sharedKeys) {
+        if (Object.prototype.hasOwnProperty.call(patch, k)) {
+          (sharedPatch as any)[k] = (patch as any)[k];
+          hasShared = true;
+        }
+      }
+
+      const now = Date.now();
+      const nextPages = pagesRef.current.map((p) => {
+        if (p.id === activePage.id) {
+          return { ...p, ...patch, updatedAt: now };
+        }
+        if (hasShared && (p.id === rootId || p.parentPageId === rootId)) {
+          return { ...p, ...sharedPatch, updatedAt: now };
+        }
+        return p;
+      });
+      pagesRef.current = nextPages;
       onChange(nextPages);
     },
     [activePage, onChange]
   );
 
-  // Bidirectional auto-flow: pushes overflowing content DOWN to a linked nested page,
-  // and pulls content back UP from the linked nested page when deleting/freeing space!
+  // Full Google Docs bidirectional cascading auto-flow:
+  // 1) Supports 1-col vertical overflow AND 2/3-col horizontal column overflow (Split Page!)
+  // 2) Cascades atomically across Page 1 -> Page 2 -> Page 3 -> Page 4... in ONE smooth pass
+  // 3) Pulls content back UP across Page 1 <- Page 2 <- Page 3... and removes empty trailing pages
+  // 4) Follows caret onto next page when typing/pasting at the end, keeps caret in place mid-page!
   const scheduleOverflowCheck = useCallback(
-    (delayMs = 260) => {
+    (delayMs = 240, cascadeWholeGroup = false) => {
       if (overflowTimerRef.current) window.clearTimeout(overflowTimerRef.current);
       overflowTimerRef.current = window.setTimeout(() => {
         const el = editorRef.current;
@@ -436,7 +528,10 @@ export default function PrintDocEditor({
         const currPage = currIdx >= 0 ? currPages[currIdx] : null;
         if (!el || !currPage || currPage.autoFlow === false) return;
 
-        // 1. Check DOWNWARD overflow first
+        // Check before splitting whether the user's caret is at the end or inside overflowing text
+        const followCaret = !cascadeWholeGroup && shouldFollowCaretOnOverflow(el);
+
+        // 1. Check DOWNWARD overflow on live editor first
         const split = extractOverflowFromEditor(el);
         if (split) {
           const flowed = flowOverflowIntoNestedPage(
@@ -445,38 +540,99 @@ export default function PrintDocEditor({
             split.remainingHtml,
             split.overflowHtml
           );
-          if (flowed.targetPageId !== currPage.id) {
-            onChange(flowed.nextPages);
-            focusEndOnPageIdRef.current = flowed.targetPageId;
+          // Immediately cascade downstream Page 2 -> Page 3 -> Page 4... in one atomic pass!
+          const cascaded = cascadeDownwardOverflow(flowed.nextPages, flowed.targetPageId);
+          const finalPages = cascaded.nextPages;
+          const totalCreated = (flowed.createdNew ? 1 : 0) + cascaded.pagesCreated;
+          const finalTargetId = cascaded.changed ? cascaded.lastTargetPageId : flowed.targetPageId;
+          const finalTargetTitle = cascaded.changed ? cascaded.lastTargetTitle : flowed.targetTitle;
+
+          onChange(finalPages);
+          pushHistorySnapshot(currPage.id, split.remainingHtml);
+
+          if (followCaret && finalTargetId !== currPage.id) {
+            focusEndOnPageIdRef.current = finalTargetId;
             lastLoadedPageKeyRef.current = '';
-            setActivePageId(flowed.targetPageId);
-            setAutoFlowToast(
-              `ខ្លឹមសារលើសទំហំ — បានបន្តស្វ័យប្រវត្តិទៅ «${flowed.targetTitle}» (Nested Link)`
-            );
-            window.setTimeout(() => setAutoFlowToast(null), 3500);
+            setActivePageId(finalTargetId);
           }
+
+          setAutoFlowToast(
+            totalCreated > 1
+              ? `ខ្លឹមសារលើសទំហំ — បានបន្តស្វ័យប្រវត្តិបង្កើត ${totalCreated} ទំព័រត (ដល់ «${finalTargetTitle}»)`
+              : `ខ្លឹមសារលើសទំហំ — បានបន្តស្វ័យប្រវត្តិទៅ «${finalTargetTitle}»`
+          );
+          window.setTimeout(() => setAutoFlowToast(null), 3500);
           return;
         }
 
-        // 2. Check UPWARD pull-back from linked next nested continuation page
+        // 2. Check UPWARD pull-back from linked next continuation page AND cascade Page 2 <- Page 3...
         const rootId = currPage.parentPageId || currPage.id;
         const nextSibling = currPages[currIdx + 1];
-        if (nextSibling && nextSibling.parentPageId === rootId && !isHtmlVisuallyEmpty(nextSibling.html)) {
-          const pulled = pullBackContentFromNextPage(el, nextSibling.html);
-          if (pulled && pulled.pulledAny) {
-            const applied = applyPullBackToPages(currPages, currPage.id, nextSibling.id, pulled);
-            onChange(applied.nextPages);
-            pushHistorySnapshot(currPage.id, pulled.updatedCurrentHtml);
+        if (nextSibling && nextSibling.parentPageId === rootId) {
+          let workingPages = currPages;
+          let didPullCurrent = false;
+          let removedAny = false;
+
+          if (!isHtmlVisuallyEmpty(nextSibling.html)) {
+            const pulled = pullBackContentFromNextPage(el, nextSibling.html);
+            if (pulled && pulled.pulledAny) {
+              const applied = applyPullBackToPages(workingPages, currPage.id, nextSibling.id, pulled);
+              workingPages = applied.nextPages;
+              didPullCurrent = true;
+              if (applied.removedEmptyNext) removedAny = true;
+              pushHistorySnapshot(currPage.id, pulled.updatedCurrentHtml);
+            }
+          } else {
+            const applied = applyPullBackToPages(workingPages, currPage.id, nextSibling.id, {
+              pulledAny: true,
+              updatedCurrentHtml: currPage.html,
+              remainingNextHtml: '',
+              nextIsEmpty: true,
+            });
+            if (applied.removedEmptyNext) {
+              workingPages = applied.nextPages;
+              didPullCurrent = true;
+              removedAny = true;
+            }
+          }
+
+          // Cascade upward pull-back through remaining downstream pages (Page 2 <- Page 3 <- Page 4...)
+          const cascadeStartId = removedAny ? currPage.id : nextSibling.id;
+          const upCascade = cascadeUpwardPullBack(workingPages, cascadeStartId);
+          workingPages = upCascade.nextPages;
+          let anyChanged = didPullCurrent || upCascade.changed;
+
+          // If layout/columns/font changed across the whole group, also check downstream downward overflow
+          if (cascadeWholeGroup) {
+            const nextAfterUp = workingPages[workingPages.findIndex((p) => p.id === currPage.id) + 1];
+            if (nextAfterUp && nextAfterUp.parentPageId === rootId) {
+              const downCascade = cascadeDownwardOverflow(workingPages, nextAfterUp.id);
+              if (downCascade.changed) {
+                workingPages = downCascade.nextPages;
+                anyChanged = true;
+              }
+            }
+          }
+
+          if (anyChanged) {
+            const updatedCurr = workingPages.find((p) => p.id === currPage.id);
+            if (
+              removedAny &&
+              upCascade.changed &&
+              updatedCurr &&
+              editorRef.current &&
+              stripEditorMarkers(editorRef.current.innerHTML) !== updatedCurr.html
+            ) {
+              editorRef.current.innerHTML = updatedCurr.html || '<p><br /></p>';
+            }
+            pagesRef.current = workingPages;
+            onChange(workingPages);
             setAutoFlowToast(
-              applied.removedEmptyNext
-                ? 'បានទាញខ្លឹមសារពីទំព័រតចូលទំព័រដើមវិញ និងបញ្ចូលគ្នាស្វ័យប្រវត្តិ'
-                : 'បានទាញខ្លឹមសារពីទំព័រតចូលទំព័រដើមវិញដោយស្វ័យប្រវត្តិ'
+              removedAny || upCascade.removedCount > 0
+                ? 'បានទាញខ្លឹមសារពីទំព័រតចូលវិញ និងលុបទំព័រទទេស្វ័យប្រវត្តិ'
+                : 'បានរៀបចំលំហូរទំព័រតឡើងវិញដោយស្វ័យប្រវត្តិ'
             );
             window.setTimeout(() => setAutoFlowToast(null), 2800);
-            // If next sibling was emptied and removed, cascade check for any further nested page (e.g. Page 3 -> Page 1)
-            if (applied.removedEmptyNext) {
-              scheduleOverflowCheck(120);
-            }
           }
         }
       }, delayMs);
@@ -484,11 +640,14 @@ export default function PrintDocEditor({
     [activePage?.id, onChange, pushHistorySnapshot]
   );
 
-  // Re-run bidirectional reflow automatically whenever page-level typography,
-  // line-height, letter-spacing, margins, columns, border, or header/footer change!
+  // Re-run bidirectional cascading reflow automatically whenever page-level typography,
+  // line-height, letter-spacing, margins, columns, template, orientation, border, or header/footer change!
   const activePageLayoutKey = activePage
     ? [
         activePage.id,
+        activePage.template,
+        activePage.orientation,
+        activePage.autoFlow !== false ? '1' : '0',
         activePage.fontSizePt,
         activePage.lineHeight,
         activePage.letterSpacingPx,
@@ -498,6 +657,8 @@ export default function PrintDocEditor({
         activePage.marginBottomMm,
         activePage.marginLeftMm,
         activePage.pageColumns,
+        activePage.pageColumnGapMm,
+        activePage.pageColumnRule ? '1' : '0',
         activePage.showHeader ? activePage.headerText : '',
         activePage.showFooter ? activePage.footerText : '',
         activePage.borderStyle,
@@ -514,17 +675,18 @@ export default function PrintDocEditor({
     // Only auto-reflow when layout properties changed on the SAME page
     const prevPageId = prev.split('|')[0];
     if (prevPageId === activePage.id && prev !== activePageLayoutKey) {
-      scheduleOverflowCheck(140);
+      scheduleOverflowCheck(120, true);
     }
   }, [activePage, activePageLayoutKey, scheduleOverflowCheck]);
 
   useEffect(() => {
     return () => {
       if (overflowTimerRef.current) window.clearTimeout(overflowTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
-  // Sync HTML into contentEditable ONLY when switching pages or resetting
+  // Sync HTML into contentEditable ONLY when switching pages or toggling portal mount
   useEffect(() => {
     if (!activePage || !editorRef.current) return;
     if (lastLoadedPageKeyRef.current !== activePage.id) {
@@ -537,7 +699,12 @@ export default function PrintDocEditor({
       activeTableCtxRef.current = null;
       setSelectedImageInfo(null);
       setInTableInfo(null);
-      setSelectedFloatingId(null);
+      if (keepSelectedFloatingIdRef.current) {
+        setSelectedFloatingId(keepSelectedFloatingIdRef.current);
+        keepSelectedFloatingIdRef.current = null;
+      } else {
+        setSelectedFloatingId(null);
+      }
       setActiveFontSizePt(activePage.fontSizePt || 12);
       setActiveFontFamily(activePage.fontFamily || "'Kantumruy Pro', 'Battambang', 'Inter', sans-serif");
       setActiveLineHeight(activePage.lineHeight || 1.5);
@@ -554,6 +721,10 @@ export default function PrintDocEditor({
         window.requestAnimationFrame(() => {
           const el = editorRef.current;
           if (!el) return;
+          const cardNode = pageCardRefs.current[activePage.id];
+          if (cardNode) {
+            cardNode.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
           el.focus();
           const r = document.createRange();
           r.selectNodeContents(el);
@@ -570,7 +741,7 @@ export default function PrintDocEditor({
         scheduleOverflowCheck(80);
       }
     }
-  }, [activePage, scheduleOverflowCheck]);
+  }, [activePage, scheduleOverflowCheck, isFullScreen]);
 
   const commitEditorHtml = useCallback(
     (recordHistory = true) => {
@@ -841,10 +1012,69 @@ export default function PrintDocEditor({
     [activePage, commitEditorHtml, handleRedo, handleUndo, onChange, syncSelectionContext]
   );
 
+  // Paste copied floating element (image, textbox, callout) onto active or specified page
+  const handlePasteFloatingElement = useCallback(
+    (targetPageId?: string) => {
+      if (!copiedFloatingElement) return;
+      const currPages = pagesRef.current;
+      const targetId = targetPageId || activePage?.id;
+      const targetPage = currPages.find((p) => p.id === targetId);
+      if (!targetPage) return;
+
+      const targetDims = getPageDimensions(targetPage.template, targetPage.orientation);
+      const pageWMm = targetDims.widthCm * 10;
+      const pageHMm = targetDims.heightCm * 10;
+      const widthMm = Number(
+        Math.min(copiedFloatingElement.widthMm || 55, Math.max(18, pageWMm - 4)).toFixed(1)
+      );
+      const existing = targetPage.floatingItems || [];
+      const maxZ = existing.reduce((acc, item) => Math.max(acc, item.zIndex || 1), 1);
+
+      const hasOverlapAtSameSpot = existing.some(
+        (item) =>
+          Math.abs((item.xMm || 0) - (copiedFloatingElement.xMm || 0)) < 1.5 &&
+          Math.abs((item.yMm || 0) - (copiedFloatingElement.yMm || 0)) < 1.5
+      );
+      const rawX = (copiedFloatingElement.xMm || 8) + (hasOverlapAtSameSpot ? 5 : 0);
+      const rawY = (copiedFloatingElement.yMm || 8) + (hasOverlapAtSameSpot ? 5 : 0);
+      const xMm = Number(Math.max(0, Math.min(Math.max(0, pageWMm - widthMm), rawX)).toFixed(1));
+      const yMm = Number(Math.max(0, Math.min(Math.max(0, pageHMm - 12), rawY)).toFixed(1));
+
+      const pasted: PrintFloatingElement = {
+        ...copiedFloatingElement,
+        id: generateFloatingElementId(),
+        xMm,
+        yMm,
+        widthMm,
+        zIndex: maxZ + 1,
+      };
+
+      onChange(
+        currPages.map((p) =>
+          p.id === targetPage.id
+            ? { ...p, floatingItems: [...existing, pasted], updatedAt: Date.now() }
+            : p
+        )
+      );
+      setSelectedFloatingId(pasted.id);
+      const targetIdx = currPages.findIndex((p) => p.id === targetPage.id);
+      showQuickToast(
+        `បានបិទភ្ជាប់${pasted.kind === 'image' ? 'រូបភាព' : 'ប្រអប់អក្សរ'}ចូល «${targetPage.title || `ទំព័រ ${targetIdx + 1}`}» រួចរាល់!`
+      );
+    },
+    [activePage?.id, copiedFloatingElement, onChange, showQuickToast]
+  );
+
   // Support pasting images directly AND rich formatted HTML (preserving Bold, Headings, Colors, Fonts, Tables)
   const handleEditorPaste = useCallback(
     async (e: React.ClipboardEvent<HTMLDivElement>) => {
       if (!editorRef.current) return;
+      const plainClip = e.clipboardData?.getData('text/plain') || '';
+      if (copiedFloatingElement && plainClip.startsWith(FLOATING_CLIPBOARD_MARKER)) {
+        e.preventDefault();
+        handlePasteFloatingElement();
+        return;
+      }
       const items = Array.from(e.clipboardData?.items || []);
       const imgItem = items.find((item) => item.type.startsWith('image/'));
       if (imgItem) {
@@ -886,7 +1116,7 @@ export default function PrintDocEditor({
         }
       }
     },
-    [activePage, commitEditorHtml, getPreferredSavedRange, imageInsertAsFloating, postCode, rememberRange, syncSelectionContext, updateActivePage]
+    [activePage, commitEditorHtml, copiedFloatingElement, getPreferredSavedRange, handlePasteFloatingElement, imageInsertAsFloating, postCode, rememberRange, syncSelectionContext, updateActivePage]
   );
 
   // Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super)
@@ -1073,6 +1303,336 @@ export default function PrintDocEditor({
     },
     [activePage, handleUpdateFloatingElement]
   );
+
+  const handleCopyFloatingElement = useCallback(
+    (el?: PrintFloatingElement | null) => {
+      const target = el || selectedFloatingElement;
+      if (!target) return;
+      setCopiedFloatingElement({ ...target });
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(`${FLOATING_CLIPBOARD_MARKER}${target.id}`).catch(() => {});
+      }
+      showQuickToast(
+        `បានចម្លង${target.kind === 'image' ? 'រូបភាព' : 'ប្រអប់អក្សរ'} — ប្តូរទៅទំព័រផ្សេង រួចចុច Paste ឬ Ctrl+V`
+      );
+    },
+    [selectedFloatingElement, showQuickToast]
+  );
+
+  const handleCutFloatingElement = useCallback(
+    (el?: PrintFloatingElement | null) => {
+      const target = el || selectedFloatingElement;
+      if (!target) return;
+      setCopiedFloatingElement({ ...target });
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(`${FLOATING_CLIPBOARD_MARKER}${target.id}`).catch(() => {});
+      }
+      handleDeleteFloatingElement(target.id);
+      showQuickToast(
+        `បានកាត់${target.kind === 'image' ? 'រូបភាព' : 'ប្រអប់អក្សរ'} — ប្តូរទៅទំព័រផ្សេង រួចចុច Paste ឬ Ctrl+V`
+      );
+    },
+    [handleDeleteFloatingElement, selectedFloatingElement, showQuickToast]
+  );
+
+  const handleMoveFloatingToPage = useCallback(
+    (elementId: string, targetPageId: string, targetXMm?: number, targetYMm?: number) => {
+      const currPages = pagesRef.current;
+      const sourcePage = currPages.find((p) =>
+        (p.floatingItems || []).some((el) => el.id === elementId)
+      );
+      const targetPage = currPages.find((p) => p.id === targetPageId);
+      if (!sourcePage || !targetPage || sourcePage.id === targetPage.id) {
+        setCrossPageDropTargetId(null);
+        setIsDraggingFloating(false);
+        return;
+      }
+
+      const movingEl = (sourcePage.floatingItems || []).find((el) => el.id === elementId);
+      if (!movingEl) return;
+
+      const targetDims = getPageDimensions(targetPage.template, targetPage.orientation);
+      const pageWMm = targetDims.widthCm * 10;
+      const pageHMm = targetDims.heightCm * 10;
+      const widthMm = Number(
+        Math.min(movingEl.widthMm || 55, Math.max(18, pageWMm - 4)).toFixed(1)
+      );
+      const maxTargetZ = (targetPage.floatingItems || []).reduce(
+        (acc, item) => Math.max(acc, item.zIndex || 1),
+        1
+      );
+
+      const xMm = Number(
+        Math.max(
+          0,
+          Math.min(
+            Math.max(0, pageWMm - widthMm),
+            targetXMm !== undefined ? targetXMm : movingEl.xMm || 8
+          )
+        ).toFixed(1)
+      );
+      const yMm = Number(
+        Math.max(
+          0,
+          Math.min(
+            Math.max(0, pageHMm - 12),
+            targetYMm !== undefined ? targetYMm : movingEl.yMm || 8
+          )
+        ).toFixed(1)
+      );
+
+      const movedEl: PrintFloatingElement = {
+        ...movingEl,
+        xMm,
+        yMm,
+        widthMm,
+        zIndex: maxTargetZ + 1,
+      };
+
+      const nextPages = currPages.map((p) => {
+        if (p.id === sourcePage.id) {
+          return {
+            ...p,
+            floatingItems: (p.floatingItems || []).filter((el) => el.id !== elementId),
+            updatedAt: Date.now(),
+          };
+        }
+        if (p.id === targetPage.id) {
+          return {
+            ...p,
+            floatingItems: [...(p.floatingItems || []), movedEl],
+            updatedAt: Date.now(),
+          };
+        }
+        return p;
+      });
+
+      commitEditorHtml(false);
+      keepSelectedFloatingIdRef.current = movedEl.id;
+      onChange(nextPages);
+      setActivePageId(targetPage.id);
+      setSelectedFloatingId(movedEl.id);
+      setCrossPageDropTargetId(null);
+      setIsDraggingFloating(false);
+
+      const targetIdx = currPages.findIndex((p) => p.id === targetPage.id);
+      showQuickToast(
+        `បានផ្លាស់ទី${movedEl.kind === 'image' ? 'រូបភាព' : 'ប្រអប់អក្សរ'}ទៅ «${targetPage.title || `ទំព័រ ${targetIdx + 1}`}» រួចរាល់!`
+      );
+    },
+    [commitEditorHtml, onChange, showQuickToast]
+  );
+
+  const handleToggleFullScreen = useCallback(
+    (forceNext?: boolean) => {
+      commitEditorHtml(false);
+      lastLoadedPageKeyRef.current = '';
+      setOpenPopover(null);
+      setIsFullScreen((prev) => (typeof forceNext === 'boolean' ? forceNext : !prev));
+    },
+    [commitEditorHtml]
+  );
+
+  // MS Word-style Format Painter / Format Brush (single click = 1×, double click = 🔒 locked)
+  const captureCurrentFormatForBrush = useCallback((): boolean => {
+    if (selectedFloatingElement) {
+      const boxStyle: Partial<PrintFloatingElement> = {
+        fillColor: selectedFloatingElement.fillColor,
+        strokeColor: selectedFloatingElement.strokeColor,
+        strokeWidthPt: selectedFloatingElement.strokeWidthPt,
+        strokeStyle: selectedFloatingElement.strokeStyle,
+        borderRadiusMm: selectedFloatingElement.borderRadiusMm,
+        paddingMm: selectedFloatingElement.paddingMm,
+        shadow: selectedFloatingElement.shadow,
+        fontFamily: selectedFloatingElement.fontFamily,
+        fontSizePt: selectedFloatingElement.fontSizePt,
+        textColor: selectedFloatingElement.textColor,
+        textAlign: selectedFloatingElement.textAlign,
+        calloutAccent: selectedFloatingElement.calloutAccent,
+      };
+      setFormatBrushFloatingStyle(boxStyle);
+      setFormatBrushStyle(null);
+      return true;
+    }
+
+    const captured = captureFormatBrushFromSelection(editorRef.current, getPreferredSavedRange());
+    if (captured) {
+      setFormatBrushStyle(captured);
+      setFormatBrushFloatingStyle(null);
+      return true;
+    }
+    showQuickToast('សូមដាក់ Cursor លើអក្សរ ឬជ្រើសប្រអប់ដែលចង់ចម្លងទម្រង់ជាមុនសិន!', 2400);
+    return false;
+  }, [getPreferredSavedRange, selectedFloatingElement, showQuickToast]);
+
+  const handleFormatBrushClick = useCallback(() => {
+    const now = Date.now();
+    const isRapidSecondClick = now - lastBrushClickAtRef.current < 380;
+    lastBrushClickAtRef.current = now;
+
+    // Rapid second click on Format Brush upgrades immediately to MS Word Locked mode
+    if (isRapidSecondClick && formatBrushMode === 'once') {
+      setFormatBrushMode('locked');
+      showQuickToast('បានចាក់សោជក់ទម្រង់ 🔒 — អូសជ្រើស ឬចុចលើអក្សរច្រើនកន្លែងបានជាប់ (ចុច Esc ដើម្បីបិទ)', 3000);
+      return;
+    }
+
+    if (formatBrushMode !== 'off') {
+      setFormatBrushMode('off');
+      return;
+    }
+
+    if (captureCurrentFormatForBrush()) {
+      setFormatBrushMode('once');
+    }
+  }, [captureCurrentFormatForBrush, formatBrushMode, showQuickToast]);
+
+  const handleFormatBrushDoubleClick = useCallback(() => {
+    if (formatBrushMode === 'locked') {
+      setFormatBrushMode('off');
+      return;
+    }
+    if (formatBrushStyle || formatBrushFloatingStyle || captureCurrentFormatForBrush()) {
+      setFormatBrushMode('locked');
+      showQuickToast('បានចាក់សោជក់ទម្រង់ 🔒 — អាចលាបទម្រង់ច្រើនដង និងឆ្លងទំព័របាន (ចុច Esc ដើម្បីបិទ)', 3000);
+    }
+  }, [captureCurrentFormatForBrush, formatBrushFloatingStyle, formatBrushMode, formatBrushStyle, showQuickToast]);
+
+  const handleApplyFormatBrushToEditor = useCallback(() => {
+    if (formatBrushMode === 'off' || !formatBrushStyle || !editorRef.current) {
+      syncSelectionContext();
+      return;
+    }
+    const applied = applyFormatBrushToSelection(editorRef.current, null, formatBrushStyle);
+    if (applied && !applied.collapsed) {
+      rememberRange(applied, false);
+      commitEditorHtml(true);
+      syncSelectionContext();
+      if (formatBrushMode === 'once') {
+        setFormatBrushMode('off');
+      }
+    } else {
+      syncSelectionContext();
+    }
+  }, [commitEditorHtml, formatBrushMode, formatBrushStyle, rememberRange, syncSelectionContext]);
+
+  const handleSelectFloatingElement = useCallback(
+    (id: string | null) => {
+      if (id && formatBrushMode !== 'off' && formatBrushFloatingStyle) {
+        handleUpdateFloatingElement(id, formatBrushFloatingStyle);
+        setSelectedFloatingId(id);
+        if (formatBrushMode === 'once') {
+          setFormatBrushMode('off');
+        }
+        showQuickToast('បានអនុវត្តទម្រង់ជក់លើប្រអប់នេះរួចរាល់!', 2000);
+        return;
+      }
+      setSelectedFloatingId(id);
+    },
+    [formatBrushFloatingStyle, formatBrushMode, handleUpdateFloatingElement, showQuickToast]
+  );
+
+  // Global keyboard shortcuts: Escape (Popover -> Brush -> Selection -> Full-Screen), Floating Ctrl+C/X/V & Delete
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (openPopover) {
+          setOpenPopover(null);
+          return;
+        }
+        if (formatBrushMode !== 'off') {
+          setFormatBrushMode('off');
+          return;
+        }
+        if (selectedFloatingId) {
+          setSelectedFloatingId(null);
+          return;
+        }
+        if (isFullScreen) {
+          handleToggleFullScreen(false);
+          return;
+        }
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isFormField = Boolean(
+        activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName)
+      );
+      const isInsideMainEditor = Boolean(
+        editorRef.current && (activeEl === editorRef.current || editorRef.current.contains(activeEl))
+      );
+      const isInsideFloatingEditable = Boolean(
+        activeEl?.isContentEditable && !isInsideMainEditor
+      );
+      const sel = window.getSelection();
+      const hasTextSelection = Boolean(sel && !sel.isCollapsed && sel.toString().length > 0);
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (
+          key === 'c' &&
+          selectedFloatingElement &&
+          !isFormField &&
+          !isInsideFloatingEditable &&
+          !hasTextSelection
+        ) {
+          e.preventDefault();
+          handleCopyFloatingElement(selectedFloatingElement);
+          return;
+        }
+        if (
+          key === 'x' &&
+          selectedFloatingElement &&
+          !isFormField &&
+          !isInsideFloatingEditable &&
+          !hasTextSelection
+        ) {
+          e.preventDefault();
+          handleCutFloatingElement(selectedFloatingElement);
+          return;
+        }
+        if (
+          key === 'v' &&
+          copiedFloatingElement &&
+          !isFormField &&
+          !isInsideFloatingEditable &&
+          !isInsideMainEditor
+        ) {
+          e.preventDefault();
+          handlePasteFloatingElement();
+          return;
+        }
+      }
+
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedFloatingElement &&
+        !isFormField &&
+        !isInsideFloatingEditable &&
+        !isInsideMainEditor
+      ) {
+        e.preventDefault();
+        handleDeleteFloatingElement(selectedFloatingElement.id);
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [
+    copiedFloatingElement,
+    formatBrushMode,
+    handleCopyFloatingElement,
+    handleCutFloatingElement,
+    handleDeleteFloatingElement,
+    handlePasteFloatingElement,
+    handleToggleFullScreen,
+    isFullScreen,
+    openPopover,
+    selectedFloatingElement,
+    selectedFloatingId,
+  ]);
 
   const handleUploadImageFromFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1280,11 +1840,6 @@ export default function PrintDocEditor({
     commitEditorHtml(true);
   };
 
-  const selectedFloatingElement = useMemo(
-    () => (activePage?.floatingItems || []).find((el) => el.id === selectedFloatingId) || null,
-    [activePage?.floatingItems, selectedFloatingId]
-  );
-
   // Empty state: Invite teacher/admin to pick a paper template right away!
   if (pages.length === 0 || !activePage) {
     return (
@@ -1484,27 +2039,45 @@ export default function PrintDocEditor({
       ) : null}
 
       <div
-        ref={editorRef}
-        contentEditable
-        suppressContentEditableWarning
-        className="bsis-print-doc-content"
-        onInput={handleEditorInput}
-        onKeyUp={syncSelectionContext}
-        onMouseUp={syncSelectionContext}
-        onTouchEnd={syncSelectionContext}
-        onClick={(e) => {
-          setSelectedFloatingId(null);
-          handleEditorClick(e);
-        }}
-        onKeyDown={handleEditorKeyDown}
-        onPaste={handleEditorPaste}
         style={{
           flex: 1,
           minHeight: 0,
-          overflowY: activePage.autoFlow !== false ? 'hidden' : 'auto',
-          ...columnsStyle,
+          width: '100%',
+          position: 'relative',
+          overflow: 'hidden',
         }}
-      />
+      >
+        <div
+          ref={editorRef}
+          contentEditable
+          suppressContentEditableWarning
+          className="bsis-print-doc-content"
+          data-page-columns={activePage.pageColumns || 1}
+          onInput={handleEditorInput}
+          onKeyUp={syncSelectionContext}
+          onMouseUp={handleApplyFormatBrushToEditor}
+          onTouchEnd={handleApplyFormatBrushToEditor}
+          onClick={(e) => {
+            setSelectedFloatingId(null);
+            handleEditorClick(e);
+          }}
+          onKeyDown={handleEditorKeyDown}
+          onPaste={handleEditorPaste}
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            cursor: formatBrushMode !== 'off' && formatBrushStyle ? 'cell' : 'text',
+            overflowY: activePage.autoFlow !== false || activePage.pageColumns > 1 ? 'hidden' : 'auto',
+            overflowX: activePage.autoFlow === false && activePage.pageColumns > 1 ? 'auto' : 'hidden',
+            ...columnsStyle,
+          }}
+        />
+      </div>
 
       {activePage.showFooter && activePage.footerText ? (
         <div
@@ -1524,19 +2097,36 @@ export default function PrintDocEditor({
     </div>
   );
 
-  return (
+  const editorShell = (
     <div
       className="bsis-print-doc-editor"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        border: '1px solid #cbd5e1',
-        borderRadius: '12px',
-        overflow: 'visible',
-        background: '#f8fafc',
-        color: '#0f172a',
-        minHeight: '640px',
-      }}
+      style={
+        isFullScreen
+          ? {
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9500,
+              width: '100vw',
+              height: '100dvh',
+              display: 'flex',
+              flexDirection: 'column',
+              border: 'none',
+              borderRadius: 0,
+              overflow: 'hidden',
+              background: '#f8fafc',
+              color: '#0f172a',
+            }
+          : {
+              display: 'flex',
+              flexDirection: 'column',
+              border: '1px solid #cbd5e1',
+              borderRadius: '12px',
+              overflow: 'visible',
+              background: '#f8fafc',
+              color: '#0f172a',
+              minHeight: '640px',
+            }
+      }
     >
       <style dangerouslySetInnerHTML={{ __html: PRINT_DOC_CONTENT_CSS }} />
 
@@ -1561,13 +2151,14 @@ export default function PrintDocEditor({
         style={{
           background: '#f1f5f9',
           borderBottom: '1px solid #cbd5e1',
-          borderRadius: '12px 12px 0 0',
+          borderRadius: isFullScreen ? 0 : '12px 12px 0 0',
           padding: isCompactViewport ? '0.4rem 0.45rem' : '0.45rem 0.65rem',
           display: 'flex',
           flexDirection: 'column',
           gap: '0.35rem',
           position: 'relative',
           zIndex: 40,
+          flexShrink: 0,
         }}
       >
         {/* COMPACT PANEL TOGGLE STRIP (Hide/Show any option row to maximize mobile screen) */}
@@ -1663,8 +2254,89 @@ export default function PrintDocEditor({
             </span>
           </button>
 
-          {/* Right side quick actions: Print Preview & Quick Save */}
+          {/* Right side quick actions: Paste Copied Element, Full-Screen, Print Preview & Quick Save */}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+            {copiedFloatingElement && (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  borderRadius: '6px',
+                  overflow: 'hidden',
+                  border: '1px solid #6ee7b7',
+                  background: '#ecfdf5',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handlePasteFloatingElement()}
+                  style={{
+                    ...btnBase,
+                    borderRadius: 0,
+                    background: 'transparent',
+                    color: '#047857',
+                    height: '26px',
+                    padding: '0 0.5rem',
+                    fontWeight: 700,
+                  }}
+                  title="បិទភ្ជាប់ប្រអប់/រូបភាពដែលបានចម្លងចូលទំព័រនេះ (Ctrl+V)"
+                >
+                  <AppIcon name="clipboard-check" size={13} />
+                  <span>
+                    Paste {copiedFloatingElement.kind === 'image' ? 'រូបភាព' : 'ប្រអប់'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCopiedFloatingElement(null)}
+                  style={{
+                    border: 'none',
+                    borderLeft: '1px solid #a7f3d0',
+                    background: 'transparent',
+                    color: '#047857',
+                    height: '26px',
+                    padding: '0 0.3rem',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                  title="សម្អាតប្រអប់ដែលបានចម្លង"
+                  aria-label="សម្អាតប្រអប់ដែលបានចម្លង"
+                >
+                  <AppIcon name="x" size={12} />
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => handleToggleFullScreen()}
+              style={{
+                ...btnBase,
+                background: isFullScreen ? '#e0e7ff' : '#ffffff',
+                border: isFullScreen ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                color: isFullScreen ? '#3730a3' : '#0f172a',
+                padding: '0 0.55rem',
+                height: '28px',
+                fontWeight: 700,
+              }}
+              title={
+                isFullScreen
+                  ? 'ចេញពីផ្ទាំងពេញអេក្រង់ (Esc)'
+                  : 'ពង្រីកផ្ទាំងកែសម្រួលពេញអេក្រង់ ងាយស្រួលមើល'
+              }
+            >
+              {isFullScreen ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                  <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                  <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                  <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                </svg>
+              ) : (
+                <AppIcon name="maximize" size={13} />
+              )}
+              <span>{isFullScreen ? 'បង្រួមវិញ' : 'ពេញអេក្រង់'}</span>
+            </button>
             {onOpenPrintPreview && (
               <button
                 type="button"
@@ -1748,6 +2420,50 @@ export default function PrintDocEditor({
               <path d="M21 7v6h-6" />
               <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13" />
             </svg>
+          </button>
+
+          {/* MS Word Format Painter / Format Brush (1× click = single use, Double-click = Locked) */}
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleFormatBrushClick}
+            onDoubleClick={handleFormatBrushDoubleClick}
+            style={{
+              ...btnBase,
+              padding: '0 0.48rem',
+              background:
+                formatBrushMode === 'locked'
+                  ? '#4f46e5'
+                  : formatBrushMode === 'once'
+                  ? '#fef3c7'
+                  : '#ffffff',
+              color:
+                formatBrushMode === 'locked'
+                  ? '#ffffff'
+                  : formatBrushMode === 'once'
+                  ? '#92400e'
+                  : '#1e293b',
+              border:
+                formatBrushMode === 'locked'
+                  ? '1.5px solid #3730a3'
+                  : formatBrushMode === 'once'
+                  ? '1.5px solid #f59e0b'
+                  : '1px solid #cbd5e1',
+              fontWeight: formatBrushMode !== 'off' ? 800 : 600,
+              boxShadow:
+                formatBrushMode === 'locked'
+                  ? '0 0 0 2px rgba(79, 70, 229, 0.22)'
+                  : 'none',
+            }}
+            title="ជក់ចម្លងទម្រង់ (Format Brush) — ចុច ១ដង: លាបម្តង · ចុច ២ដងជាប់គ្នា (Double-click): ចាក់សោលាបបានច្រើនដង"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m14.622 17.897-10.68-2.913" />
+              <path d="M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z" />
+              <path d="M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15" />
+            </svg>
+            <span>ជក់ទម្រង់</span>
+            {formatBrushMode === 'locked' && <AppIcon name="lock" size={11} />}
           </button>
 
           <div style={sepStyle} />
@@ -3174,7 +3890,117 @@ export default function PrintDocEditor({
         )}
       </div>
 
-      {/* AUTO-FLOW NESTED CONTINUATION NOTICE */}
+      {/* ACTIVE MS WORD FORMAT BRUSH BANNER */}
+      {formatBrushMode !== 'off' && (formatBrushStyle || formatBrushFloatingStyle) && (
+        <div
+          style={{
+            background: formatBrushMode === 'locked' ? '#eef2ff' : '#fffbeb',
+            borderBottom: formatBrushMode === 'locked' ? '1px solid #818cf8' : '1px solid #fcd34d',
+            padding: '0.35rem 0.7rem',
+            color: formatBrushMode === 'locked' ? '#312e81' : '#92400e',
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '0.45rem',
+            flexShrink: 0,
+          }}
+        >
+          {formatBrushStyle ? (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0.08rem 0.45rem',
+                borderRadius: '5px',
+                border: '1px solid #cbd5e1',
+                background:
+                  formatBrushStyle.backgroundColor && formatBrushStyle.backgroundColor !== 'transparent'
+                    ? formatBrushStyle.backgroundColor
+                    : '#ffffff',
+                color: formatBrushStyle.color || '#0f172a',
+                fontFamily: formatBrushStyle.fontFamily,
+                fontWeight: formatBrushStyle.bold ? 700 : 400,
+                fontStyle: formatBrushStyle.italic ? 'italic' : 'normal',
+                textDecoration: [
+                  formatBrushStyle.underline ? 'underline' : '',
+                  formatBrushStyle.strike ? 'line-through' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+                fontSize: '0.82rem',
+              }}
+            >
+              កខ Aa
+            </span>
+          ) : (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: '0.1rem 0.45rem',
+                borderRadius: '5px',
+                background: formatBrushFloatingStyle?.fillColor || '#ffffff',
+                border: `2px ${formatBrushFloatingStyle?.strokeStyle || 'solid'} ${formatBrushFloatingStyle?.strokeColor || '#4f46e5'}`,
+                color: formatBrushFloatingStyle?.textColor || '#0f172a',
+                fontSize: '0.72rem',
+              }}
+            >
+              ប្រអប់
+            </span>
+          )}
+          <span>
+            {formatBrushMode === 'locked'
+              ? 'ជក់ទម្រង់បានចាក់សោ 🔒 — អូសជ្រើស ឬចុចលើពាក្យ/ប្រអប់ច្រើនកន្លែងបានជាប់'
+              : 'ជក់ទម្រង់សកម្ម (១ដង) — អូសជ្រើស ឬចុចលើពាក្យ/ប្រអប់ដើម្បីលាបទម្រង់ (Double-click ដើម្បីចាក់សោ)'}
+          </span>
+          {formatBrushStyle?.fontSizePt && (
+            <span style={{ opacity: 0.85, fontWeight: 600 }}>
+              · {formatBrushStyle.fontSizePt}pt
+            </span>
+          )}
+          <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                setFormatBrushMode((m) => (m === 'locked' ? 'once' : 'locked'))
+              }
+              style={{
+                ...btnBase,
+                height: '24px',
+                padding: '0 0.45rem',
+                background: formatBrushMode === 'locked' ? '#4f46e5' : '#ffffff',
+                color: formatBrushMode === 'locked' ? '#ffffff' : '#92400e',
+                border: formatBrushMode === 'locked' ? '1px solid #3730a3' : '1px solid #f59e0b',
+              }}
+            >
+              <AppIcon name="lock" size={11} />
+              <span>{formatBrushMode === 'locked' ? 'ដោះសោ' : 'ចាក់សោជក់'}</span>
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setFormatBrushMode('off')}
+              style={{
+                ...btnBase,
+                height: '24px',
+                padding: '0 0.45rem',
+                background: '#ffffff',
+                border: '1px solid #cbd5e1',
+                color: '#334155',
+              }}
+            >
+              <AppIcon name="x" size={12} />
+              <span>បិទ (Esc)</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* AUTO-FLOW NESTED CONTINUATION & ACTION NOTICE */}
       {autoFlowToast && (
         <div
           style={{
@@ -3187,6 +4013,7 @@ export default function PrintDocEditor({
             display: 'flex',
             alignItems: 'center',
             gap: '0.4rem',
+            flexShrink: 0,
           }}
         >
           <AppIcon name="layers" size={14} />
@@ -3201,6 +4028,10 @@ export default function PrintDocEditor({
           onUpdate={(patch) => handleUpdateFloatingElement(selectedFloatingElement.id, patch)}
           onBringForward={() => handleShiftFloatingZ(selectedFloatingElement.id, 1)}
           onSendBackward={() => handleShiftFloatingZ(selectedFloatingElement.id, -1)}
+          onCopy={() => handleCopyFloatingElement(selectedFloatingElement)}
+          onCut={() => handleCutFloatingElement(selectedFloatingElement)}
+          onPaste={() => handlePasteFloatingElement()}
+          hasCopiedElement={Boolean(copiedFloatingElement)}
           onDuplicate={() => handleDuplicateFloatingElement(selectedFloatingElement)}
           onDelete={() => handleDeleteFloatingElement(selectedFloatingElement.id)}
           onClose={() => setSelectedFloatingId(null)}
@@ -3468,9 +4299,9 @@ export default function PrintDocEditor({
           display: 'flex',
           flexDirection: isCompactViewport ? 'column' : 'row',
           flex: 1,
-          minHeight: isCompactViewport ? '420px' : '520px',
-          overflow: 'visible',
-          borderRadius: '0 0 12px 12px',
+          minHeight: isFullScreen ? 0 : isCompactViewport ? '420px' : '520px',
+          overflow: isFullScreen ? 'hidden' : 'visible',
+          borderRadius: isFullScreen ? 0 : '0 0 12px 12px',
         }}
       >
         {/* COLLAPSIBLE PAGES MANAGER (Left sidebar on desktop, top drawer on mobile) */}
@@ -3480,14 +4311,15 @@ export default function PrintDocEditor({
             width: isCompactViewport ? '100%' : '256px',
             minWidth: isCompactViewport ? 0 : '240px',
             maxHeight: isCompactViewport ? '300px' : 'none',
+            height: isFullScreen && !isCompactViewport ? '100%' : 'auto',
             flexShrink: 0,
             background: '#ffffff',
             borderRight: isCompactViewport ? 'none' : '1px solid #cbd5e1',
             borderBottom: isCompactViewport ? '1px solid #cbd5e1' : 'none',
-            borderRadius: isCompactViewport ? 0 : '0 0 0 12px',
+            borderRadius: isFullScreen || isCompactViewport ? 0 : '0 0 0 12px',
             display: 'flex',
             flexDirection: 'column',
-            overflow: 'visible',
+            overflow: isFullScreen ? 'hidden' : 'visible',
           }}
         >
           <div
@@ -3561,9 +4393,11 @@ export default function PrintDocEditor({
               const parentIndex = isNestedChild
                 ? pages.findIndex((p) => p.id === pg.parentPageId)
                 : -1;
+              const isSidebarDropTarget = crossPageDropTargetId === pg.id;
               return (
                 <div
                   key={pg.id}
+                  data-sidebar-drop-page-id={pg.id}
                   onClick={() => {
                     setActivePageId(pg.id);
                     if (isCompactViewport) setShowPagesPanel(false);
@@ -3572,21 +4406,59 @@ export default function PrintDocEditor({
                     marginLeft: isNestedChild ? '14px' : 0,
                     padding: '0.5rem 0.55rem',
                     borderRadius: '8px',
-                    borderTop: isSelected ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                    borderRight: isSelected ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                    borderBottom: isSelected ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                    borderLeft: isNestedChild
+                    borderTop: isSidebarDropTarget
+                      ? '2px dashed #2563eb'
+                      : isSelected
+                      ? '1.5px solid #4f46e5'
+                      : '1px solid #e2e8f0',
+                    borderRight: isSidebarDropTarget
+                      ? '2px dashed #2563eb'
+                      : isSelected
+                      ? '1.5px solid #4f46e5'
+                      : '1px solid #e2e8f0',
+                    borderBottom: isSidebarDropTarget
+                      ? '2px dashed #2563eb'
+                      : isSelected
+                      ? '1.5px solid #4f46e5'
+                      : '1px solid #e2e8f0',
+                    borderLeft: isSidebarDropTarget
+                      ? '3px dashed #2563eb'
+                      : isNestedChild
                       ? '3px solid #6366f1'
                       : isSelected
                       ? '1.5px solid #4f46e5'
                       : '1px solid #e2e8f0',
-                    background: isSelected ? '#eef2ff' : isNestedChild ? '#f8fafc' : '#ffffff',
+                    background: isSidebarDropTarget
+                      ? '#dbeafe'
+                      : isSelected
+                      ? '#eef2ff'
+                      : isNestedChild
+                      ? '#f8fafc'
+                      : '#ffffff',
+                    boxShadow: isSidebarDropTarget ? '0 0 0 3px rgba(37, 99, 235, 0.2)' : 'none',
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '0.35rem',
+                    transition: 'background 0.12s, box-shadow 0.12s',
                   }}
                 >
+                  {isSidebarDropTarget && (
+                    <div
+                      style={{
+                        fontSize: '0.66rem',
+                        fontWeight: 800,
+                        color: '#1d4ed8',
+                        background: '#eff6ff',
+                        border: '1px solid #93c5fd',
+                        borderRadius: '5px',
+                        padding: '0.12rem 0.38rem',
+                        textAlign: 'center',
+                      }}
+                    >
+                      ទម្លាក់ដើម្បីផ្លាស់មកទំព័រនេះ ↓
+                    </div>
+                  )}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
                     <span
                       style={{
@@ -3753,85 +4625,258 @@ export default function PrintDocEditor({
             document.body
           )}
 
-        {/* CENTER GOOGLE DOCS PAPER CANVAS */}
+        {/* CENTER GOOGLE DOCS CONTINUOUS MULTI-PAGE PAPER CANVAS */}
         <div
           ref={canvasWrapRef}
           style={{
             flex: 1,
+            minHeight: 0,
             background: '#dde3ec',
-            borderRadius: showPagesPanel && !isCompactViewport ? '0 0 12px 0' : '0 0 12px 12px',
+            borderRadius: isFullScreen
+              ? 0
+              : showPagesPanel && !isCompactViewport
+              ? '0 0 12px 0'
+              : '0 0 12px 12px',
             overflow: 'auto',
-            padding: isCompactViewport ? '0.6rem 0.4rem' : '1.25rem',
+            padding: isCompactViewport ? '0.6rem 0.4rem 1.4rem' : '1.15rem 1.25rem 2.4rem',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
+            gap: '1.1rem',
           }}
         >
-          {/* Scaled Paper Wrapper so scrollbars reflect zoomed dimensions */}
-          <div
-            style={{
-              width: `${dims.widthPx * effectiveZoom}px`,
-              height: `${dims.heightPx * effectiveZoom}px`,
-              position: 'relative',
-              flexShrink: 0,
-            }}
-          >
-            <div
-              className="bsis-print-doc-sheet"
-              style={{
-                position: 'relative',
-                width: `${dims.widthCm}cm`,
-                height: `${dims.heightCm}cm`,
-                transform: `scale(${effectiveZoom})`,
-                transformOrigin: 'top left',
-                backgroundColor: activePage.backgroundColor || '#ffffff',
-                color: activePage.textColor || '#0f172a',
-                fontFamily: activePage.fontFamily || "'Kantumruy Pro', 'Battambang', 'Inter', sans-serif",
-                fontSize: `${activePage.fontSizePt || 11}pt`,
-                lineHeight: activePage.lineHeight || 1.5,
-                letterSpacing: activePage.letterSpacingPx ? `${activePage.letterSpacingPx}px` : 'normal',
-                boxShadow: '0 10px 30px rgba(15, 23, 42, 0.2)',
-                borderRadius: '2px',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'visible',
-                padding: hasFrame ? `${frameOuterGapMm}mm` : 0,
-              }}
-            >
-              {hasFrame ? (
+          {(() => {
+            const stackPages = pages.length > 0 ? pages : [activePage];
+
+            return stackPages.map((pg, stackIdx) => {
+              const isCurrent = pg.id === activePage.id;
+              const isDropTarget = crossPageDropTargetId === pg.id;
+              const pgDims = getPageDimensions(pg.template, pg.orientation);
+
+              return (
                 <div
+                  key={pg.id}
+                  ref={(node) => {
+                    pageCardRefs.current[pg.id] = node;
+                  }}
                   style={{
-                    flex: 1,
-                    minHeight: 0,
+                    position: 'relative',
+                    zIndex: isCurrent && isDraggingFloating ? 60 : isCurrent ? 5 : 1,
                     display: 'flex',
                     flexDirection: 'column',
-                    width: '100%',
-                    height: '100%',
-                    ...outerFrameStyle,
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                    flexShrink: 0,
                   }}
                 >
-                  {hasDoubleInner ? (
-                    <div style={innerBorderStyle}>{paperEditableBody}</div>
-                  ) : (
-                    paperEditableBody
+                  {stackPages.length > 1 && (
+                    <div
+                      style={{
+                        width: `${pgDims.widthPx * effectiveZoom}px`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        color: isCurrent ? '#3730a3' : '#475569',
+                        padding: '0 0.15rem',
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          padding: '0.1rem 0.5rem',
+                          borderRadius: '999px',
+                          background: isDropTarget
+                            ? '#dbeafe'
+                            : isCurrent
+                            ? '#e0e7ff'
+                            : 'rgba(255,255,255,0.78)',
+                          border: isDropTarget
+                            ? '1.5px solid #2563eb'
+                            : isCurrent
+                            ? '1px solid #818cf8'
+                            : '1px solid #cbd5e1',
+                          color: isDropTarget ? '#1d4ed8' : undefined,
+                        }}
+                      >
+                        ទំព័រ {stackIdx + 1} / {stackPages.length}
+                        {pg.title ? ` · ${pg.title}` : ''}
+                        {pg.pageColumns > 1 ? ` · ${pg.pageColumns} ជួរឈរ` : ''}
+                      </span>
+                      {!isCurrent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            focusEndOnPageIdRef.current = pg.id;
+                            setActivePageId(pg.id);
+                          }}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#4f46e5',
+                            fontSize: '0.71rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ចុចដើម្បីកែទំព័រនេះ →
+                        </button>
+                      )}
+                    </div>
                   )}
-                </div>
-              ) : (
-                paperEditableBody
-              )}
 
-              {/* Draggable & Resizable Floating Elements Layer (Textboxes, Callouts, Images) */}
-              <PrintDocFloatingLayer
-                page={activePage}
-                effectiveZoom={effectiveZoom}
-                selectedId={selectedFloatingId}
-                onSelect={setSelectedFloatingId}
-                onUpdateElement={handleUpdateFloatingElement}
-              />
-            </div>
-          </div>
+                  {/* Scaled Paper Wrapper so scrollbars reflect zoomed dimensions & cross-page drop hit-testing */}
+                  <div
+                    data-print-drop-page-id={pg.id}
+                    onClick={
+                      !isCurrent
+                        ? () => {
+                            focusEndOnPageIdRef.current = pg.id;
+                            setActivePageId(pg.id);
+                          }
+                        : undefined
+                    }
+                    title={!isCurrent ? 'ចុចដើម្បីកែសម្រួលទំព័រនេះ ឬអូសប្រអប់មកទម្លាក់ទីនេះ' : undefined}
+                    style={{
+                      width: `${pgDims.widthPx * effectiveZoom}px`,
+                      height: `${pgDims.heightPx * effectiveZoom}px`,
+                      position: 'relative',
+                      flexShrink: 0,
+                      cursor: isCurrent ? 'default' : 'text',
+                      outline: isDropTarget
+                        ? '3px dashed #2563eb'
+                        : stackPages.length > 1 && isCurrent
+                        ? '2px solid rgba(79, 70, 229, 0.55)'
+                        : 'none',
+                      boxShadow: isDropTarget
+                        ? '0 0 0 6px rgba(37, 99, 235, 0.22)'
+                        : 'none',
+                      borderRadius: '2px',
+                      transition: 'outline-color 0.12s, box-shadow 0.12s',
+                    }}
+                  >
+                    {isCurrent ? (
+                      <div
+                        className="bsis-print-doc-sheet"
+                        style={{
+                          position: 'relative',
+                          width: `${dims.widthCm}cm`,
+                          height: `${dims.heightCm}cm`,
+                          transform: `scale(${effectiveZoom})`,
+                          transformOrigin: 'top left',
+                          backgroundColor: activePage.backgroundColor || '#ffffff',
+                          color: activePage.textColor || '#0f172a',
+                          fontFamily:
+                            activePage.fontFamily ||
+                            "'Kantumruy Pro', 'Battambang', 'Inter', sans-serif",
+                          fontSize: `${activePage.fontSizePt || 11}pt`,
+                          lineHeight: activePage.lineHeight || 1.5,
+                          letterSpacing: activePage.letterSpacingPx
+                            ? `${activePage.letterSpacingPx}px`
+                            : 'normal',
+                          boxShadow: '0 10px 30px rgba(15, 23, 42, 0.2)',
+                          borderRadius: '2px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          overflow: 'visible',
+                          padding: hasFrame ? `${frameOuterGapMm}mm` : 0,
+                        }}
+                      >
+                        {hasFrame ? (
+                          <div
+                            style={{
+                              flex: 1,
+                              minHeight: 0,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              width: '100%',
+                              height: '100%',
+                              ...outerFrameStyle,
+                            }}
+                          >
+                            {hasDoubleInner ? (
+                              <div style={innerBorderStyle}>{paperEditableBody}</div>
+                            ) : (
+                              paperEditableBody
+                            )}
+                          </div>
+                        ) : (
+                          paperEditableBody
+                        )}
+
+                        {/* Draggable & Resizable Floating Elements Layer (Textboxes, Callouts, Images) */}
+                        <PrintDocFloatingLayer
+                          page={activePage}
+                          effectiveZoom={effectiveZoom}
+                          selectedId={selectedFloatingId}
+                          onSelect={handleSelectFloatingElement}
+                          onUpdateElement={handleUpdateFloatingElement}
+                          onCrossPageHover={setCrossPageDropTargetId}
+                          onDraggingChange={setIsDraggingFloating}
+                          onMoveToOtherPage={handleMoveFloatingToPage}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          style={{
+                            transform: `scale(${effectiveZoom})`,
+                            transformOrigin: 'top left',
+                            width: `${pgDims.widthCm}cm`,
+                            height: `${pgDims.heightCm}cm`,
+                            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
+                            borderRadius: '2px',
+                            overflow: 'hidden',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <PrintDocPageRenderer page={pg} />
+                        </div>
+                        {isDropTarget && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              background: 'rgba(37, 99, 235, 0.08)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              pointerEvents: 'none',
+                              zIndex: 20,
+                            }}
+                          >
+                            <span
+                              style={{
+                                background: '#2563eb',
+                                color: '#ffffff',
+                                padding: '0.45rem 0.9rem',
+                                borderRadius: '999px',
+                                fontSize: '0.8rem',
+                                fontWeight: 800,
+                                boxShadow: '0 6px 20px rgba(37, 99, 235, 0.35)',
+                              }}
+                            >
+                              ទម្លាក់ទីនេះដើម្បីផ្លាស់មកទំព័រទី {stackIdx + 1}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            });
+          })()}
         </div>
       </div>
     </div>
   );
+
+  if (isFullScreen && typeof document !== 'undefined') {
+    return createPortal(editorShell, document.body);
+  }
+  return editorShell;
 }

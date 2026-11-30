@@ -1264,3 +1264,173 @@ export const DOC_SPECIAL_SYMBOLS = [
   '→', '←', '↔', '⇒', '×', '÷', '±', '≈', '≠', '≤', '≥', '∞',
   '°', '½', '¼', '¾', '²', '³', '√', 'π', '●', '◆', '▲', '§',
 ];
+
+export interface FormatBrushStyle {
+  fontFamily?: string;
+  fontSizePt?: number;
+  color?: string;
+  backgroundColor?: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  letterSpacing?: string;
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
+}
+
+function isTransparentCssBg(bg: string): boolean {
+  const s = String(bg || '').replace(/\s+/g, '').toLowerCase();
+  return !s || s === 'transparent' || s === 'rgba(0,0,0,0)' || s === 'initial' || s === 'inherit';
+}
+
+/**
+ * Captures complete character & alignment formatting from the active selection/caret
+ * inside `root` (MS Word Format Painter).
+ */
+export function captureFormatBrushFromSelection(
+  root: HTMLElement | null,
+  fallbackRange: Range | null
+): FormatBrushStyle | null {
+  if (!root || typeof window === 'undefined') return null;
+  const resolved = getActiveRange(root, fallbackRange);
+  let targetEl: HTMLElement | null = null;
+
+  if (resolved) {
+    let node: Node | null = resolved.startContainer;
+    if (node.nodeType === Node.ELEMENT_NODE && resolved.startOffset < node.childNodes.length) {
+      const child = node.childNodes[resolved.startOffset];
+      if (child) node = child;
+    }
+    targetEl = node.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node.parentElement;
+  }
+
+  if (!targetEl || !isNodeInside(root, targetEl)) {
+    targetEl = (root.firstElementChild as HTMLElement) || root;
+  }
+
+  const cs = window.getComputedStyle(targetEl);
+  const pxSize = parseFloat(cs.fontSize);
+  const fontSizePt = Number.isFinite(pxSize) && pxSize > 0 ? Number((pxSize * 0.75).toFixed(1)) : undefined;
+
+  // Walk up inside root to detect any highlight backgroundColor on inline spans
+  let bg = '';
+  let walk: HTMLElement | null = targetEl;
+  while (walk && walk !== root) {
+    const wCs = window.getComputedStyle(walk);
+    if (!isTransparentCssBg(wCs.backgroundColor)) {
+      // Ignore table/callout containers; capture highlight spans or highlighted text
+      if (walk.tagName === 'SPAN' || walk.tagName === 'MARK' || walk.style.backgroundColor) {
+        bg = wCs.backgroundColor;
+        break;
+      }
+    }
+    walk = walk.parentElement;
+  }
+
+  const fwNum = Number(cs.fontWeight);
+  const bold = cs.fontWeight === 'bold' || (Number.isFinite(fwNum) && fwNum >= 600);
+  const italic = cs.fontStyle === 'italic' || cs.fontStyle === 'oblique';
+  const dec = `${cs.textDecorationLine || ''} ${cs.textDecoration || ''}`.toLowerCase();
+  const underline = dec.includes('underline');
+  const strike = dec.includes('line-through');
+
+  const block = findClosestBlock(root, targetEl);
+  let textAlign: FormatBrushStyle['textAlign'];
+  if (block) {
+    const bAlign = window.getComputedStyle(block).textAlign;
+    if (bAlign === 'left' || bAlign === 'center' || bAlign === 'right' || bAlign === 'justify') {
+      textAlign = bAlign;
+    }
+  }
+
+  return {
+    fontFamily: cs.fontFamily || undefined,
+    fontSizePt,
+    color: cs.color || undefined,
+    backgroundColor: bg || 'transparent',
+    bold,
+    italic,
+    underline,
+    strike,
+    letterSpacing: cs.letterSpacing && cs.letterSpacing !== 'normal' ? cs.letterSpacing : 'normal',
+    textAlign,
+  };
+}
+
+/**
+ * Expands a collapsed caret inside a word to the surrounding word boundary (just like
+ * single-clicking a word with MS Word's Format Painter!).
+ */
+function expandRangeToWordIfCollapsed(root: HTMLElement, range: Range): Range {
+  if (!range.collapsed) return range;
+  const node = range.startContainer;
+  if (node.nodeType !== Node.TEXT_NODE) return range;
+  const text = (node as Text).data || '';
+  if (!text.trim()) return range;
+
+  const isBoundary = (ch: string) => /[\s\u200B.,;:!?()[\]{}"'«»។៖/]/.test(ch);
+  let start = Math.min(range.startOffset, text.length);
+  let end = start;
+  while (start > 0 && !isBoundary(text[start - 1])) start -= 1;
+  while (end < text.length && !isBoundary(text[end])) end += 1;
+
+  if (end > start) {
+    const expanded = document.createRange();
+    expanded.setStart(node, start);
+    expanded.setEnd(node, end);
+    return expanded;
+  }
+  return range;
+}
+
+/**
+ * Applies captured MS Word Format Brush styling onto the active selection (or clicked word),
+ * preserving clean DOM structure and optionally applying block alignment when whole block is selected.
+ */
+export function applyFormatBrushToSelection(
+  root: HTMLElement,
+  fallbackRange: Range | null,
+  brush: FormatBrushStyle
+): Range | null {
+  const resolved = getActiveRange(root, fallbackRange);
+  if (!resolved) return null;
+
+  const targetRange = expandRangeToWordIfCollapsed(root, resolved.cloneRange());
+  if (targetRange.collapsed) return targetRange;
+
+  // Check whether selection covers the entire containing block (to also paint alignment cleanly)
+  const startBlock = findClosestBlock(root, targetRange.startContainer);
+  const endBlock = findClosestBlock(root, targetRange.endContainer);
+  const coversMultipleBlocks = Boolean(startBlock && endBlock && startBlock !== endBlock);
+  const coversFullSingleBlock = Boolean(
+    startBlock &&
+      startBlock === endBlock &&
+      targetRange.toString().trim().length >= Math.max(1, (startBlock.textContent || '').trim().length - 1)
+  );
+
+  // Strip conflicting semantic tags first, then apply exact inline CSS styles cleanly
+  const cleanedRange = clearInlineFormattingOnSelection(root, targetRange) || targetRange;
+
+  const decParts: string[] = [];
+  if (brush.underline) decParts.push('underline');
+  if (brush.strike) decParts.push('line-through');
+
+  const patch: InlineStylePatch = {
+    fontWeight: brush.bold ? '700' : '400',
+    fontStyle: brush.italic ? 'italic' : 'normal',
+    textDecoration: decParts.length > 0 ? decParts.join(' ') : 'none',
+    backgroundColor: brush.backgroundColor || 'transparent',
+    letterSpacing: brush.letterSpacing || 'normal',
+  };
+  if (brush.fontFamily) patch.fontFamily = brush.fontFamily;
+  if (brush.fontSizePt) patch.fontSize = `${brush.fontSizePt}pt`;
+  if (brush.color) patch.color = brush.color;
+
+  const styledRange = applyInlineStyleToSelection(root, cleanedRange, patch);
+
+  if (brush.textAlign && (coversMultipleBlocks || coversFullSingleBlock)) {
+    applyAlignmentToSelection(root, styledRange || cleanedRange, brush.textAlign);
+  }
+
+  return styledRange;
+}

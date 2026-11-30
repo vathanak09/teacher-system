@@ -3847,15 +3847,26 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 </div>
               )}
 
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '860px' }}>
+              <div
+                className="scores-table-scroll-wrap"
+                style={{
+                  overflowX: 'auto',
+                  overflowY: 'auto',
+                  maxHeight: 'calc(100dvh - 170px)',
+                  position: 'relative',
+                }}
+              >
+                <table
+                  className="scores-entry-table"
+                  style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, minWidth: '860px' }}
+                >
                   <thead>
-                    <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
-                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)' }}>ល.រ</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)' }}>អត្តលេខ</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', left: 0, zIndex: 10, background: 'var(--bg-secondary)', boxShadow: '2px 0 5px rgba(0,0,0,0.05)' }}>ឈ្មោះសិស្ស</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)' }}>ភេទ</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', minWidth: '72px' }}>វគ្គ</th>
+                    <tr style={{ background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
+                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>ល.រ</th>
+                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>អត្តលេខ</th>
+                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', top: 0, left: 0, zIndex: 25, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: '2px 0 5px rgba(0,0,0,0.08), inset 0 -2px 0 var(--border-color)' }}>ឈ្មោះសិស្ស</th>
+                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>ភេទ</th>
+                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', minWidth: '72px', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>វគ្គ</th>
 
                       {/* 3 Monthly Trait Evaluation Columns (Vertical upward Khmer-only header, same width as numeric score columns) */}
                       {TRAIT_EVALUATION_COLUMNS.map((trait) => (
@@ -3865,12 +3876,16 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                             padding: '0.2rem 0.16rem',
                             textAlign: 'center',
                             color: '#0369a1',
-                            background: 'rgba(14, 165, 233, 0.08)',
+                            background: 'color-mix(in srgb, #0ea5e9 10%, var(--modal-bg, #ffffff))',
                             verticalAlign: 'bottom',
                             height: '118px',
                             width: '54px',
                             minWidth: '54px',
                             border: '1px solid var(--border-color)',
+                            position: 'sticky',
+                            top: 0,
+                            zIndex: 15,
+                            boxShadow: 'inset 0 -2px 0 var(--border-color)',
                           }}
                           title={`${trait.labelKh} • ចម្លងស្វ័យប្រវត្តិទៅខែបន្ទាប់ និងអាចកែប្រែតាមខែនីមួយៗ`}
                         >
@@ -3907,10 +3922,10 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                   ? '#4338ca'
                                   : 'var(--text-secondary)',
                               background: isEval
-                                ? 'rgba(16, 185, 129, 0.07)'
+                                ? 'color-mix(in srgb, #10b981 10%, var(--modal-bg, #ffffff))'
                                 : col.isLocked
-                                  ? 'rgba(99, 102, 241, 0.06)'
-                                  : undefined,
+                                  ? 'color-mix(in srgb, #6366f1 10%, var(--modal-bg, #ffffff))'
+                                  : 'var(--modal-bg, var(--main-bg, #ffffff))',
                               verticalAlign: 'bottom',
                               height: '118px',
                               width: '54px',
@@ -3919,6 +3934,10 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                               borderLeft: isFirstLocked
                                 ? '2px solid rgba(99, 102, 241, 0.35)'
                                 : '1px solid var(--border-color)',
+                              position: 'sticky',
+                              top: 0,
+                              zIndex: 15,
+                              boxShadow: 'inset 0 -2px 0 var(--border-color)',
                             }}
                           >
                             <div
@@ -3963,22 +3982,22 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                         );
                       })}
 
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '50px', border: '1px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '50px', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>
                         <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto', fontWeight: 'bold' }}>ពិន្ទុសរុប</div>
                       </th>
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '50px', border: '1px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '50px', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>
                         <div style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", margin: "0 auto" }}>មធ្យមភាគ</div>
                       </th>
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '45px', border: '1px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '45px', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>
                         <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto' }}>និទ្ទេស</div>
                       </th>
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '45px', border: '1px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '45px', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>
                         <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto' }}>ចំណាត់ថ្នាក់</div>
                       </th>
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '80px', border: '1px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '80px', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>
                         <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto' }}>មូលវិចារណ៍</div>
                       </th>
-                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)' }}>ផ្សេងៗ</th>
+                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 15, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: 'inset 0 -2px 0 var(--border-color)' }}>ផ្សេងៗ</th>
                     </tr>
                   </thead>
                   <tbody>

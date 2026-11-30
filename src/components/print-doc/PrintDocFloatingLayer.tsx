@@ -69,6 +69,10 @@ export interface FloatingElementInspectorBarProps {
   onBringForward: () => void;
   onSendBackward: () => void;
   onDuplicate: () => void;
+  onCopy?: () => void;
+  onCut?: () => void;
+  onPaste?: () => void;
+  hasCopiedElement?: boolean;
   onDelete: () => void;
   onClose: () => void;
 }
@@ -79,6 +83,10 @@ export function FloatingElementInspectorBar({
   onBringForward,
   onSendBackward,
   onDuplicate,
+  onCopy,
+  onCut,
+  onPaste,
+  hasCopiedElement,
   onDelete,
   onClose,
 }: FloatingElementInspectorBarProps) {
@@ -303,8 +311,39 @@ export function FloatingElementInspectorBar({
           </span>
           <button type="button" onClick={onBringForward} style={pillStyle} title="នាំមកខាងមុខ">មុខ</button>
           <button type="button" onClick={onSendBackward} style={pillStyle} title="ដាក់ទៅខាងក្រោយ">ក្រោយ</button>
-          <button type="button" onClick={onDuplicate} style={pillStyle} title="ចម្លងប្រអប់នេះ">
-            <AppIcon name="copy" size={12} />
+          {onCopy && (
+            <button
+              type="button"
+              onClick={onCopy}
+              style={{ ...pillStyle, background: '#eff6ff', borderColor: '#93c5fd', color: '#1d4ed8' }}
+              title="ចម្លងប្រអប់នេះទៅទំព័រផ្សេង (Ctrl+C)"
+            >
+              <AppIcon name="copy" size={11} />
+              <span>Copy</span>
+            </button>
+          )}
+          {onCut && (
+            <button
+              type="button"
+              onClick={onCut}
+              style={{ ...pillStyle, background: '#fef3c7', borderColor: '#fcd34d', color: '#92400e' }}
+              title="កាត់ប្រអប់នេះទៅបិទភ្ជាប់លើទំព័រផ្សេង (Ctrl+X)"
+            >
+              <span>Cut</span>
+            </button>
+          )}
+          {hasCopiedElement && onPaste && (
+            <button
+              type="button"
+              onClick={onPaste}
+              style={{ ...pillStyle, background: '#ecfdf5', borderColor: '#6ee7b7', color: '#047857' }}
+              title="បិទភ្ជាប់ប្រអប់ដែលបានចម្លង (Ctrl+V)"
+            >
+              <span>Paste</span>
+            </button>
+          )}
+          <button type="button" onClick={onDuplicate} style={pillStyle} title="ចម្លងស្ទួនលើទំព័រដដែល">
+            <span>+ស្ទួន</span>
           </button>
           <button
             type="button"
@@ -520,6 +559,52 @@ export interface PrintDocFloatingLayerProps {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onUpdateElement: (id: string, patch: Partial<PrintFloatingElement>) => void;
+  onCrossPageHover?: (targetPageId: string | null) => void;
+  onDraggingChange?: (dragging: boolean) => void;
+  onMoveToOtherPage?: (
+    elementId: string,
+    targetPageId: string,
+    targetXMm?: number,
+    targetYMm?: number
+  ) => void;
+}
+
+function hitTestDropPage(
+  clientX: number,
+  clientY: number,
+  sourcePageId: string
+): { targetPageId: string; rect: DOMRect; isSidebar: boolean } | null {
+  // 1. Check stacked Google Docs paper sheets on the canvas
+  const sheets = document.querySelectorAll<HTMLElement>('[data-print-drop-page-id]');
+  for (const sheet of Array.from(sheets)) {
+    const pid = sheet.getAttribute('data-print-drop-page-id');
+    if (!pid) continue;
+    const rect = sheet.getBoundingClientRect();
+    if (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      return pid === sourcePageId ? null : { targetPageId: pid, rect, isSidebar: false };
+    }
+  }
+  // 2. Also allow dropping onto any page card in the left sidebar (works even for non-linked pages!)
+  const sideCards = document.querySelectorAll<HTMLElement>('[data-sidebar-drop-page-id]');
+  for (const card of Array.from(sideCards)) {
+    const pid = card.getAttribute('data-sidebar-drop-page-id');
+    if (!pid || pid === sourcePageId) continue;
+    const rect = card.getBoundingClientRect();
+    if (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      return { targetPageId: pid, rect, isSidebar: true };
+    }
+  }
+  return null;
 }
 
 export default function PrintDocFloatingLayer({
@@ -528,6 +613,9 @@ export default function PrintDocFloatingLayer({
   selectedId,
   onSelect,
   onUpdateElement,
+  onCrossPageHover,
+  onDraggingChange,
+  onMoveToOtherPage,
 }: PrintDocFloatingLayerProps) {
   const items = page.floatingItems || [];
   const dims = getPageDimensions(page.template, page.orientation);
@@ -551,20 +639,64 @@ export default function PrintDocFloatingLayer({
     const origY = el.yMm;
     const origW = el.widthMm;
     const boxEl = (e.currentTarget as HTMLElement).closest('[data-floating-box]') as HTMLElement | null;
+    const boxRect = boxEl ? boxEl.getBoundingClientRect() : null;
+    const grabOffsetXPx = boxRect ? startClientX - boxRect.left : 0;
+    const grabOffsetYPx = boxRect ? startClientY - boxRect.top : 0;
     const origH =
       el.heightMm ??
       (boxEl ? Number((boxEl.offsetHeight / MM_TO_PX).toFixed(1)) : 28);
 
     const pxPerMm = Math.max(0.5, MM_TO_PX * effectiveZoom);
+    let lastHoverTargetId: string | null = null;
+    let movedOutOfSourceBounds = false;
+
+    if (mode === 'drag') {
+      onDraggingChange?.(true);
+    }
 
     const onMove = (ev: PointerEvent) => {
       const dxMm = (ev.clientX - startClientX) / pxPerMm;
       const dyMm = (ev.clientY - startClientY) / pxPerMm;
 
       if (mode === 'drag') {
-        const nextX = Math.max(-4, Math.min(pageWMm - 10, Number((origX + dxMm).toFixed(1))));
-        const nextY = Math.max(-4, Math.min(pageHMm - 8, Number((origY + dyMm).toFixed(1))));
-        onUpdateElement(el.id, { xMm: nextX, yMm: nextY });
+        const rawX = Number((origX + dxMm).toFixed(1));
+        const rawY = Number((origY + dyMm).toFixed(1));
+        const hit = onMoveToOtherPage ? hitTestDropPage(ev.clientX, ev.clientY, page.id) : null;
+
+        if (hit) {
+          movedOutOfSourceBounds = true;
+          if (lastHoverTargetId !== hit.targetPageId) {
+            lastHoverTargetId = hit.targetPageId;
+            onCrossPageHover?.(hit.targetPageId);
+          }
+          // Let box glide freely across the page boundary while dragging onto another page!
+          onUpdateElement(el.id, { xMm: rawX, yMm: rawY });
+        } else {
+          if (lastHoverTargetId !== null) {
+            lastHoverTargetId = null;
+            onCrossPageHover?.(null);
+          }
+          // Check if pointer is currently outside the source sheet (e.g. crossing the gap between pages)
+          const sourceSheet = document.querySelector<HTMLElement>(
+            `[data-print-drop-page-id="${page.id}"]`
+          );
+          const sRect = sourceSheet?.getBoundingClientRect();
+          const inSource =
+            !sRect ||
+            (ev.clientX >= sRect.left - 8 &&
+              ev.clientX <= sRect.right + 8 &&
+              ev.clientY >= sRect.top - 8 &&
+              ev.clientY <= sRect.bottom + 8);
+          if (!inSource && onMoveToOtherPage) {
+            movedOutOfSourceBounds = true;
+            onUpdateElement(el.id, { xMm: rawX, yMm: rawY });
+          } else {
+            movedOutOfSourceBounds = false;
+            const nextX = Math.max(-4, Math.min(pageWMm - 10, rawX));
+            const nextY = Math.max(-4, Math.min(pageHMm - 8, rawY));
+            onUpdateElement(el.id, { xMm: nextX, yMm: nextY });
+          }
+        }
       } else {
         const nextW = Math.max(16, Math.min(pageWMm - origX + 2, Number((origW + dxMm).toFixed(1))));
         const nextH = Math.max(10, Math.min(pageHMm - origY + 2, Number((origH + dyMm).toFixed(1))));
@@ -572,10 +704,37 @@ export default function PrintDocFloatingLayer({
       }
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+
+      if (mode === 'drag') {
+        onDraggingChange?.(false);
+        onCrossPageHover?.(null);
+
+        if (onMoveToOtherPage) {
+          const hit = hitTestDropPage(ev.clientX, ev.clientY, page.id);
+          if (hit) {
+            if (hit.isSidebar) {
+              onMoveToOtherPage(el.id, hit.targetPageId);
+            } else {
+              const dropXMm = Number(((ev.clientX - grabOffsetXPx - hit.rect.left) / pxPerMm).toFixed(1));
+              const dropYMm = Number(((ev.clientY - grabOffsetYPx - hit.rect.top) / pxPerMm).toFixed(1));
+              onMoveToOtherPage(el.id, hit.targetPageId, dropXMm, dropYMm);
+            }
+            return;
+          }
+          // Dropped in dead gap outside any page -> snap smoothly back to clamped source bounds
+          if (movedOutOfSourceBounds) {
+            const dxMm = (ev.clientX - startClientX) / pxPerMm;
+            const dyMm = (ev.clientY - startClientY) / pxPerMm;
+            const clampedX = Math.max(0, Math.min(pageWMm - 12, Number((origX + dxMm).toFixed(1))));
+            const clampedY = Math.max(0, Math.min(pageHMm - 10, Number((origY + dyMm).toFixed(1))));
+            onUpdateElement(el.id, { xMm: clampedX, yMm: clampedY });
+          }
+        }
+      }
     };
 
     window.addEventListener('pointermove', onMove);

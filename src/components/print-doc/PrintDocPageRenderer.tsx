@@ -147,10 +147,32 @@ export const PRINT_DOC_CONTENT_CSS = `
 .bsis-print-doc-editor .bsis-print-doc-content th[data-active-cell="true"] {
   box-shadow: inset 0 0 0 2px rgba(79, 70, 229, 0.65);
 }
-.bsis-print-doc-content::after {
+.bsis-print-doc-content[data-page-columns="1"]::after,
+.bsis-print-doc-content:not([data-page-columns])::after {
   content: "";
   display: table;
   clear: both;
+}
+.bsis-print-doc-content[data-page-columns="2"],
+.bsis-print-doc-content[data-page-columns="3"] {
+  column-fill: auto !important;
+  -webkit-column-fill: auto !important;
+  orphans: 1;
+  widows: 1;
+}
+.bsis-print-doc-content[data-page-columns="2"] p,
+.bsis-print-doc-content[data-page-columns="2"] div:not([data-columns]),
+.bsis-print-doc-content[data-page-columns="2"] li,
+.bsis-print-doc-content[data-page-columns="3"] p,
+.bsis-print-doc-content[data-page-columns="3"] div:not([data-columns]),
+.bsis-print-doc-content[data-page-columns="3"] li {
+  break-inside: auto;
+  orphans: 1;
+  widows: 1;
+}
+.bsis-print-doc-content[data-page-columns="2"] > :first-child,
+.bsis-print-doc-content[data-page-columns="3"] > :first-child {
+  margin-top: 0;
 }
 `;
 
@@ -226,6 +248,7 @@ export function getPageContentColumnsStyle(page: LessonPrintPage): React.CSSProp
     columnCount: page.pageColumns,
     columnGap: `${page.pageColumnGapMm || 8}mm`,
     columnRule: page.pageColumnRule ? '0.75pt solid #cbd5e1' : 'none',
+    columnFill: 'auto',
   };
 }
 
@@ -344,14 +367,31 @@ export default function PrintDocPageRenderer({
       ) : null}
 
       <div
-        className="bsis-print-doc-content"
         style={{
           flex: 1,
           minHeight: 0,
-          ...columnsStyle,
+          width: '100%',
+          position: 'relative',
+          overflow: 'hidden',
         }}
-        dangerouslySetInnerHTML={{ __html: safeHtml }}
-      />
+      >
+        <div
+          className="bsis-print-doc-content"
+          data-page-columns={page.pageColumns || 1}
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            overflow: 'hidden',
+            ...columnsStyle,
+          }}
+          dangerouslySetInnerHTML={{ __html: safeHtml }}
+        />
+      </div>
 
       {page.showFooter && page.footerText ? (
         <div
