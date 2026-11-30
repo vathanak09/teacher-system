@@ -3,7 +3,9 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
-import SortDropdown from '@/components/SortDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
 import { hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
@@ -25,8 +27,18 @@ export default function FavoritesPage() {
   // Search, Filter, Sort states
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [sortBy, setSortBy] = useState('date');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [sortRules, setSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_favorites_v1',
+    ['popular', 'views', 'date', 'title', 'postCode'],
+    [{ field: 'date', order: 'desc' }],
+    () => {
+      if (typeof window === 'undefined') return null;
+      const by = sessionStorage.getItem('favorites_sortBy');
+      const order = sessionStorage.getItem('favorites_sortOrder');
+      if (by) return [{ field: by, order: order === 'asc' ? 'asc' : 'desc' }];
+      return null;
+    }
+  );
   const [filterType, setFilterType] = useState('all');
 
   // Tag list
@@ -42,20 +54,12 @@ export default function FavoritesPage() {
     if (cached_searchQuery !== null) setSearchQuery(cached_searchQuery as any);
     const cached_viewMode = sessionStorage.getItem('favorites_viewMode');
     if (cached_viewMode !== null) setViewMode(cached_viewMode as any);
-    const cached_sortBy = sessionStorage.getItem('favorites_sortBy');
-    const cached_sortOrder = sessionStorage.getItem('favorites_sortOrder');
-    if (cached_sortBy !== null) setSortBy(cached_sortBy as any);
-    if (cached_sortOrder !== null) setSortOrder(cached_sortOrder as any);
     const cached_filterType = sessionStorage.getItem('favorites_filterType');
     if (cached_filterType !== null) setFilterType(cached_filterType as any);
   }, []);
 
   useEffect(() => { sessionStorage.setItem('favorites_searchQuery', searchQuery); }, [searchQuery]);
   useEffect(() => { sessionStorage.setItem('favorites_viewMode', viewMode); }, [viewMode]);
-  useEffect(() => { 
-    sessionStorage.setItem('favorites_sortBy', sortBy); 
-    sessionStorage.setItem('favorites_sortOrder', sortOrder); 
-  }, [sortBy, sortOrder]);
   useEffect(() => { sessionStorage.setItem('favorites_filterType', filterType); }, [filterType]);
   // ----------------------
 
@@ -134,28 +138,24 @@ export default function FavoritesPage() {
 
   const allPosts = [...lessonsPosts, ...methodsPosts];
 
-  const filteredAndSortedPosts = allPosts
+  const filteredPosts = allPosts
     .filter(post => {
       const searchLower = searchQuery.toLowerCase();
       const matchesSearch = post.title.toLowerCase().includes(searchLower) || (post.postCode && post.postCode.toString().includes(searchLower));
       const matchesType = filterType === 'all' || post.collectionName === filterType;
       return matchesSearch && matchesType;
-    })
-    .sort((a, b) => {
-      let comparison = 0;
-      if (sortBy === 'popular') {
-        comparison = ((a.views || 0) + (a.likes?.length || 0)) - ((b.views || 0) + (b.likes?.length || 0));
-      } else if (sortBy === 'views') {
-        comparison = (a.views || 0) - (b.views || 0);
-      } else if (sortBy === 'title') {
-        comparison = (a.title || '').localeCompare(b.title || '', 'km-KH');
-      } else if (sortBy === 'postCode') {
-        comparison = (a.postCode || '').localeCompare(b.postCode || '');
-      } else {
-        comparison = (a.timestamp || 0) - (b.timestamp || 0);
-      }
-      return sortOrder === 'asc' ? comparison : -comparison;
     });
+
+  const filteredAndSortedPosts = sortListByRules(
+    filteredPosts,
+    sortRules,
+    (post, field) => {
+      if (field === 'popular') return (post.views || 0) + (post.likes?.length || 0);
+      if (field === 'views') return post.views || 0;
+      if (field === 'date') return post.timestamp || 0;
+      return post[field] ?? '';
+    }
+  );
 
   if (!role) return null;
 
@@ -177,7 +177,12 @@ export default function FavoritesPage() {
             placeholder="ស្វែងរកចំណងជើង..." 
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            style={{ paddingLeft: '1rem', background: 'var(--main-bg)' }}
+            style={{ paddingLeft: '1rem', paddingRight: '2rem', background: 'var(--main-bg)' }}
+          />
+          <SearchClearButton
+            visible={Boolean(searchQuery)}
+            onClear={() => setSearchQuery('')}
+            title="សម្អាតការស្វែងរក"
           />
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -194,7 +199,7 @@ export default function FavoritesPage() {
             ]}
           />
 
-          <SortDropdown 
+          <MultiSortDropdown
             options={[
               { value: 'popular', label: 'ពេញនិយមជាងគេ' },
               { value: 'views', label: 'អ្នកចូលមើល' },
@@ -202,12 +207,9 @@ export default function FavoritesPage() {
               { value: 'title', label: 'ចំណងជើង' },
               { value: 'postCode', label: 'លេខកូដ' }
             ]}
-            sortBy={sortBy}
-            sortOrder={sortOrder}
-            onSortChange={(by, order) => {
-              setSortBy(by);
-              setSortOrder(order);
-            }}
+            rules={sortRules}
+            defaultRules={[{ field: 'date', order: 'desc' }]}
+            onChange={setSortRules}
           />
           <div style={{ display: 'flex', gap: '0.25rem', background: 'var(--bg-secondary)', padding: '0.25rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
             <button onClick={() => setViewMode('grid')} style={{ padding: '0.4rem', borderRadius: '6px', border: 'none', background: viewMode === 'grid' ? 'var(--primary-color)' : 'transparent', color: viewMode === 'grid' ? 'white' : 'var(--text-secondary)', cursor: 'pointer' }} title="Grid View">

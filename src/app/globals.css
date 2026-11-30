@@ -1519,6 +1519,11 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   border-radius: 9px;
 }
 
+.compact-student-table th.student-fullname-col,
+.compact-student-table td.student-fullname-col {
+  min-width: 145px;
+}
+
 @media (max-width: 768px) {
   .compact-student-table {
     --student-photo-col-w: 44px;
@@ -1541,6 +1546,13 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     width: 30px;
     height: 30px;
     border-radius: 8px;
+  }
+  .compact-student-table th.student-fullname-col,
+  .compact-student-table td.student-fullname-col {
+    min-width: 108px;
+    max-width: 142px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -1983,7 +1995,11 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   will-change: transform;
 }
 
-.dashboard-content thead[data-sticky-active="true"] th[data-sticky-corner="true"],
+.dashboard-content thead[data-sticky-active="true"] th[data-sticky-corner="true"] {
+  position: sticky !important;
+  z-index: 30 !important;
+}
+
 .dashboard-content .table-responsive table.payments-sticky-table thead[data-sticky-active="true"] th.pay-student-col {
   position: sticky !important;
   left: 0;

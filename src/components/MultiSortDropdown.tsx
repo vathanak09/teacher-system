@@ -80,11 +80,16 @@ export default function MultiSortDropdown({
   const buttonSummary = (() => {
     if (rules.length === 0) return 'តម្រៀប៖ លំនាំដើម';
     if (rules.length === 1) {
-      return `តម្រៀប៖ ${getOptionLabel(rules[0].field)} (${rules[0].order === 'asc' ? 'A-Z' : 'Z-A'})`;
+      return `តម្រៀប៖ ${getOptionLabel(rules[0].field)} (${rules[0].order === 'asc' ? 'តូច→ធំ' : 'ធំ→តូច'})`;
     }
     const first = getOptionLabel(rules[0].field);
-    return `តម្រៀប៖ ${first} +${rules.length - 1}`;
+    return `តម្រៀប៖ ${first} (${rules[0].order === 'asc' ? '↑' : '↓'}) +${rules.length - 1}`;
   })();
+
+  const setAllOrders = (order: 'asc' | 'desc') => {
+    if (rules.length === 0) return;
+    onChange(rules.map((r) => ({ ...r, order })));
+  };
 
   const menuNode = isOpen && (
     <div
@@ -136,6 +141,68 @@ export default function MultiSortDropdown({
           សម្អាត
         </button>
       </div>
+
+      {/* Quick Sort Mode Bar */}
+      {rules.length > 0 && (() => {
+        const allAsc = rules.every((r) => r.order === 'asc');
+        const allDesc = rules.every((r) => r.order === 'desc');
+        return (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.35rem',
+              padding: '0.28rem 0.45rem',
+              borderRadius: '8px',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+              របៀបតម្រៀប៖
+            </span>
+            <div style={{ display: 'flex', gap: '0.28rem' }}>
+              <button
+                type="button"
+                onClick={() => setAllOrders('asc')}
+                style={{
+                  padding: '0.16rem 0.45rem',
+                  borderRadius: '6px',
+                  border: allAsc ? '1px solid rgba(79, 70, 229, 0.5)' : '1px solid var(--border-color)',
+                  background: allAsc ? 'rgba(79, 70, 229, 0.14)' : 'var(--modal-bg, var(--main-bg))',
+                  color: allAsc ? '#4f46e5' : 'var(--text-primary)',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+                title="តម្រៀបគ្រប់លក្ខខណ្ឌពីតូចទៅធំ (A→Z / 1→9)"
+              >
+                តូច→ធំ ↑
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllOrders('desc')}
+                style={{
+                  padding: '0.16rem 0.45rem',
+                  borderRadius: '6px',
+                  border: allDesc ? '1px solid rgba(79, 70, 229, 0.5)' : '1px solid var(--border-color)',
+                  background: allDesc ? 'rgba(79, 70, 229, 0.14)' : 'var(--modal-bg, var(--main-bg))',
+                  color: allDesc ? '#4f46e5' : 'var(--text-primary)',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+                title="តម្រៀបគ្រប់លក្ខខណ្ឌពីធំទៅតូច (Z→A / 9→1)"
+              >
+                ធំ→តូច ↓
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Active Priority Chips */}
       {rules.length > 0 && (
@@ -295,13 +362,30 @@ export default function MultiSortDropdown({
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {rule.order === 'asc' ? 'A→Z ↑' : 'Z→A ↓'}
+                    {rule.order === 'asc' ? 'តូច→ធំ ↑' : 'ធំ→តូច ↓'}
                   </button>
                 </div>
               )}
             </div>
           );
         })}
+      </div>
+
+      {/* Footer note */}
+      <div
+        style={{
+          paddingTop: '0.35rem',
+          borderTop: '1px solid var(--border-color)',
+          fontSize: '0.7rem',
+          color: 'var(--text-secondary)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.4rem',
+        }}
+      >
+        <span>ចងចាំការជ្រើសចុងក្រោយស្វ័យប្រវត្តិ</span>
+        <span>{rules.length > 0 ? `${rules.length} លក្ខខណ្ឌ` : 'លំនាំដើម'}</span>
       </div>
     </div>
   );
@@ -331,7 +415,7 @@ export default function MultiSortDropdown({
           maxWidth: '260px',
           cursor: 'pointer',
         }}
-        title="តម្រៀបបញ្ជីឈ្មោះសិស្ស (អាច Tick ច្រើន)"
+        title="តម្រៀបទិន្នន័យ (អាច Tick ច្រើន)"
       >
         <AppIcon name="sliders" size={15} />
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{buttonSummary}</span>

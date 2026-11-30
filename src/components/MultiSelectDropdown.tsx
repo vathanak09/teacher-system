@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { usePortalMenuPosition } from '@/utils/usePortalMenuPosition';
+import SearchClearButton from './SearchClearButton';
 
 export interface MultiSelectOption {
   value: string;
@@ -154,22 +155,31 @@ export default function MultiSelectDropdown({
       </div>
 
       {showSearch && (
-        <input
-          type="text"
-          placeholder={searchPlaceholder}
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{
-            width: '100%',
-            padding: '0.4rem 0.6rem',
-            borderRadius: '6px',
-            border: '1px solid var(--border-color)',
-            background: 'var(--bg-secondary)',
-            color: 'var(--text-primary)',
-            fontSize: '0.85rem',
-            outline: 'none',
-          }}
-        />
+        <div style={{ position: 'relative' }}>
+          <input
+            type="text"
+            placeholder={searchPlaceholder}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{
+              width: '100%',
+              padding: '0.4rem 1.8rem 0.4rem 0.6rem',
+              borderRadius: '6px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              fontSize: '0.85rem',
+              outline: 'none',
+            }}
+          />
+          <SearchClearButton
+            visible={Boolean(searchQuery)}
+            onClear={() => setSearchQuery('')}
+            size={18}
+            rightOffset="0.35rem"
+            title="សម្អាតការស្វែងរក"
+          />
+        </div>
       )}
 
       <div

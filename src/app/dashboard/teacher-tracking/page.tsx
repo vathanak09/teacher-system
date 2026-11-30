@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { patchTeacherTrackingMonth, settingsService, teacherService, teacherTrackingService } from '@/services/db';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
+import SearchClearButton from '@/components/SearchClearButton';
 import {
   CompletionDropdownStatus,
   EXAM_WEEK_KEY,
@@ -920,22 +921,31 @@ export default function TeacherTrackingPage() {
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' }}>
           {renderTeacherVisibilityDropdown()}
 
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ស្វែងរកឈ្មោះគ្រូ ឬមុខវិជ្ជា..."
-            style={{
-              padding: '0.44rem 0.8rem',
-              borderRadius: '8px',
-              border: '1px solid var(--border-color)',
-              background: 'var(--main-bg)',
-              color: 'var(--text-primary)',
-              fontSize: '0.83rem',
-              minWidth: '185px',
-              outline: 'none',
-            }}
-          />
+          <div style={{ position: 'relative', minWidth: '185px' }}>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ស្វែងរកឈ្មោះគ្រូ ឬមុខវិជ្ជា..."
+              style={{
+                width: '100%',
+                padding: '0.44rem 1.85rem 0.44rem 0.8rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--main-bg)',
+                color: 'var(--text-primary)',
+                fontSize: '0.83rem',
+                outline: 'none',
+              }}
+            />
+            <SearchClearButton
+              visible={Boolean(searchQuery)}
+              onClear={() => setSearchQuery('')}
+              size={18}
+              rightOffset="0.35rem"
+              title="សម្អាតការស្វែងរក"
+            />
+          </div>
           <label
             style={{
               display: 'inline-flex',

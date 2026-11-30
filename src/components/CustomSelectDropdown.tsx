@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { usePortalMenuPosition } from '@/utils/usePortalMenuPosition';
+import SearchClearButton from './SearchClearButton';
 
 export interface CustomSelectOption {
   value: string;
@@ -104,22 +105,31 @@ export default function CustomSelectDropdown({
       }}
     >
       {showSearch && normalizedOptions.length > 0 && (
-        <input
-          type="text"
-          placeholder={searchPlaceholder}
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{
-            width: '100%',
-            padding: '0.45rem 0.65rem',
-            borderRadius: '6px',
-            border: '1px solid var(--border-color)',
-            background: 'var(--bg-secondary)',
-            color: 'var(--text-primary)',
-            fontSize: '0.85rem',
-            outline: 'none',
-          }}
-        />
+        <div style={{ position: 'relative' }}>
+          <input
+            type="text"
+            placeholder={searchPlaceholder}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{
+              width: '100%',
+              padding: '0.45rem 1.8rem 0.45rem 0.65rem',
+              borderRadius: '6px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              fontSize: '0.85rem',
+              outline: 'none',
+            }}
+          />
+          <SearchClearButton
+            visible={Boolean(searchQuery)}
+            onClear={() => setSearchQuery('')}
+            size={18}
+            rightOffset="0.35rem"
+            title="សម្អាតការស្វែងរក"
+          />
+        </div>
       )}
 
       <div

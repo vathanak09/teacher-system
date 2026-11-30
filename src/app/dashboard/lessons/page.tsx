@@ -4,7 +4,9 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 
-import SortDropdown from '@/components/SortDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
@@ -29,8 +31,18 @@ export default function LessonsAndMethodologiesPage() {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [filterType, setFilterType] = useState<'all' | PostCategory>('all');
   const [filterAuthor, setFilterAuthor] = useState('all');
-  const [sortBy, setSortBy] = useState('date');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [sortRules, setSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_lessons_v1',
+    ['popular', 'views', 'date', 'title', 'postCode'],
+    [{ field: 'date', order: 'desc' }],
+    () => {
+      if (typeof window === 'undefined') return null;
+      const by = sessionStorage.getItem('lessons_sortBy');
+      const order = sessionStorage.getItem('lessons_sortOrder');
+      if (by) return [{ field: by, order: order === 'asc' ? 'asc' : 'desc' }];
+      return null;
+    }
+  );
   const [filterTagsByGroup, setFilterTagsByGroup] = useState<Record<number, string>>({});
 
   // Tag & Tag Group lists
@@ -55,20 +67,12 @@ export default function LessonsAndMethodologiesPage() {
     }
     const cached_filterAuthor = sessionStorage.getItem('lessons_filterAuthor');
     if (cached_filterAuthor !== null) setFilterAuthor(cached_filterAuthor);
-    const cached_sortBy = sessionStorage.getItem('lessons_sortBy');
-    const cached_sortOrder = sessionStorage.getItem('lessons_sortOrder');
-    if (cached_sortBy !== null) setSortBy(cached_sortBy);
-    if (cached_sortOrder === 'asc' || cached_sortOrder === 'desc') setSortOrder(cached_sortOrder);
   }, []);
 
   useEffect(() => { sessionStorage.setItem('lessons_searchQuery', searchQuery); }, [searchQuery]);
   useEffect(() => { sessionStorage.setItem('lessons_viewMode', viewMode); }, [viewMode]);
   useEffect(() => { sessionStorage.setItem('lessons_filterType', filterType); }, [filterType]);
   useEffect(() => { sessionStorage.setItem('lessons_filterAuthor', filterAuthor); }, [filterAuthor]);
-  useEffect(() => {
-    sessionStorage.setItem('lessons_sortBy', sortBy);
-    sessionStorage.setItem('lessons_sortOrder', sortOrder);
-  }, [sortBy, sortOrder]);
   // ----------------------
 
   useEffect(() => {
@@ -160,7 +164,7 @@ export default function LessonsAndMethodologiesPage() {
 
   const allPosts = [...lessonsPosts, ...methodsPosts];
 
-  const filteredAndSortedPosts = allPosts
+  const filteredPosts = allPosts
     .filter(post => {
       const searchLower = searchQuery.toLowerCase();
       const matchesSearch =
@@ -180,22 +184,18 @@ export default function LessonsAndMethodologiesPage() {
       });
 
       return matchesSearch && matchesType && matchesFilter && matchesGroupTags;
-    })
-    .sort((a, b) => {
-      let comparison = 0;
-      if (sortBy === 'popular') {
-        comparison = ((a.views || 0) + (a.likes?.length || 0)) - ((b.views || 0) + (b.likes?.length || 0));
-      } else if (sortBy === 'views') {
-        comparison = (a.views || 0) - (b.views || 0);
-      } else if (sortBy === 'title') {
-        comparison = (a.title || '').localeCompare(b.title || '', 'km-KH');
-      } else if (sortBy === 'postCode') {
-        comparison = (a.postCode || '').localeCompare(b.postCode || '');
-      } else {
-        comparison = (a.timestamp || 0) - (b.timestamp || 0);
-      }
-      return sortOrder === 'asc' ? comparison : -comparison;
     });
+
+  const filteredAndSortedPosts = sortListByRules(
+    filteredPosts,
+    sortRules,
+    (post, field) => {
+      if (field === 'popular') return (post.views || 0) + (post.likes?.length || 0);
+      if (field === 'views') return post.views || 0;
+      if (field === 'date') return post.timestamp || 0;
+      return post[field] ?? '';
+    }
+  );
 
   return (
     <>
@@ -253,7 +253,12 @@ export default function LessonsAndMethodologiesPage() {
               placeholder="ស្វែងរកតាមចំណងជើង ឬ លេខកូដ..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              style={{ paddingLeft: '1rem', background: 'var(--main-bg)' }}
+              style={{ paddingLeft: '1rem', paddingRight: '2rem', background: 'var(--main-bg)' }}
+            />
+            <SearchClearButton
+              visible={Boolean(searchQuery)}
+              onClear={() => setSearchQuery('')}
+              title="សម្អាតការស្វែងរក"
             />
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -291,7 +296,7 @@ export default function LessonsAndMethodologiesPage() {
               ]}
             />
 
-            <SortDropdown
+            <MultiSortDropdown
               options={[
                 { value: 'popular', label: 'ពេញនិយមជាងគេ' },
                 { value: 'views', label: 'អ្នកចូលមើល' },
@@ -299,12 +304,9 @@ export default function LessonsAndMethodologiesPage() {
                 { value: 'title', label: 'ចំណងជើង' },
                 { value: 'postCode', label: 'លេខកូដ' }
               ]}
-              sortBy={sortBy}
-              sortOrder={sortOrder}
-              onSortChange={(by, order) => {
-                setSortBy(by);
-                setSortOrder(order);
-              }}
+              rules={sortRules}
+              defaultRules={[{ field: 'date', order: 'desc' }]}
+              onChange={setSortRules}
             />
             <div style={{ display: 'flex', gap: '0.25rem', background: 'var(--bg-secondary)', padding: '0.25rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
               <button onClick={() => setViewMode('grid')} style={{ padding: '0.4rem', borderRadius: '6px', border: 'none', background: viewMode === 'grid' ? 'var(--primary-color)' : 'transparent', color: viewMode === 'grid' ? 'white' : 'var(--text-secondary)', cursor: 'pointer' }} title="Grid View">

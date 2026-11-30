@@ -4,7 +4,13 @@ import { createPortal } from 'react-dom';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import { useRouter } from 'next/navigation';
 import { settingsService, teacherService } from '@/services/db';
-import SortDropdown from '@/components/SortDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import {
+  usePersistedSortRules,
+  sortListByRules,
+  parseDateTimestampForSort,
+} from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import ImageUploadBox from '@/components/ImageUploadBox';
 import TeacherDetailModal from '@/components/TeacherDetailModal';
@@ -22,8 +28,11 @@ export default function TeachersPage() {
   const [appUsers, setAppUsers] = useState<any[]>([]);
   const [linkedUserIdField, setLinkedUserIdField] = useState('');
 
-  const [teacherSortBy, setTeacherSortBy] = useState('teacherId');
-  const [teacherSortOrder, setTeacherSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [teacherSortRules, setTeacherSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_teachers_v1',
+    ['teacherId', 'fullName', 'englishName', 'gender', 'phone', 'joinDate'],
+    [{ field: 'teacherId', order: 'asc' }]
+  );
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [statusFilter, setStatusFilter] = useState<'all' | 'កំពុងបង្រៀន' | 'ឈប់បង្រៀន'>('all');
 
@@ -240,33 +249,28 @@ export default function TeachersPage() {
 
   const filteredTeachers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return teachers
-      .filter((t) => {
-        if (statusFilter !== 'all' && (t.status || 'កំពុងបង្រៀន') !== statusFilter) return false;
-        if (!q) return true;
-        return (
-          (t.fullName || '').toLowerCase().includes(q) ||
-          (t.englishName || '').toLowerCase().includes(q) ||
-          (t.teacherId || '').toLowerCase().includes(q) ||
-          (t.subject || '').toLowerCase().includes(q) ||
-          (t.phone || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        // Put own profile first in cards view by default if sorting by teacherId asc? Keep strict requested sort!
-        let comparison = 0;
-        if (teacherSortBy === 'joinDate' || teacherSortBy === 'startDate') {
-          comparison =
-            new Date(a.joinDate || a.startDate || 0).getTime() -
-            new Date(b.joinDate || b.startDate || 0).getTime();
-        } else {
-          const valA = (a[teacherSortBy] || '').toString();
-          const valB = (b[teacherSortBy] || '').toString();
-          comparison = valA.localeCompare(valB, 'km-KH');
+    const filtered = teachers.filter((t) => {
+      if (statusFilter !== 'all' && (t.status || 'កំពុងបង្រៀន') !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (t.fullName || '').toLowerCase().includes(q) ||
+        (t.englishName || '').toLowerCase().includes(q) ||
+        (t.teacherId || '').toLowerCase().includes(q) ||
+        (t.subject || '').toLowerCase().includes(q) ||
+        (t.phone || '').toLowerCase().includes(q)
+      );
+    });
+    return sortListByRules(
+      filtered,
+      teacherSortRules,
+      (t, field) => {
+        if (field === 'joinDate' || field === 'startDate') {
+          return parseDateTimestampForSort(t.joinDate || t.startDate);
         }
-        return teacherSortOrder === 'asc' ? comparison : -comparison;
-      });
-  }, [teachers, search, statusFilter, teacherSortBy, teacherSortOrder]);
+        return t[field] ?? '';
+      }
+    );
+  }, [teachers, search, statusFilter, teacherSortRules]);
 
   if (!role) return null;
 
@@ -683,7 +687,7 @@ export default function TeachersPage() {
             justifyContent: 'space-between',
           }}
         >
-          <div style={{ flex: '1 1 220px', minWidth: '180px' }}>
+          <div style={{ flex: '1 1 220px', minWidth: '180px', position: 'relative' }}>
             <input
               type="text"
               placeholder="ស្វែងរកតាមឈ្មោះ អត្តលេខ មុខវិជ្ជា ឬទូរស័ព្ទ..."
@@ -691,13 +695,18 @@ export default function TeachersPage() {
               onChange={(e) => setSearch(e.target.value)}
               style={{
                 width: '100%',
-                padding: '0.55rem 0.9rem',
+                padding: '0.55rem 2rem 0.55rem 0.9rem',
                 borderRadius: '10px',
                 border: '1px solid var(--border-color)',
                 background: 'var(--main-bg)',
                 color: 'var(--text-primary)',
                 outline: 'none',
               }}
+            />
+            <SearchClearButton
+              visible={Boolean(search)}
+              onClear={() => setSearch('')}
+              title="សម្អាតការស្វែងរក"
             />
           </div>
 
@@ -714,7 +723,7 @@ export default function TeachersPage() {
               ]}
             />
 
-            <SortDropdown
+            <MultiSortDropdown
               options={[
                 { value: 'teacherId', label: 'អត្តលេខ' },
                 { value: 'fullName', label: 'ឈ្មោះ' },
@@ -723,12 +732,9 @@ export default function TeachersPage() {
                 { value: 'phone', label: 'លេខទូរស័ព្ទ' },
                 { value: 'joinDate', label: 'ថ្ងៃចូលបង្រៀន' },
               ]}
-              sortBy={teacherSortBy}
-              sortOrder={teacherSortOrder}
-              onSortChange={(by, order) => {
-                setTeacherSortBy(by);
-                setTeacherSortOrder(order);
-              }}
+              rules={teacherSortRules}
+              defaultRules={[{ field: 'teacherId', order: 'asc' }]}
+              onChange={setTeacherSortRules}
             />
 
             {/* Card / Table Toggle */}

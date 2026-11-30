@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from '../AppIcons';
+import SearchClearButton from '../SearchClearButton';
 
 export interface AssignableScoreStudent {
   scoreId: string;
@@ -305,23 +306,29 @@ export default function AssignScoreLevelModal({
 
             {/* Search & Level Filter Pills */}
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ស្វែងរកឈ្មោះសិស្ស ឬអត្តលេខ..."
-                style={{
-                  flex: 1,
-                  minWidth: '180px',
-                  padding: '0.45rem 0.7rem',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-secondary)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.84rem',
-                  outline: 'none',
-                }}
-              />
+              <div style={{ position: 'relative', flex: 1, minWidth: '180px' }}>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ស្វែងរកឈ្មោះសិស្ស ឬអត្តលេខ..."
+                  style={{
+                    width: '100%',
+                    padding: '0.45rem 1.9rem 0.45rem 0.7rem',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--bg-secondary)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.84rem',
+                    outline: 'none',
+                  }}
+                />
+                <SearchClearButton
+                  visible={Boolean(searchQuery)}
+                  onClear={() => setSearchQuery('')}
+                  title="សម្អាតការស្វែងរក"
+                />
+              </div>
               <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"

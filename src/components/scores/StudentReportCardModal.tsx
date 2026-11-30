@@ -8,6 +8,7 @@ import {
   SchoolProfileInfo,
 } from '@/components/settings/SchoolInfoSettingsPanel';
 import { AppIcon } from '../AppIcons';
+import SearchClearButton from '../SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
@@ -1022,13 +1023,22 @@ export default function StudentReportCardModal({
                     gap: '0.45rem',
                   }}
                 >
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកឈ្មោះសិស្ស ឬអត្តលេខ..."
-                    value={studentSearch}
-                    onChange={(e) => setStudentSearch(e.target.value)}
-                    style={fieldInputStyle}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="ស្វែងរកឈ្មោះសិស្ស ឬអត្តលេខ..."
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                      style={{ ...fieldInputStyle, paddingRight: '1.9rem' }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(studentSearch)}
+                      onClear={() => setStudentSearch('')}
+                      size={18}
+                      rightOffset="0.35rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
                   <div style={{ display: 'flex', gap: '0.32rem' }}>
                     <button
                       type="button"

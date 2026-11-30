@@ -8,7 +8,13 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { teacherService, classService, studentService, settingsService, teachingRecordService, taskService, postService, monthlyPaymentService } from '@/services/db';
 import { formatDateToDMY } from '@/utils/dateFormatter';
-import SortDropdown from '@/components/SortDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import {
+  usePersistedSortRules,
+  sortListByRules,
+  parseDateTimestampForSort,
+} from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
@@ -136,7 +142,11 @@ export default function ClassesPage() {
   const [taskSuccessField, setTaskSuccessField] = useState(false);
 
   const [isAddStudentVisible, setIsAddStudentVisible] = useState(false);
-  const [classSortConfig, setClassSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
+  const [classSortRules, setClassSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_class_students_v1',
+    ['level', 'shift', 'studentId', 'fullName', 'englishName', 'gender', 'enrollDate', 'phoneNum'],
+    [{ field: 'fullName', order: 'asc' }]
+  );
   const [classVisibleColumns, setClassVisibleColumns] = useState<string[]>([
     'level',
     'shift',
@@ -644,7 +654,7 @@ export default function ClassesPage() {
               </div>
 
               {/* Quick Filter Input for Horizontal Strip */}
-              <div style={{ minWidth: '180px', maxWidth: '230px', flex: '0 1 210px' }}>
+              <div style={{ minWidth: '180px', maxWidth: '230px', flex: '0 1 210px', position: 'relative' }}>
                 <input
                   type="text"
                   placeholder="ច្រោះកាតថ្នាក់..."
@@ -652,7 +662,7 @@ export default function ClassesPage() {
                   onChange={(e) => setClassSearch(e.target.value)}
                   style={{
                     width: '100%',
-                    padding: '0.48rem 0.85rem',
+                    padding: '0.48rem 1.85rem 0.48rem 0.85rem',
                     borderRadius: '10px',
                     border: '1px solid var(--border-color)',
                     background: 'var(--card-bg)',
@@ -660,6 +670,11 @@ export default function ClassesPage() {
                     fontSize: '0.88rem',
                     outline: 'none',
                   }}
+                />
+                <SearchClearButton
+                  visible={Boolean(classSearch)}
+                  onClear={() => setClassSearch('')}
+                  title="សម្អាតការស្វែងរក"
                 />
               </div>
 
@@ -1193,7 +1208,13 @@ export default function ClassesPage() {
                           placeholder="វាយឈ្មោះ (ខ្មែរ / English) ឬអត្តលេខសិស្ស ដើម្បីបន្ថែម..." 
                           value={studentSearch}
                           onChange={(e) => setStudentSearch(e.target.value)}
-                          style={{ width: '100%', padding: '0.75rem 0.85rem 0.75rem 2.65rem', borderRadius: '10px', border: '1px solid var(--primary-color)', background: 'var(--modal-bg)', color: 'var(--text-primary)', fontSize: '0.92rem' }}
+                          style={{ width: '100%', padding: '0.75rem 2.2rem 0.75rem 2.65rem', borderRadius: '10px', border: '1px solid var(--primary-color)', background: 'var(--modal-bg)', color: 'var(--text-primary)', fontSize: '0.92rem' }}
+                        />
+                        <SearchClearButton
+                          visible={Boolean(studentSearch)}
+                          onClear={() => setStudentSearch('')}
+                          rightOffset="0.55rem"
+                          title="សម្អាតការស្វែងរក"
                         />
                       </div>
 
@@ -1275,21 +1296,16 @@ export default function ClassesPage() {
                       })
                     : enrolledStudents;
                   
-                  const sortedEnrolledStudents = [...filteredEnrolledStudents].sort((a: any, b: any) => {
-                    if (!classSortConfig) return 0;
-                    const { key, direction } = classSortConfig;
-                    const aVal = (a[key] || '').toString();
-                    const bVal = (b[key] || '').toString();
-                    
-                    let comparison = 0;
-                    if (!isNaN(Number(aVal)) && !isNaN(Number(bVal)) && aVal !== '' && bVal !== '') {
-                      comparison = Number(aVal) - Number(bVal);
-                    } else {
-                      comparison = aVal.localeCompare(bVal, 'km-KH');
+                  const sortedEnrolledStudents = sortListByRules(
+                    filteredEnrolledStudents,
+                    classSortRules,
+                    (s: any, field: string) => {
+                      if (field === 'enrollDate') {
+                        return parseDateTimestampForSort(s.enrollDate);
+                      }
+                      return s[field] ?? '';
                     }
-                    
-                    return direction === 'asc' ? comparison : -comparison;
-                  });
+                  );
 
                   const toggleClassColumn = (colId: string) => {
                     if (classVisibleColumns.includes(colId)) {
@@ -1410,7 +1426,7 @@ export default function ClassesPage() {
                             </button>
 
                             {/* Sort Button */}
-                            <SortDropdown 
+                            <MultiSortDropdown
                               options={[
                                 { value: 'level', label: 'កម្រិតសិក្សា' },
                                 { value: 'shift', label: 'វេន' },
@@ -1421,11 +1437,9 @@ export default function ClassesPage() {
                                 { value: 'enrollDate', label: 'ថ្ងៃខែចុះឈ្មោះ' },
                                 { value: 'phoneNum', label: 'លេខទូរស័ព្ទ' }
                               ]}
-                              sortBy={classSortConfig?.key || 'fullName'}
-                              sortOrder={classSortConfig?.direction || 'asc'}
-                              onSortChange={(by, order) => {
-                                setClassSortConfig({ key: by, direction: order });
-                              }}
+                              rules={classSortRules}
+                              defaultRules={[{ field: 'fullName', order: 'asc' }]}
+                              onChange={setClassSortRules}
                             />
 
                             {/* Columns Dropdown */}

@@ -2,7 +2,9 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { classService, studentService, scoreService, scoreCoefficientService, settingsService, teacherService } from '@/services/db';
-import SortDropdown from '@/components/SortDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import { usePortalMenuPosition } from '@/utils/usePortalMenuPosition';
 import { useConfirm } from '@/components/ConfirmDialog';
 import ScoresGuideModal from '@/components/ScoresGuideModal';
@@ -224,13 +226,25 @@ export default function ScoresPage() {
   }, [selectedClassIdsFilter]);
   
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
-  const [scoreSortConfig, setScoreSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('scoreSortConfig');
-      if (saved) return JSON.parse(saved);
+  const [scoreSortRules, setScoreSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_scores_v1',
+    ['studentIdCode', 'fullName', 'gender', 'effectiveLevel', 'totalScore', 'average', 'rank'],
+    [{ field: 'fullName', order: 'asc' }],
+    () => {
+      if (typeof window === 'undefined') return null;
+      try {
+        const saved = localStorage.getItem('scoreSortConfig');
+        if (!saved) return null;
+        const parsed = JSON.parse(saved) as { key?: string; direction?: 'asc' | 'desc' };
+        if (parsed?.key) {
+          return [{ field: parsed.key, order: parsed.direction === 'desc' ? 'desc' : 'asc' }];
+        }
+      } catch {
+        // Ignore legacy parse error
+      }
+      return null;
     }
-    return { key: 'fullName', direction: 'asc' };
-  });
+  );
   
   const [monthlyMonthDraft, setMonthlyMonthDraft] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -265,9 +279,6 @@ export default function ScoresPage() {
   const [newFinalAutoImport, setNewFinalAutoImport] = useState<boolean>(true);
   const [isCreatingFinalExam, setIsCreatingFinalExam] = useState<boolean>(false);
 
-  useEffect(() => {
-    if (scoreSortConfig) localStorage.setItem('scoreSortConfig', JSON.stringify(scoreSortConfig));
-  }, [scoreSortConfig]);
 
   useEffect(() => {
     if (selectedMonth && !selectedMonth.startsWith('FINAL_')) {
@@ -2852,13 +2863,18 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
         <div className="flex-between" style={{ marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
           <h1 style={{ margin: 0, fontSize: '1.5rem', color: 'var(--text-primary)' }}>បញ្ចូលពិន្ទុ (Scores)</h1>
           
-          <div style={{ flex: 1, maxWidth: '300px', minWidth: '200px' }}>
+          <div style={{ flex: 1, maxWidth: '300px', minWidth: '200px', position: 'relative', display: 'flex', alignItems: 'center' }}>
             <input 
               type="text" 
               placeholder="ស្វែងរកឈ្មោះថ្នាក់រៀន..." 
               value={classMainSearchFilter}
               onChange={e => setClassMainSearchFilter(e.target.value)}
-              style={{ width: '100%', padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-primary)', outline: 'none' }}
+              style={{ width: '100%', padding: '0.5rem 2rem 0.5rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-primary)', outline: 'none' }}
+            />
+            <SearchClearButton
+              visible={Boolean(classMainSearchFilter)}
+              onClear={() => setClassMainSearchFilter('')}
+              title="សម្អាតការស្វែងរក"
             />
           </div>
           
@@ -3199,13 +3215,22 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                     </div>
                   </div>
 
-                  <input 
-                    type="text" 
-                    placeholder="ស្វែងរកឈ្មោះថ្នាក់..." 
-                    value={classSearchFilter}
-                    onChange={e => setClassSearchFilter(e.target.value)}
-                    style={{ width: '100%', padding: '0.4rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.85rem', outline: 'none' }}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input 
+                      type="text" 
+                      placeholder="ស្វែងរកឈ្មោះថ្នាក់..." 
+                      value={classSearchFilter}
+                      onChange={e => setClassSearchFilter(e.target.value)}
+                      style={{ width: '100%', padding: '0.4rem 1.8rem 0.4rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.85rem', outline: 'none' }}
+                    />
+                    <SearchClearButton
+                      visible={Boolean(classSearchFilter)}
+                      onClear={() => setClassSearchFilter('')}
+                      size={18}
+                      rightOffset="0.35rem"
+                      title="សម្អាតការស្វែងរក"
+                    />
+                  </div>
 
                   <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                     {displayClasses
@@ -4068,7 +4093,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
               )}
           </div>
 
-          <SortDropdown 
+          <MultiSortDropdown
             options={[
               { value: 'studentIdCode', label: 'អត្តលេខ' },
               { value: 'fullName', label: 'ឈ្មោះសិស្ស' },
@@ -4078,11 +4103,9 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
               { value: 'average', label: 'មធ្យមភាគ' },
               { value: 'rank', label: 'ចំណាត់ថ្នាក់' }
             ]}
-            sortBy={scoreSortConfig?.key || 'fullName'}
-            sortOrder={scoreSortConfig?.direction || 'asc'}
-            onSortChange={(by, order) => {
-              setScoreSortConfig({ key: by, direction: order });
-            }}
+            rules={scoreSortRules}
+            defaultRules={[{ field: 'fullName', order: 'asc' }]}
+            onChange={setScoreSortRules}
           />
 
           <div style={{ position: 'relative' }} ref={clearPortal.containerRef}>
@@ -4192,32 +4215,37 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
 
       {(() => {
         const sortGroupRows = (groupRows: any[]) =>
-          [...groupRows].sort((a: any, b: any) => {
-            if (!scoreSortConfig) {
-              if (a.displayGender === 'ស្រី' && b.displayGender !== 'ស្រី') return -1;
-              if (a.displayGender !== 'ស្រី' && b.displayGender === 'ស្រី') return 1;
-              return (a.displayFullName || '').localeCompare(b.displayFullName || '', 'km');
-            }
-            const { key, direction } = scoreSortConfig;
-            const resolveSortVal = (row: any) => {
-              if (key === 'average') return row.dynAverage ?? row.average ?? '';
-              if (key === 'rank') return row.dynRank ?? row.rank ?? '';
+          sortListByRules(
+            groupRows,
+            scoreSortRules,
+            (row: any, key: string) => {
+              if (key === 'totalScore') {
+                const n = Number(row.totalScore);
+                return row.totalScore !== '' && row.totalScore !== undefined && !isNaN(n) ? n : '';
+              }
+              if (key === 'average') {
+                const v = row.dynAverage ?? row.average;
+                const n = Number(v);
+                return v !== '' && v !== undefined && !isNaN(n) ? n : '';
+              }
+              if (key === 'rank') {
+                const v = row.dynRank ?? row.rank;
+                const n = Number(v);
+                return v !== '' && v !== undefined && !isNaN(n) ? n : '';
+              }
               if (key === 'fullName') return row.displayFullName ?? row.fullName ?? '';
               if (key === 'gender') return row.displayGender ?? row.gender ?? '';
               if (key === 'studentIdCode') return row.displayStudentCode ?? row.studentIdCode ?? '';
               return row[key] ?? '';
-            };
-            const aVal = resolveSortVal(a).toString();
-            const bVal = resolveSortVal(b).toString();
-
-            let comparison = 0;
-            if (!isNaN(Number(aVal)) && !isNaN(Number(bVal)) && aVal !== '' && bVal !== '') {
-              comparison = Number(aVal) - Number(bVal);
-            } else {
-              comparison = aVal.localeCompare(bVal, 'km', { numeric: true });
+            },
+            (a: any, b: any) => {
+              if (scoreSortRules.length === 0) {
+                if (a.displayGender === 'ស្រី' && b.displayGender !== 'ស្រី') return -1;
+                if (a.displayGender !== 'ស្រី' && b.displayGender === 'ស្រី') return 1;
+              }
+              return (a.displayFullName || '').localeCompare(b.displayFullName || '', 'km');
             }
-            return direction === 'asc' ? comparison : -comparison;
-          });
+          );
 
         const renderScoreTable = (group: {
           levelKey: string;

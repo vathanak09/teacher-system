@@ -4,6 +4,8 @@ import { useRouter } from 'next/navigation';
 import { classService, teacherService, studentService, attendanceService } from '@/services/db';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import MultiSortDropdown, { SortRule } from '@/components/MultiSortDropdown';
+import { usePersistedSortRules } from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import { CLASS_COLORS, CLASS_ICONS } from '@/constants/classAppearance';
 import { convertDriveImageLink } from '@/utils/driveLink';
 import { AppIcon } from '@/components/AppIcons';
@@ -41,7 +43,11 @@ export default function AttendancePage() {
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, Record<number, string>>>({});
   const [unlockedDay, setUnlockedDay] = useState(nowRef.getDate());
   const [unlockedDayInput, setUnlockedDayInput] = useState(String(nowRef.getDate()));
-  const [sortRules, setSortRules] = useState<SortRule[]>(DEFAULT_ATTENDANCE_SORTS);
+  const [sortRules, setSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_attendance_v1',
+    ['level', 'fullName', 'shift', 'studentId', 'gender', 'absentCount', 'presentCount'],
+    DEFAULT_ATTENDANCE_SORTS
+  );
   const [scrollNonce, setScrollNonce] = useState(0);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const stickyNameThRef = useRef<HTMLTableCellElement>(null);
@@ -1207,22 +1213,28 @@ export default function AttendancePage() {
         <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center', flex: '1 1 280px', justifyContent: 'flex-end' }}>
           {!selectedClassId && (
             <>
-              <input
-                type="text"
-                placeholder="ស្វែងរកឈ្មោះថ្នាក់ កូដ ឬគ្រូ..."
-                value={classSearchFilterInput}
-                onChange={(e) => setClassSearchFilterInput(e.target.value)}
-                style={{
-                  width: '100%',
-                  maxWidth: '260px',
-                  padding: '0.52rem 0.9rem',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--card-bg)',
-                  color: 'var(--text-primary)',
-                  outline: 'none',
-                }}
-              />
+              <div style={{ position: 'relative', width: '100%', maxWidth: '260px' }}>
+                <input
+                  type="text"
+                  placeholder="ស្វែងរកឈ្មោះថ្នាក់ កូដ ឬគ្រូ..."
+                  value={classSearchFilterInput}
+                  onChange={(e) => setClassSearchFilterInput(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.52rem 1.9rem 0.52rem 0.9rem',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--card-bg)',
+                    color: 'var(--text-primary)',
+                    outline: 'none',
+                  }}
+                />
+                <SearchClearButton
+                  visible={Boolean(classSearchFilterInput)}
+                  onClear={() => setClassSearchFilterInput('')}
+                  title="សម្អាតការស្វែងរក"
+                />
+              </div>
 
               {availableShifts.length > 1 && (
                 <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>

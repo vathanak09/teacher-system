@@ -7,6 +7,7 @@ import Papa from 'papaparse';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import SearchClearButton from '@/components/SearchClearButton';
 import { hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
@@ -284,7 +285,12 @@ export default function PostsManagementPage() {
             placeholder="ស្វែងរកតាមចំណងជើង ឬ លេខកូដ..." 
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            style={{ paddingLeft: '1rem', background: 'var(--main-bg)' }}
+            style={{ paddingLeft: '1rem', paddingRight: '2rem', background: 'var(--main-bg)' }}
+          />
+          <SearchClearButton
+            visible={Boolean(searchQuery)}
+            onClear={() => setSearchQuery('')}
+            title="សម្អាតការស្វែងរក"
           />
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>

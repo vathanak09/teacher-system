@@ -9,7 +9,13 @@ import { settingsService, studentService, classService, paymentService } from '@
 
 import ImageUploadBox from '@/components/ImageUploadBox';
 import { formatDateToDMY } from '@/utils/dateFormatter';
-import SortDropdown from '@/components/SortDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import {
+  usePersistedSortRules,
+  sortListByRules,
+  parseDateTimestampForSort,
+} from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -336,8 +342,25 @@ export default function StudentsPage() {
   const [studentLevelFilter, setStudentLevelFilter] = useState<string[]>([]);
   const [studentShiftFilter, setStudentShiftFilter] = useState<string[]>([]);
   const [studentStatusFilter, setStudentStatusFilter] = useState<string[]>(['កំពុងសិក្សា']);
-  const [studentSortBy, setStudentSortBy] = useState('studentId');
-  const [studentSortOrder, setStudentSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [studentSortRules, setStudentSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_students_v1',
+    [
+      'studentId',
+      'fullName',
+      'englishName',
+      'gender',
+      'level',
+      'shift',
+      'enrollDate',
+      'fee',
+      'status',
+      'className',
+      'teacherName',
+      'dob',
+      'updatedAt',
+    ],
+    [{ field: 'studentId', order: 'asc' }]
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Dynamic Options States
@@ -1015,7 +1038,7 @@ export default function StudentsPage() {
   };
 
   // Filter & Sort Logic
-  const filteredAndSortedStudents = augmentedStudents
+  const filteredStudentsOnly = augmentedStudents
     .filter(s => {
       const matchesSearch = 
         s.fullName.toLowerCase().includes(studentSearch.toLowerCase()) || 
@@ -1027,21 +1050,22 @@ export default function StudentsPage() {
       const matchesShift = studentShiftFilter.length === 0 || studentShiftFilter.includes(s.shift);
       const matchesStatus = studentStatusFilter.length === 0 || studentStatusFilter.includes(s.status);
       return matchesSearch && matchesClass && matchesLevel && matchesShift && matchesStatus;
-    })
-    .sort((a, b) => {
-      let comparison = 0;
-      const valA = (a[studentSortBy] || '').toString();
-      const valB = (b[studentSortBy] || '').toString();
-      
-      // Try numeric sort if both are numbers (like fee), else localeCompare
-      if (!isNaN(Number(valA)) && !isNaN(Number(valB)) && valA !== '' && valB !== '') {
-        comparison = Number(valA) - Number(valB);
-      } else {
-        comparison = valA.localeCompare(valB, 'km-KH');
-      }
-      
-      return studentSortOrder === 'asc' ? comparison : -comparison;
     });
+
+  const filteredAndSortedStudents = sortListByRules(
+    filteredStudentsOnly,
+    studentSortRules,
+    (s, field) => {
+      if (field === 'fee') {
+        const num = Number(s.fee);
+        return s.fee !== '' && s.fee !== undefined && !isNaN(num) ? num : '';
+      }
+      if (field === 'enrollDate' || field === 'dob' || field === 'updatedAt') {
+        return parseDateTimestampForSort(s[field]);
+      }
+      return s[field] ?? '';
+    }
+  );
 
     const duplicateStudentIds = useMemo(() => {
     const idCounts: Record<string, number> = {};
@@ -1154,14 +1178,21 @@ export default function StudentsPage() {
           />
 
           {/* Search Box */}
-          <input 
-            type="text" 
-            className="input-field" 
-            placeholder="ស្វែងរក..." 
-            value={studentSearch} 
-            onChange={e => setStudentSearch(e.target.value)}
-            style={{ width: '160px', padding: '0.4rem 0.75rem', background: 'var(--main-bg)', fontSize: '0.9rem' }} 
-          />
+          <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+            <input 
+              type="text" 
+              className="input-field" 
+              placeholder="ស្វែងរក..." 
+              value={studentSearch} 
+              onChange={e => setStudentSearch(e.target.value)}
+              style={{ width: '175px', padding: '0.4rem 1.85rem 0.4rem 0.75rem', background: 'var(--main-bg)', fontSize: '0.9rem' }} 
+            />
+            <SearchClearButton
+              visible={Boolean(studentSearch)}
+              onClear={() => setStudentSearch('')}
+              title="សម្អាតការស្វែងរក"
+            />
+          </div>
 
           {/* Column Visibility Toggle */}
           <div style={{ position: 'relative' }}>
@@ -1295,7 +1326,7 @@ export default function StudentsPage() {
             </button>
           )}
 
-          <SortDropdown 
+          <MultiSortDropdown
             options={[
               { value: 'studentId', label: 'អត្តលេខ' },
               { value: 'fullName', label: 'ឈ្មោះ' },
@@ -1311,12 +1342,9 @@ export default function StudentsPage() {
               { value: 'dob', label: 'ថ្ងៃខែឆ្នាំកំណើត' },
               { value: 'updatedAt', label: 'កែប្រែចុងក្រោយ' }
             ]}
-            sortBy={studentSortBy}
-            sortOrder={studentSortOrder}
-            onSortChange={(by, order) => {
-              setStudentSortBy(by);
-              setStudentSortOrder(order);
-            }}
+            rules={studentSortRules}
+            defaultRules={[{ field: 'studentId', order: 'asc' }]}
+            onChange={setStudentSortRules}
           />
           
           <button onClick={() => { setStudentSearch(''); setStudentClassFilter([]); setStudentLevelFilter([]); setStudentShiftFilter([]); setStudentStatusFilter(['កំពុងសិក្សា']); setSelectedStudentIds([]); }} className="btn" style={{ padding: '0.45rem 0.75rem', background: 'var(--main-bg)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center' }} title="Refresh">
@@ -1387,12 +1415,14 @@ export default function StudentsPage() {
                   if (!visibleColumns.includes(col.id)) return null;
                   const isPhotoCol = col.id === 'photo';
                   const isStudentIdCol = col.id === 'studentId';
-                  const isSticky = isPhotoCol || isStudentIdCol;
-                  const isLastSticky = isStudentIdCol || (isPhotoCol && !visibleColumns.includes('studentId'));
+                  const isFullNameCol = col.id === 'fullName';
+                  const isSticky = isPhotoCol || isFullNameCol;
+                  const isLastSticky = isFullNameCol || (isPhotoCol && !visibleColumns.includes('fullName'));
                   const stickyLeft = isPhotoCol ? '0px' : (visibleColumns.includes('photo') ? 'var(--student-photo-col-w)' : '0px');
                   return (
                     <th
                       key={col.id}
+                      className={isFullNameCol ? 'student-fullname-col' : undefined}
                       style={{
                         ...(isPhotoCol ? { width: 'var(--student-photo-col-w)', minWidth: 'var(--student-photo-col-w)', maxWidth: 'var(--student-photo-col-w)', boxSizing: 'border-box', textAlign: 'center' } : {}),
                         ...(isStudentIdCol ? { width: 'var(--student-id-col-w)', minWidth: 'var(--student-id-col-w)', boxSizing: 'border-box' } : {}),
@@ -1418,9 +1448,11 @@ export default function StudentsPage() {
                 const isDuplicate = !!(student.studentId && duplicateStudentIds.has(student.studentId.toLowerCase()));
                 const stickyRowBg = isDuplicate
                   ? 'color-mix(in srgb, #ef4444 15%, var(--modal-bg))'
-                  : 'var(--modal-bg)';
-                const studentIdLeft = visibleColumns.includes('photo') ? 'var(--student-photo-col-w)' : '0px';
-                const isPhotoLastSticky = !visibleColumns.includes('studentId');
+                  : (index % 2 === 0
+                      ? 'var(--modal-bg)'
+                      : 'color-mix(in srgb, var(--text-primary) 2.5%, var(--modal-bg))');
+                const fullNameLeft = visibleColumns.includes('photo') ? 'var(--student-photo-col-w)' : '0px';
+                const isPhotoLastSticky = !visibleColumns.includes('fullName');
                 return (
                 <tr 
                   key={student.id} 
@@ -1568,18 +1600,20 @@ export default function StudentsPage() {
                 </td>}
 
                 {visibleColumns.includes('studentId') && <td style={{
-                  position: 'sticky',
-                  left: studentIdLeft,
-                  zIndex: 4,
                   width: 'var(--student-id-col-w)',
                   minWidth: 'var(--student-id-col-w)',
                   boxSizing: 'border-box',
+                  whiteSpace: 'nowrap',
+                }}>{renderCell(student, 'studentId', <code style={{ fontSize: '0.79rem', fontWeight: 700 }}>{student.studentId}</code>)}</td>}
+                {visibleColumns.includes('fullName') && <td className="student-name-text student-fullname-col" style={{
+                  position: 'sticky',
+                  left: fullNameLeft,
+                  zIndex: 4,
                   background: stickyRowBg,
                   borderRight: '1px solid var(--border-color)',
                   boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
                   whiteSpace: 'nowrap',
-                }}>{renderCell(student, 'studentId', <code style={{ fontSize: '0.79rem', fontWeight: 700 }}>{student.studentId}</code>)}</td>}
-                {visibleColumns.includes('fullName') && <td className="student-name-text" style={{ whiteSpace: 'nowrap' }}>{renderCell(student, 'fullName', <span className="student-name-text">{student.fullName}</span>)}</td>}
+                }}>{renderCell(student, 'fullName', <span className="student-name-text">{student.fullName}</span>)}</td>}
                 {visibleColumns.includes('englishName') && <td style={{ whiteSpace: 'nowrap' }}>{renderCell(student, 'englishName', student.englishName)}</td>}
                 
                 {visibleColumns.includes('gender') && <td style={{ whiteSpace: 'nowrap' }}>

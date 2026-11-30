@@ -14,6 +14,8 @@ import CustomDatePicker from '@/components/CustomDatePicker';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown, { MultiSortOption, SortRule } from '@/components/MultiSortDropdown';
+import { usePersistedSortRules } from '@/utils/multiSort';
+import SearchClearButton from '@/components/SearchClearButton';
 import { useConfirm } from '@/components/ConfirmDialog';
 import PaymentPrintModal, { PrintDocPayload } from '@/components/PaymentPrintModal';
 import GeneralInvoiceModal from '@/components/GeneralInvoiceModal';
@@ -124,7 +126,11 @@ export default function PaymentsPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('due_overdue');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
-  const [sortRules, setSortRules] = useState<SortRule[]>([]);
+  const [sortRules, setSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_payments_v1',
+    PAYMENT_SORT_OPTIONS.map((o) => o.value),
+    []
+  );
   const [dueSubFilter, setDueSubFilter] = useState<
     'all' | 'due_only' | 'overdue_only' | 'include_upcoming' | 'upcoming_only' | 'date_range' | 'select_days'
   >('all');
@@ -1866,21 +1872,27 @@ export default function PaymentsPage() {
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ស្វែងរក អត្តលេខ, ឈ្មោះសិស្ស, បន្ទប់, គ្រូ..."
-            style={{
-              flex: '1 1 240px',
-              minWidth: '200px',
-              padding: '0.5rem 0.85rem',
-              borderRadius: '10px',
-              border: '1px solid var(--border-color)',
-              background: 'var(--bg-secondary)',
-              color: 'var(--text-primary)',
-            }}
-          />
+          <div style={{ position: 'relative', flex: '1 1 240px', minWidth: '200px' }}>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ស្វែងរក អត្តលេខ, ឈ្មោះសិស្ស, បន្ទប់, គ្រូ..."
+              style={{
+                width: '100%',
+                padding: '0.5rem 1.95rem 0.5rem 0.85rem',
+                borderRadius: '10px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            <SearchClearButton
+              visible={Boolean(searchQuery)}
+              onClear={() => setSearchQuery('')}
+              title="សម្អាតការស្វែងរក"
+            />
+          </div>
 
           <MultiSelectDropdown
             options={classFilterOptions}
