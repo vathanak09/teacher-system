@@ -532,7 +532,7 @@ export default function StudentsPage() {
   };
 
   const handleOpenEditStudent = (student: any) => {
-    if (isStudentTableLocked) return;
+    if (role !== 'admin') return;
     setStudentEditId(student.id);
     setStudentIdField(student.studentId || '');
     setStudentFullNameField(student.fullName || '');
@@ -1368,7 +1368,11 @@ export default function StudentsPage() {
 
           {/* Lock Toggle SVG Button */}
           <button 
-            onClick={() => setIsStudentTableLocked(!isStudentTableLocked)} 
+            onClick={() => {
+              const nextLocked = !isStudentTableLocked;
+              if (nextLocked) setEditingCell(null);
+              setIsStudentTableLocked(nextLocked);
+            }} 
             className="btn" 
             style={{ 
               padding: '0.45rem 0.75rem', 
@@ -1378,7 +1382,7 @@ export default function StudentsPage() {
               display: 'flex',
               alignItems: 'center'
             }}
-            title={isStudentTableLocked ? "ដោះសោដើម្បីកែប្រែ" : "ចាក់សោតារាង"}
+            title={isStudentTableLocked ? "ដោះសោដើម្បីកែប្រែក្នុងតារាង" : "ចាក់សោការកែប្រែក្នុងតារាង"}
           >
             {isStudentTableLocked ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
@@ -1392,8 +1396,8 @@ export default function StudentsPage() {
       {/* Lock Warning Banner */}
       {isStudentTableLocked && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.15)', padding: '0.75rem 1rem', borderRadius: '8px', color: '#d97706', marginBottom: '1.25rem', fontWeight: 500, fontSize: '0.9rem' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ marginRight: '0.25rem' }}><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-          តារាងត្រូវបានចាក់សោ — ចុចរូបសោ <AppIcon name="lock" size={14} /> នៅខាងលើ ដើម្បីបើកបន្ថែម កែប្រែ ឬលុបទិន្នន័យសិស្ស។
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ marginRight: '0.25rem', flexShrink: 0 }}><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+          តារាងត្រូវបានចាក់សោ (បិទការកែប្រែផ្ទាល់ក្នុងតារាង) — លោកអ្នកនៅតែអាចចូលកែតាម Pop-up សិស្សបាន ឬចុចរូបសោ <AppIcon name="lock" size={14} /> ដើម្បីដោះសោ។
         </div>
       )}
 
@@ -1461,10 +1465,10 @@ export default function StudentsPage() {
                     borderBottom: '1px solid var(--border-color)', 
                     background: isDuplicate ? 'rgba(239, 68, 68, 0.15)' : (index % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)'),
                     borderLeft: isDuplicate ? '4px solid #ef4444' : 'none',
-                    cursor: isStudentTableLocked ? 'default' : 'pointer',
+                    cursor: 'pointer',
                     transition: 'background 0.15s'
                   }}
-                  className={!isStudentTableLocked ? 'hover:bg-black/5' : ''}
+                  className="hover:bg-black/5"
                 >
                   <td style={{ textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
                     <input 
@@ -1583,7 +1587,7 @@ export default function StudentsPage() {
                         </div>
                       </div>
 
-                      <button onClick={() => { setHoveredPhotoId(null); handleOpenEditStudent(student); }} className="btn btn-primary" disabled={isStudentTableLocked} style={{ width: '100%', padding: '0.85rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.75rem', borderRadius: '14px', border: 'none', fontSize: '1.05rem', fontWeight: 700, marginTop: '0.5rem', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)' }}>
+                      <button onClick={() => { setHoveredPhotoId(null); handleOpenEditStudent(student); }} className="btn btn-primary" style={{ width: '100%', padding: '0.85rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.75rem', borderRadius: '14px', border: 'none', fontSize: '1.05rem', fontWeight: 700, marginTop: '0.5rem', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)' }}>
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         កែប្រែព័ត៌មានលម្អិតសិស្ស
                       </button>
@@ -1683,9 +1687,8 @@ export default function StudentsPage() {
                     <button 
                       onClick={(e) => { e.stopPropagation(); handleOpenEditStudent(student); }} 
                       className="btn" 
-                      disabled={isStudentTableLocked}
-                      style={{ padding: '0.28rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: 'none', opacity: isStudentTableLocked ? 0.4 : 1 }} 
-                      title="កែប្រែ"
+                      style={{ padding: '0.28rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: 'none', cursor: 'pointer' }} 
+                      title="កែប្រែតាម Pop-up"
                     >
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </button>

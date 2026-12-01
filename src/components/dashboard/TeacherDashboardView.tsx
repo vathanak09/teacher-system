@@ -1083,7 +1083,7 @@ export default function TeacherDashboardView({
                       </div>
                       <div style={{ fontSize: '0.68rem', opacity: 0.9, fontWeight: 600 }}>
                         {attendanceToday.isTaken
-                          ? `មក ${attendanceToday.presentCount} • អវត្តមាន ${attendanceToday.absentCount}`
+                          ? `មក ${attendanceToday.presentCount} • អវត្តមាន ${attendanceToday.absentCount}${attendanceToday.permissionCount > 0 ? ` • ច្បាប់ ${attendanceToday.permissionCount}` : ''}`
                           : 'ចុចចូលស្រង់ថ្ងៃនេះ'}
                       </div>
                     </Link>

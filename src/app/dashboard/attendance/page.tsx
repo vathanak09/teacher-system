@@ -578,14 +578,16 @@ export default function AttendancePage() {
       );
     });
 
-    // Count absentees per day for day-column header badges
+    // Count absentees and permissions per day for day-column header badges
     const dailyAbsentCounts: Record<number, number> = {};
+    const dailyPermissionCounts: Record<number, number> = {};
     let totalMonthPresent = 0;
     let totalMonthAbsent = 0;
     let totalMonthPermission = 0;
 
     daysArray.forEach((day) => {
       let dayAbsent = 0;
+      let dayPermission = 0;
       classStudents.forEach((st) => {
         const status = attendanceRecords[st.id]?.[day];
         if (status === 'absent') {
@@ -594,10 +596,12 @@ export default function AttendancePage() {
         } else if (status === 'present') {
           totalMonthPresent++;
         } else if (status === 'permission') {
+          dayPermission++;
           totalMonthPermission++;
         }
       });
       dailyAbsentCounts[day] = dayAbsent;
+      dailyPermissionCounts[day] = dayPermission;
     });
 
     const femaleCount = classStudents.filter((s) => s.gender === 'ស្រី').length;
@@ -859,6 +863,7 @@ export default function AttendancePage() {
                   const isWeekend = date.getDay() === 0 || date.getDay() === 6;
                   const isUnlocked = day === unlockedDay;
                   const dayAbsentCount = dailyAbsentCounts[day] || 0;
+                  const dayPermissionCount = dailyPermissionCounts[day] || 0;
 
                   return (
                     <th
@@ -870,7 +875,8 @@ export default function AttendancePage() {
                       onClick={() => markAllPresent(day)}
                       title={
                         `${isUnlocked ? 'ចុចដើម្បីដាក់/ដកវត្តមានទាំងអស់ • ' : 'ថ្ងៃជាប់សោរ • '}ថ្ងៃទី ${day}` +
-                        (dayAbsentCount > 0 ? ` (អវត្តមាន ${dayAbsentCount} នាក់)` : '')
+                        (dayAbsentCount > 0 ? ` • អវត្តមាន ${dayAbsentCount} នាក់` : '') +
+                        (dayPermissionCount > 0 ? ` • មានច្បាប់ ${dayPermissionCount} នាក់` : '')
                       }
                       style={{
                         padding: '0.28rem 0.15rem',
@@ -890,25 +896,49 @@ export default function AttendancePage() {
                       }}
                     >
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', gap: '2px' }}>
-                        {dayAbsentCount > 0 ? (
-                          <span
-                            style={{
-                              minWidth: '16px',
-                              height: '15px',
-                              padding: '0 3px',
-                              borderRadius: '999px',
-                              background: '#ef4444',
-                              color: '#ffffff',
-                              fontSize: '0.66rem',
-                              fontWeight: 700,
-                              lineHeight: '15px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            {dayAbsentCount}
-                          </span>
+                        {dayAbsentCount > 0 || dayPermissionCount > 0 ? (
+                          <>
+                            {dayAbsentCount > 0 && (
+                              <span
+                                style={{
+                                  minWidth: '16px',
+                                  height: '15px',
+                                  padding: '0 3px',
+                                  borderRadius: '999px',
+                                  background: '#ef4444',
+                                  color: '#ffffff',
+                                  fontSize: '0.66rem',
+                                  fontWeight: 700,
+                                  lineHeight: '15px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                {dayAbsentCount}
+                              </span>
+                            )}
+                            {dayPermissionCount > 0 && (
+                              <span
+                                style={{
+                                  minWidth: '18px',
+                                  height: '15px',
+                                  padding: '0 3px',
+                                  borderRadius: '999px',
+                                  background: '#f59e0b',
+                                  color: '#ffffff',
+                                  fontSize: '0.62rem',
+                                  fontWeight: 700,
+                                  lineHeight: '15px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                {dayPermissionCount}P
+                              </span>
+                            )}
+                          </>
                         ) : (
                           <span style={{ height: '15px', display: 'inline-block' }} />
                         )}

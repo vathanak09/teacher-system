@@ -796,9 +796,28 @@ export default function AdminOverviewView({
                                   {allAttDone ? 'ស្រង់រួច' : 'បាន'} {tr.attendanceClassesTaken}/{tr.classCount}
                                 </span>
                               </span>
-                              {tr.absentTodayCount > 0 && (
-                                <div style={{ fontSize: '0.69rem', color: '#ef4444', fontWeight: 700, marginTop: '2px' }}>
-                                  អវត្តមានថ្ងៃនេះ៖ {tr.absentTodayCount} នាក់
+                              {(tr.absentTodayCount > 0 || tr.permissionTodayCount > 0) && (
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    gap: '1px',
+                                    fontSize: '0.69rem',
+                                    fontWeight: 700,
+                                    marginTop: '3px',
+                                  }}
+                                >
+                                  {tr.absentTodayCount > 0 && (
+                                    <span style={{ color: '#ef4444' }}>
+                                      អវត្តមានថ្ងៃនេះ៖ {tr.absentTodayCount} នាក់
+                                    </span>
+                                  )}
+                                  {tr.permissionTodayCount > 0 && (
+                                    <span style={{ color: '#d97706' }}>
+                                      មានច្បាប់ថ្ងៃនេះ៖ {tr.permissionTodayCount} នាក់
+                                    </span>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -1017,6 +1036,32 @@ export default function AdminOverviewView({
                           {tr.attendanceClassesTaken}/{tr.classCount} ថ្នាក់
                         </span>
                       </div>
+                      {(tr.absentTodayCount > 0 || tr.permissionTodayCount > 0) && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '0.28rem',
+                            fontSize: '0.67rem',
+                            fontWeight: 700,
+                            marginTop: '3px',
+                          }}
+                        >
+                          {tr.absentTodayCount > 0 && (
+                            <span style={{ color: '#ef4444' }}>
+                              អវត្តមាន {tr.absentTodayCount}
+                            </span>
+                          )}
+                          {tr.absentTodayCount > 0 && tr.permissionTodayCount > 0 && (
+                            <span style={{ color: 'var(--text-secondary)' }}>•</span>
+                          )}
+                          {tr.permissionTodayCount > 0 && (
+                            <span style={{ color: '#d97706' }}>
+                              ច្បាប់ {tr.permissionTodayCount}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div
