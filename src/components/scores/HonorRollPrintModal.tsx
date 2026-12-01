@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { AppIcon } from '@/components/AppIcons';
 import SearchClearButton from '@/components/SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
+import TeacherPresetSelect from '@/components/print/TeacherPresetSelect';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
 import { BUILTIN_RICH_FONT_CHOICES } from './certificateRichText';
@@ -32,6 +33,7 @@ import HonorRollSheet, {
 
 export interface HonorRollPrintModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   classes: any[];
   allStudents: any[];
@@ -64,6 +66,7 @@ function getTodayIso(): string {
 
 export default function HonorRollPrintModal({
   isOpen,
+  isAdmin,
   onClose,
   classes,
   allStudents,
@@ -139,6 +142,10 @@ export default function HonorRollPrintModal({
     ...DEFAULT_HONOR_LAYOUT_CONFIG,
     elements: {},
   }));
+  const effectiveIsAdmin =
+    typeof isAdmin === 'boolean'
+      ? isAdmin
+      : typeof window !== 'undefined' && localStorage.getItem('userRole') === 'admin';
   const [isDragMode, setIsDragMode] = useState<boolean>(true);
   const [selectedElement, setSelectedElement] = useState<HonorRollElementKey | null>(null);
   const [isSpacingOpen, setIsSpacingOpen] = useState<boolean>(true);
@@ -149,6 +156,15 @@ export default function HonorRollPrintModal({
   const [slotOverrides, setSlotOverrides] = useState<Record<number, ManualSlotOverride>>({});
 
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const effectiveSidebarOpen = effectiveIsAdmin && isSidebarOpen;
+  const effectiveDragMode = effectiveIsAdmin && isDragMode;
+  useEffect(() => {
+    if (!effectiveIsAdmin) {
+      setIsSidebarOpen(false);
+      setIsDragMode(false);
+      setSelectedElement(null);
+    }
+  }, [effectiveIsAdmin]);
   const [previewScale, setPreviewScale] = useState<number>(1);
 
   const printStyle = usePrintDocumentStyle('honor_roll', isOpen);
@@ -228,7 +244,7 @@ export default function HonorRollPrintModal({
 
   // Keyboard arrow key precision nudging for selected element
   useEffect(() => {
-    if (!isOpen || !isDragMode || !selectedElement) return;
+    if (!isOpen || !effectiveDragMode || !selectedElement) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -263,7 +279,7 @@ export default function HonorRollPrintModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isDragMode, selectedElement, setLayoutConfig]);
+  }, [isOpen, effectiveDragMode, selectedElement, setLayoutConfig]);
 
   // Keep month titles auto-synced when selectedMonth changes
   useEffect(() => {
@@ -1026,55 +1042,74 @@ export default function HonorRollPrintModal({
             </div>
           </div>
 
-          {/* Right Actions: Drag Mode Toggle, Stamp Toggle, Sidebar Toggle, Print A4, Close */}
+          {/* Right Actions: Drag Mode & Sidebar (Admin only) / Presets (Teacher), Print A4, Close */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => {
-                setIsDragMode((v) => {
-                  if (v) setSelectedElement(null);
-                  return !v;
-                });
-              }}
-              title="បើកដើម្បីចុចអូសផ្លាស់ទី និងពង្រីកបង្រួមធាតុនីមួយៗផ្ទាល់លើទំព័រ A4"
-              style={{
-                padding: '0.4rem 0.66rem',
-                borderRadius: '8px',
-                background: isDragMode ? 'rgba(14, 165, 233, 0.24)' : '#1e293b',
-                border: isDragMode ? '1px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.35)',
-                color: isDragMode ? '#bae6fd' : '#cbd5e1',
-                fontSize: '0.77rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.32rem',
-              }}
-            >
-              <AppIcon name="layers" size={14} />
-              <span>{isDragMode ? 'អូស & រំកិល៖ បើក' : 'អូស & រំកិល៖ បិទ'}</span>
-            </button>
+            {effectiveIsAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDragMode((v) => {
+                      if (v) setSelectedElement(null);
+                      return !v;
+                    });
+                  }}
+                  title="បើកដើម្បីចុចអូសផ្លាស់ទី និងពង្រីកបង្រួមធាតុនីមួយៗផ្ទាល់លើទំព័រ A4"
+                  style={{
+                    padding: '0.4rem 0.66rem',
+                    borderRadius: '8px',
+                    background: isDragMode ? 'rgba(14, 165, 233, 0.24)' : '#1e293b',
+                    border: isDragMode ? '1px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.35)',
+                    color: isDragMode ? '#bae6fd' : '#cbd5e1',
+                    fontSize: '0.77rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                  }}
+                >
+                  <AppIcon name="layers" size={14} />
+                  <span>{isDragMode ? 'អូស & រំកិល៖ បើក' : 'អូស & រំកិល៖ បិទ'}</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen((v) => !v)}
-              style={{
-                padding: '0.4rem 0.68rem',
-                borderRadius: '8px',
-                background: isSidebarOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
-                border: isSidebarOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
-                color: '#e0e7ff',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.32rem',
-              }}
-            >
-              <AppIcon name="sliders" size={14} />
-              <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ & Font'}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen((v) => !v)}
+                  style={{
+                    padding: '0.4rem 0.68rem',
+                    borderRadius: '8px',
+                    background: isSidebarOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
+                    border: isSidebarOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
+                    color: '#e0e7ff',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                  }}
+                >
+                  <AppIcon name="sliders" size={14} />
+                  <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ & Font'}</span>
+                </button>
+              </>
+            ) : (
+              <TeacherPresetSelect
+                presets={printStyle.presets}
+                activePresetId={printStyle.activePresetId}
+                feedback={printStyle.presetFeedback}
+                onSelectPresetId={(id) => {
+                  if (!id) {
+                    printStyle.resetStyleConfig();
+                    setLayoutConfig({ ...DEFAULT_HONOR_LAYOUT_CONFIG, elements: {} });
+                    return;
+                  }
+                  const found = printStyle.presets.find((p) => p.id === id);
+                  if (found) printStyle.applyPreset(found, applyDocOptions);
+                }}
+              />
+            )}
 
             <PrintExportControls
               getExportElements={() =>
@@ -1136,7 +1171,7 @@ export default function HonorRollPrintModal({
 
       {/* Two-Column Split Workspace: Left Settings Sidebar + Right Live Interactive A4 Preview */}
       <div className="print-workspace-body">
-        {isSidebarOpen && (
+        {effectiveSidebarOpen && (
           <PrintStyleSidebar
             title="ការកំណត់តារាងកិត្តិយស"
             wide={true}
@@ -2561,7 +2596,7 @@ export default function HonorRollPrintModal({
                   }}
                 >
                   ទំព័រទី {idx + 1} / {renderedPages.length} — {pg.label}
-                  {isDragMode ? ' • ចុចអូសធាតុណាមួយដើម្បីរំកិល ឬពង្រីក' : ''}
+                  {effectiveDragMode ? ' • ចុចអូសធាតុណាមួយដើម្បីរំកិល ឬពង្រីក' : ''}
                 </div>
 
                 <div
@@ -2615,11 +2650,13 @@ export default function HonorRollPrintModal({
                         photoBorderColor={photoBorderColor}
                         photoFitMode={photoFitMode}
                         layoutConfig={layoutConfig}
-                        interactive={isDragMode}
+                        interactive={effectiveDragMode}
                         previewScale={previewScale}
-                        selectedElement={selectedElement}
-                        onSelectElement={handleSelectHonorElement}
-                        onUpdateElementTransform={updateElementTransform}
+                        selectedElement={effectiveIsAdmin ? selectedElement : null}
+                        onSelectElement={effectiveIsAdmin ? handleSelectHonorElement : undefined}
+                        onUpdateElementTransform={
+                          effectiveIsAdmin ? updateElementTransform : undefined
+                        }
                       />
                     </div>
                   </div>

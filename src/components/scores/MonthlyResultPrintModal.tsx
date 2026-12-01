@@ -25,6 +25,7 @@ import MonthlyResultSheet, {
 } from './MonthlyResultSheet';
 import { AppIcon } from '../AppIcons';
 import PrintExportControls from '@/components/print/PrintExportControls';
+import TeacherPresetSelect from '@/components/print/TeacherPresetSelect';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
 import PrintInteractiveSheet, {
@@ -54,6 +55,7 @@ const resolveMonthlyVerticalLogoSetting = (settings?: MonthlyResultBrandingConfi
 
 export interface MonthlyResultPrintModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   classes: any[];
   allStudents: any[];
@@ -73,6 +75,7 @@ export interface MonthlyResultPrintModalProps {
 
 export default function MonthlyResultPrintModal({
   isOpen,
+  isAdmin,
   onClose,
   classes,
   allStudents,
@@ -113,6 +116,10 @@ export default function MonthlyResultPrintModal({
     monthExtraData?.issueDateKhmer || formatDefaultKhmerDate()
   );
 
+  const effectiveIsAdmin =
+    typeof isAdmin === 'boolean'
+      ? isAdmin
+      : typeof window !== 'undefined' && localStorage.getItem('userRole') === 'admin';
   const [isLinkPanelOpen, setIsLinkPanelOpen] = useState<boolean>(true);
   const [isSavingBranding, setIsSavingBranding] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string>('');
@@ -124,6 +131,16 @@ export default function MonthlyResultPrintModal({
   const [isDragFooterMode, setIsDragFooterMode] = useState<boolean>(true);
   const [selectedFooterElement, setSelectedFooterElement] =
     useState<MonthlyResultFooterKey | null>(null);
+  const effectiveSidebarOpen = effectiveIsAdmin && isLinkPanelOpen;
+  const effectiveDragFooterMode = effectiveIsAdmin && isDragFooterMode;
+
+  useEffect(() => {
+    if (!effectiveIsAdmin) {
+      setIsLinkPanelOpen(false);
+      setIsDragFooterMode(false);
+      setSelectedFooterElement(null);
+    }
+  }, [effectiveIsAdmin]);
 
   const printStyle = usePrintDocumentStyle('monthly_result', isOpen);
   const tableSelection = useTableSelection(isOpen);
@@ -788,28 +805,44 @@ export default function MonthlyResultPrintModal({
             />
           </div>
 
-          {/* Right Buttons: Sidebar toggle, Print, Close */}
+          {/* Right Buttons: Sidebar toggle (Admin only) / Presets (Teacher), Print, Close */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <button
-              type="button"
-              onClick={() => setIsLinkPanelOpen((v) => !v)}
-              style={{
-                padding: '0.45rem 0.78rem',
-                borderRadius: '8px',
-                background: isLinkPanelOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
-                border: isLinkPanelOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
-                color: '#e0e7ff',
-                fontSize: '0.82rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-              }}
-            >
-              <AppIcon name="sliders" size={15} strokeWidth={2} />
-              <span>{isLinkPanelOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ ពណ៌ & Font'}</span>
-            </button>
+            {effectiveIsAdmin ? (
+              <button
+                type="button"
+                onClick={() => setIsLinkPanelOpen((v) => !v)}
+                style={{
+                  padding: '0.45rem 0.78rem',
+                  borderRadius: '8px',
+                  background: isLinkPanelOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
+                  border: isLinkPanelOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
+                  color: '#e0e7ff',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                }}
+              >
+                <AppIcon name="sliders" size={15} strokeWidth={2} />
+                <span>{isLinkPanelOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ ពណ៌ & Font'}</span>
+              </button>
+            ) : (
+              <TeacherPresetSelect
+                presets={printStyle.presets}
+                activePresetId={printStyle.activePresetId}
+                feedback={printStyle.presetFeedback}
+                onSelectPresetId={(id) => {
+                  if (!id) {
+                    printStyle.resetStyleConfig();
+                    return;
+                  }
+                  const found = printStyle.presets.find((p) => p.id === id);
+                  if (found) printStyle.applyPreset(found, applyDocOptions);
+                }}
+              />
+            )}
 
             <PrintExportControls
               getExportElements={() =>
@@ -873,10 +906,10 @@ export default function MonthlyResultPrintModal({
       <PrintTableOverrideStyles
         scopeId="monthly-result-print"
         styleConfig={printStyle.styleConfig}
-        tableSelection={tableSelection}
+        tableSelection={effectiveIsAdmin ? tableSelection : undefined}
       />
       <div className="print-workspace-body">
-        {isLinkPanelOpen && (
+        {effectiveSidebarOpen && (
           <PrintStyleSidebar
             title="ការកំណត់លទ្ធផលប្រឡង"
             styleConfig={printStyle.styleConfig}
@@ -1957,12 +1990,16 @@ export default function MonthlyResultPrintModal({
                     scopeId="monthly-result-print"
                     pageIdx={idx}
                     styleConfig={printStyle.styleConfig}
-                    tableSelection={tableSelection}
-                    onCellSelected={() => {
-                      setIsLinkPanelOpen(true);
-                      setSelectedFooterElement(null);
-                    }}
-                    onAreaSelected={handleAreaSelected}
+                    tableSelection={effectiveIsAdmin ? tableSelection : undefined}
+                    onCellSelected={
+                      effectiveIsAdmin
+                        ? () => {
+                            setIsLinkPanelOpen(true);
+                            setSelectedFooterElement(null);
+                          }
+                        : undefined
+                    }
+                    onAreaSelected={effectiveIsAdmin ? handleAreaSelected : undefined}
                     style={{ width: '100%', height: '100%' }}
                   >
                     <MonthlyResultSheet
@@ -1986,11 +2023,13 @@ export default function MonthlyResultPrintModal({
                       schoolProfile={schoolProfile}
                       layoutMode={pageLayoutMode}
                       footerLayout={footerLayout}
-                      interactive={isDragFooterMode}
+                      interactive={effectiveDragFooterMode}
                       previewScale={previewScale}
-                      selectedFooterElement={selectedFooterElement}
-                      onSelectFooterElement={handleSelectFooterElement}
-                      onUpdateFooterElementTransform={updateFooterElementTransform}
+                      selectedFooterElement={effectiveIsAdmin ? selectedFooterElement : null}
+                      onSelectFooterElement={effectiveIsAdmin ? handleSelectFooterElement : undefined}
+                      onUpdateFooterElementTransform={
+                        effectiveIsAdmin ? updateFooterElementTransform : undefined
+                      }
                     />
                   </PrintInteractiveSheet>
                 </div>

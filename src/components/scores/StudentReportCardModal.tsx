@@ -10,6 +10,7 @@ import {
 import { AppIcon } from '../AppIcons';
 import SearchClearButton from '../SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
+import TeacherPresetSelect from '@/components/print/TeacherPresetSelect';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
 import PrintInteractiveSheet, {
@@ -43,6 +44,7 @@ import {
 
 export interface StudentReportCardModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   classes: any[];
   allStudents: any[];
@@ -63,6 +65,7 @@ export interface StudentReportCardModalProps {
 
 export default function StudentReportCardModal({
   isOpen,
+  isAdmin,
   onClose,
   classes,
   allStudents,
@@ -143,7 +146,18 @@ export default function StudentReportCardModal({
   });
   const [isLoadingAttendance, setIsLoadingAttendance] = useState<boolean>(false);
 
+  const effectiveIsAdmin =
+    typeof isAdmin === 'boolean'
+      ? isAdmin
+      : typeof window !== 'undefined' && localStorage.getItem('userRole') === 'admin';
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const effectiveSidebarOpen = effectiveIsAdmin && isSidebarOpen;
+  useEffect(() => {
+    if (!effectiveIsAdmin) {
+      setIsSidebarOpen(false);
+      setIsSubjectMenuOpen(false);
+    }
+  }, [effectiveIsAdmin]);
   const [isSavingBranding, setIsSavingBranding] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string>('');
   const [previewScale, setPreviewScale] = useState<number>(1);
@@ -1139,7 +1153,8 @@ export default function StudentReportCardModal({
               )}
             </div>
 
-            {/* Subject Columns Dropdown Checkbox (Show/Hide Score-Table Subjects on Print) */}
+            {/* Subject Columns Dropdown Checkbox (Admin only) */}
+            {effectiveIsAdmin && (
             <div ref={subjectMenuRef} style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -1369,8 +1384,10 @@ export default function StudentReportCardModal({
                 </div>
               )}
             </div>
+            )}
 
-            {/* Single-Page Preview View Checkbox */}
+            {/* Single-Page Preview View Checkbox (Admin only) */}
+            {effectiveIsAdmin && (
             <label
               style={{
                 display: 'inline-flex',
@@ -1397,6 +1414,7 @@ export default function StudentReportCardModal({
               />
               <span>មើលម្ដង ១ ទំព័រ</span>
             </label>
+            )}
 
             {/* Month Picker */}
             <input
@@ -1424,28 +1442,44 @@ export default function StudentReportCardModal({
             )}
           </div>
 
-          {/* Right Actions: Sidebar toggle, Print, Close */}
+          {/* Right Actions: Sidebar toggle (Admin) / Presets (Teacher), Print, Close */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen((v) => !v)}
-              style={{
-                padding: '0.42rem 0.72rem',
-                borderRadius: '8px',
-                background: isSidebarOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
-                border: isSidebarOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
-                color: '#e0e7ff',
-                fontSize: '0.8rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-              }}
-            >
-              <AppIcon name="sliders" size={14} />
-              <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ ពណ៌ & Font'}</span>
-            </button>
+            {effectiveIsAdmin ? (
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen((v) => !v)}
+                style={{
+                  padding: '0.42rem 0.72rem',
+                  borderRadius: '8px',
+                  background: isSidebarOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
+                  border: isSidebarOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
+                  color: '#e0e7ff',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                }}
+              >
+                <AppIcon name="sliders" size={14} />
+                <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ ពណ៌ & Font'}</span>
+              </button>
+            ) : (
+              <TeacherPresetSelect
+                presets={printStyle.presets}
+                activePresetId={printStyle.activePresetId}
+                feedback={printStyle.presetFeedback}
+                onSelectPresetId={(id) => {
+                  if (!id) {
+                    printStyle.resetStyleConfig();
+                    return;
+                  }
+                  const found = printStyle.presets.find((p) => p.id === id);
+                  if (found) printStyle.applyPreset(found, applyDocOptions);
+                }}
+              />
+            )}
 
             <PrintExportControls
               getExportElements={() =>
@@ -1514,10 +1548,10 @@ export default function StudentReportCardModal({
       <PrintTableOverrideStyles
         scopeId="student-report-print"
         styleConfig={printStyle.styleConfig}
-        tableSelection={tableSelection}
+        tableSelection={effectiveIsAdmin ? tableSelection : undefined}
       />
       <div className="print-workspace-body">
-        {isSidebarOpen && (
+        {effectiveSidebarOpen && (
           <PrintStyleSidebar
             title="ការកំណត់លទ្ធផលសិស្ស (A5)"
             styleConfig={printStyle.styleConfig}
@@ -2206,9 +2240,9 @@ export default function StudentReportCardModal({
                         scopeId="student-report-print"
                         pageIdx={idx}
                         styleConfig={printStyle.styleConfig}
-                        tableSelection={tableSelection}
-                        onCellSelected={() => setIsSidebarOpen(true)}
-                        onAreaSelected={handleAreaSelected}
+                        tableSelection={effectiveIsAdmin ? tableSelection : undefined}
+                        onCellSelected={effectiveIsAdmin ? () => setIsSidebarOpen(true) : undefined}
+                        onAreaSelected={effectiveIsAdmin ? handleAreaSelected : undefined}
                         style={{ width: '100%', height: '100%' }}
                       >
                         {paperMode === 'a4_landscape_2up' ? (

@@ -1288,6 +1288,7 @@ export default function AttendancePage() {
       {/* Printable A4 Attendance List & Score List Modal */}
       <AttendancePrintModal
         isOpen={isPrintModalOpen}
+        isAdmin={role === 'admin'}
         classes={classes}
         students={students}
         initialClassId={selectedClassId}

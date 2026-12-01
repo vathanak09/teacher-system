@@ -15,6 +15,7 @@ import PrintableAttendanceSheet, {
 import { AppIcon } from '../AppIcons';
 import SearchClearButton from '../SearchClearButton';
 import PrintExportControls from '@/components/print/PrintExportControls';
+import TeacherPresetSelect from '@/components/print/TeacherPresetSelect';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
 import PrintInteractiveSheet, {
@@ -28,6 +29,7 @@ import {
 
 export interface AttendancePrintModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
   classes: any[];
   students: any[];
   initialClassId?: string | null;
@@ -96,6 +98,7 @@ function parseExtraDaysInput(raw: string): number[] {
 
 export default function AttendancePrintModal({
   isOpen,
+  isAdmin,
   classes,
   students,
   initialClassId,
@@ -103,6 +106,10 @@ export default function AttendancePrintModal({
   initialYear,
   onClose,
 }: AttendancePrintModalProps) {
+  const effectiveIsAdmin =
+    typeof isAdmin === 'boolean'
+      ? isAdmin
+      : typeof window !== 'undefined' && localStorage.getItem('userRole') === 'admin';
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [isClassMenuOpen, setIsClassMenuOpen] = useState(false);
   const [classSearch, setClassSearch] = useState('');
@@ -122,6 +129,12 @@ export default function AttendancePrintModal({
   const [extraBlankRows, setExtraBlankRows] = useState<number>(2);
   const [previewScale, setPreviewScale] = useState<number>(1);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const effectiveSidebarOpen = effectiveIsAdmin && isSidebarOpen;
+  useEffect(() => {
+    if (!effectiveIsAdmin) {
+      setIsSidebarOpen(false);
+    }
+  }, [effectiveIsAdmin]);
 
   const printStyle = usePrintDocumentStyle('attendance', isOpen);
   const tableSelection = useTableSelection(isOpen);
@@ -659,26 +672,42 @@ export default function AttendancePrintModal({
               ))}
             </select>
 
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen((v) => !v)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.42rem 0.72rem',
-                borderRadius: '8px',
-                border: `1px solid ${isSidebarOpen ? '#38bdf8' : '#475569'}`,
-                background: isSidebarOpen ? 'rgba(56, 189, 248, 0.16)' : '#1e293b',
-                color: isSidebarOpen ? '#7dd3fc' : '#e2e8f0',
-                fontWeight: 700,
-                fontSize: '0.79rem',
-                cursor: 'pointer',
-              }}
-            >
-              <AppIcon name="sliders" size={14} />
-              <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ & Font'}</span>
-            </button>
+            {effectiveIsAdmin ? (
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen((v) => !v)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.42rem 0.72rem',
+                  borderRadius: '8px',
+                  border: `1px solid ${isSidebarOpen ? '#38bdf8' : '#475569'}`,
+                  background: isSidebarOpen ? 'rgba(56, 189, 248, 0.16)' : '#1e293b',
+                  color: isSidebarOpen ? '#7dd3fc' : '#e2e8f0',
+                  fontWeight: 700,
+                  fontSize: '0.79rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="sliders" size={14} />
+                <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ & Font'}</span>
+              </button>
+            ) : (
+              <TeacherPresetSelect
+                presets={printStyle.presets}
+                activePresetId={printStyle.activePresetId}
+                feedback={printStyle.presetFeedback}
+                onSelectPresetId={(id) => {
+                  if (!id) {
+                    printStyle.resetStyleConfig();
+                    return;
+                  }
+                  const found = printStyle.presets.find((p) => p.id === id);
+                  if (found) printStyle.applyPreset(found, applyDocOptions);
+                }}
+              />
+            )}
 
             <PrintExportControls
               getExportElements={() =>
@@ -742,10 +771,10 @@ export default function AttendancePrintModal({
       <PrintTableOverrideStyles
         scopeId="attendance-print"
         styleConfig={printStyle.styleConfig}
-        tableSelection={tableSelection}
+        tableSelection={effectiveIsAdmin ? tableSelection : undefined}
       />
       <div className="print-workspace-body">
-        {isSidebarOpen && (
+        {effectiveSidebarOpen && (
           <PrintStyleSidebar
             title="ការកំណត់បញ្ជីវត្តមាន"
             styleConfig={printStyle.styleConfig}
@@ -1018,9 +1047,9 @@ export default function AttendancePrintModal({
                     scopeId="attendance-print"
                     pageIdx={pageIdx}
                     styleConfig={printStyle.styleConfig}
-                    tableSelection={tableSelection}
-                    onCellSelected={() => setIsSidebarOpen(true)}
-                    onAreaSelected={handleAreaSelected}
+                    tableSelection={effectiveIsAdmin ? tableSelection : undefined}
+                    onCellSelected={effectiveIsAdmin ? () => setIsSidebarOpen(true) : undefined}
+                    onAreaSelected={effectiveIsAdmin ? handleAreaSelected : undefined}
                     style={{ width: '100%', height: '100%' }}
                   >
                     <PrintableAttendanceSheet

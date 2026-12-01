@@ -40,6 +40,7 @@ import CertificateDesignEditor, {
 } from './CertificateDesignEditor';
 import { AppIcon } from '../AppIcons';
 import PrintExportControls from '@/components/print/PrintExportControls';
+import TeacherPresetSelect from '@/components/print/TeacherPresetSelect';
 import { collectPrintSheetElements } from '@/utils/printExport';
 
 export interface SavedCustomFrameLink {
@@ -99,6 +100,7 @@ export type RankRangeMode = 'top3' | 'top5' | 'passed' | 'manual';
 
 export interface CertificatePrintModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   classes: any[];
   allStudents: any[];
@@ -141,6 +143,7 @@ function isoDateToIssuedFormat(iso: string): string {
 
 export default function CertificatePrintModal({
   isOpen,
+  isAdmin,
   onClose,
   classes,
   allStudents,
@@ -306,8 +309,21 @@ export default function CertificatePrintModal({
     [docType]
   );
 
+  const effectiveIsAdmin =
+    typeof isAdmin === 'boolean'
+      ? isAdmin
+      : typeof window !== 'undefined' && localStorage.getItem('userRole') === 'admin';
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(true);
   const [viewMode, setViewMode] = useState<'preview' | 'design'>('preview');
+  const effectiveConfigOpen = effectiveIsAdmin && isConfigOpen;
+  const effectiveViewMode: 'preview' | 'design' = effectiveIsAdmin ? viewMode : 'preview';
+
+  useEffect(() => {
+    if (!effectiveIsAdmin) {
+      setIsConfigOpen(false);
+      setViewMode('preview');
+    }
+  }, [effectiveIsAdmin]);
   const portalRootRef = useRef<HTMLDivElement>(null);
   const [editorInitialSelectedKey, setEditorInitialSelectedKey] = useState<CertElementKey | null>(null);
   const [praiseDesignConfig, setPraiseDesignConfig] = useState<CertificateDesignConfig>(DEFAULT_CERTIFICATE_DESIGN);
@@ -1162,7 +1178,7 @@ export default function CertificatePrintModal({
       );
     }
 
-    if (onSaveSettings) {
+    if (effectiveIsAdmin && onSaveSettings) {
       try {
         if (tplDocType === 'certificate') {
           await onSaveSettings({
@@ -1191,6 +1207,58 @@ export default function CertificatePrintModal({
       } catch (err) {
         console.error('Failed persisting applied template:', err);
       }
+    }
+  };
+
+  const handleResetCertificatePresetToDefault = () => {
+    const parseDefaultMargins = (rawM: any): FrameMarginsCm => {
+      if (rawM && typeof rawM === 'object') {
+        return {
+          top: Number(rawM.top) > 0 ? Number(rawM.top) : DEFAULT_CERTIFICATE_MARGINS_CM.top,
+          right: Number(rawM.right) > 0 ? Number(rawM.right) : DEFAULT_CERTIFICATE_MARGINS_CM.right,
+          bottom: Number(rawM.bottom) > 0 ? Number(rawM.bottom) : DEFAULT_CERTIFICATE_MARGINS_CM.bottom,
+          left: Number(rawM.left) > 0 ? Number(rawM.left) : DEFAULT_CERTIFICATE_MARGINS_CM.left,
+        };
+      }
+      return DEFAULT_CERTIFICATE_MARGINS_CM;
+    };
+    if (docType === 'certificate') {
+      setCertFramePresetId(scoreSettings?.certCertificateFramePresetId || CERTIFICATE_FRAME_PRESETS[1].id);
+      setCertCustomFrameUrl(scoreSettings?.certCertificateFrameUrl || '');
+      setCertMarginsCm(
+        parseDefaultMargins(scoreSettings?.certCertificateFrameMarginsCm || scoreSettings?.certFrameMarginsCm)
+      );
+      setCertShowStudentPhoto(
+        scoreSettings?.certCertificateShowStudentPhoto !== undefined
+          ? Boolean(scoreSettings.certCertificateShowStudentPhoto)
+          : true
+      );
+      const restoredCourse = normalizeCertificateDesign(
+        scoreSettings?.certCertificateDesignConfig,
+        DEFAULT_COURSE_CERTIFICATE_DESIGN
+      );
+      if (!restoredCourse.topLogoUrl && scoreSettings?.certTopLogoUrl) {
+        restoredCourse.topLogoUrl = String(scoreSettings.certTopLogoUrl);
+      }
+      if (!restoredCourse.ministryLogoUrl && scoreSettings?.certMinistryLogoUrl) {
+        restoredCourse.ministryLogoUrl = String(scoreSettings.certMinistryLogoUrl);
+      }
+      setCourseDesignConfig(restoredCourse);
+      setCertActiveDesignId(null);
+    } else {
+      setPraiseFramePresetId(scoreSettings?.certFramePresetId || CERTIFICATE_FRAME_PRESETS[0].id);
+      setPraiseCustomFrameUrl(scoreSettings?.certFrameUrl || '');
+      setPraiseMarginsCm(parseDefaultMargins(scoreSettings?.certFrameMarginsCm));
+      setPraiseShowStudentPhoto(Boolean(scoreSettings?.certShowStudentPhoto));
+      const restoredPraise = normalizeCertificateDesign(
+        scoreSettings?.certDesignConfig,
+        DEFAULT_CERTIFICATE_DESIGN
+      );
+      if (!restoredPraise.topLogoUrl && scoreSettings?.certTopLogoUrl) {
+        restoredPraise.topLogoUrl = String(scoreSettings.certTopLogoUrl);
+      }
+      setPraiseDesignConfig(restoredPraise);
+      setPraiseActiveDesignId(null);
     }
   };
 
@@ -1423,10 +1491,12 @@ export default function CertificatePrintModal({
     signatoryName,
     principalTitle,
     schoolProfile,
-    onPreviewElementClick: (key: CertElementKey) => {
-      setEditorInitialSelectedKey(key);
-      setViewMode('design');
-    },
+    onPreviewElementClick: effectiveIsAdmin
+      ? (key: CertElementKey) => {
+          setEditorInitialSelectedKey(key);
+          setViewMode('design');
+        }
+      : undefined,
   };
 
   return createPortal(
@@ -1738,7 +1808,7 @@ export default function CertificatePrintModal({
                     })
                   )}
                 </select>
-                {onCreateFinalExam && (
+                {effectiveIsAdmin && onCreateFinalExam && (
                   <button
                     type="button"
                     onClick={onCreateFinalExam}
@@ -1849,142 +1919,204 @@ export default function CertificatePrintModal({
               <span>សិស្ស ({selectedRecipients.length})</span>
             </button>
 
-            {/* Paper Layout Mode: Fixed A4 Landscape for Certificate | A5-2up / A5 for Praise */}
-            {docType === 'certificate' ? (
-              <div
-                style={{
-                  padding: '0.38rem 0.6rem',
-                  borderRadius: '8px',
-                  background: 'rgba(37, 99, 235, 0.18)',
-                  border: '1px solid rgba(96, 165, 250, 0.45)',
-                  color: '#bfdbfe',
-                  fontSize: '0.77rem',
-                  fontWeight: 700,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                ខ្នាត A4 ផ្ដេក (១ សន្លឹក/ទំព័រ)
-              </div>
-            ) : (
-              <select
-                value={paperMode}
-                onChange={(e) => setPaperMode(e.target.value as CertificatePrintPaperMode)}
-                style={{
-                  padding: '0.39rem 0.55rem',
-                  borderRadius: '8px',
-                  background: '#1e293b',
-                  border: '1px solid rgba(148, 163, 184, 0.35)',
-                  color: '#f8fafc',
-                  fontSize: '0.78rem',
-                  fontWeight: 600,
-                  outline: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value="a4_two_up">ខ្នាត A5 (២ ប័ណ្ណក្នុង ១ ទំព័រ A4 បញ្ឈរ)</option>
-                <option value="a5_single">ខ្នាត A5 ផ្តេក (១ ប័ណ្ណ/ទំព័រ)</option>
-              </select>
-            )}
+            {/* Paper Layout Mode & Split-by-level mode (Admin only) */}
+            {effectiveIsAdmin && (
+              <>
+                {docType === 'certificate' ? (
+                  <div
+                    style={{
+                      padding: '0.38rem 0.6rem',
+                      borderRadius: '8px',
+                      background: 'rgba(37, 99, 235, 0.18)',
+                      border: '1px solid rgba(96, 165, 250, 0.45)',
+                      color: '#bfdbfe',
+                      fontSize: '0.77rem',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ខ្នាត A4 ផ្ដេក (១ សន្លឹក/ទំព័រ)
+                  </div>
+                ) : (
+                  <select
+                    value={paperMode}
+                    onChange={(e) => setPaperMode(e.target.value as CertificatePrintPaperMode)}
+                    style={{
+                      padding: '0.39rem 0.55rem',
+                      borderRadius: '8px',
+                      background: '#1e293b',
+                      border: '1px solid rgba(148, 163, 184, 0.35)',
+                      color: '#f8fafc',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      outline: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <option value="a4_two_up">ខ្នាត A5 (២ ប័ណ្ណក្នុង ១ ទំព័រ A4 បញ្ឈរ)</option>
+                    <option value="a5_single">ខ្នាត A5 ផ្តេក (១ ប័ណ្ណ/ទំព័រ)</option>
+                  </select>
+                )}
 
-            {/* Split-by-level mode */}
-            <select
-              value={splitBehavior}
-              onChange={(e) => setSplitBehavior(e.target.value as 'auto' | 'always' | 'never')}
-              style={{
-                padding: '0.39rem 0.55rem',
-                borderRadius: '8px',
-                background: '#1e293b',
-                border: '1px solid rgba(148, 163, 184, 0.35)',
-                color: '#f8fafc',
-                fontSize: '0.78rem',
-                fontWeight: 600,
-                outline: 'none',
-                cursor: 'pointer',
-              }}
-              title="គណនាចំណាត់ថ្នាក់លេខ ១-៣ / ១-៥ តាមវគ្គនីមួយៗ ឬរួមមួយថ្នាក់"
-            >
-              <option value="auto">វគ្គ៖ តាមការកំណត់ថ្នាក់</option>
-              <option value="always">វគ្គ៖ ចំណាត់ថ្នាក់តាមវគ្គនីមួយៗ</option>
-              <option value="never">វគ្គ៖ រួមទាំងថ្នាក់</option>
-            </select>
+                <select
+                  value={splitBehavior}
+                  onChange={(e) => setSplitBehavior(e.target.value as 'auto' | 'always' | 'never')}
+                  style={{
+                    padding: '0.39rem 0.55rem',
+                    borderRadius: '8px',
+                    background: '#1e293b',
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    color: '#f8fafc',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    outline: 'none',
+                    cursor: 'pointer',
+                  }}
+                  title="គណនាចំណាត់ថ្នាក់លេខ ១-៣ / ១-៥ តាមវគ្គនីមួយៗ ឬរួមមួយថ្នាក់"
+                >
+                  <option value="auto">វគ្គ៖ តាមការកំណត់ថ្នាក់</option>
+                  <option value="always">វគ្គ៖ ចំណាត់ថ្នាក់តាមវគ្គនីមួយៗ</option>
+                  <option value="never">វគ្គ៖ រួមទាំងថ្នាក់</option>
+                </select>
+              </>
+            )}
           </div>
 
           {/* Right Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-            {/* Toggle between Print Preview and Interactive Design Studio */}
-            <div
-              style={{
-                display: 'inline-flex',
-                background: '#1e293b',
-                border: '1px solid rgba(148, 163, 184, 0.35)',
-                borderRadius: '8px',
-                padding: '0.14rem',
-                gap: '0.14rem',
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode('preview')}
-                style={{
-                  padding: '0.28rem 0.62rem',
-                  borderRadius: '6px',
-                  border: 'none',
-                  background: viewMode === 'preview' ? '#2563eb' : 'transparent',
-                  color: viewMode === 'preview' ? '#ffffff' : '#cbd5e1',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                មើលគំរូ A4
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode('design');
-                  setIsConfigOpen(false);
-                }}
-                style={{
-                  padding: '0.28rem 0.62rem',
-                  borderRadius: '6px',
-                  border: 'none',
-                  background: viewMode === 'design' ? 'linear-gradient(135deg, #7c3aed, #4f46e5)' : 'transparent',
-                  color: viewMode === 'design' ? '#ffffff' : '#cbd5e1',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.3rem',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <AppIcon name="layers" size={13} />
-                <span>រចនា &amp; រំកិលធាតុ</span>
-              </button>
-            </div>
+            {effectiveIsAdmin ? (
+              <>
+                {/* Toggle between Print Preview and Interactive Design Studio */}
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    background: '#1e293b',
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    borderRadius: '8px',
+                    padding: '0.14rem',
+                    gap: '0.14rem',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('preview')}
+                    style={{
+                      padding: '0.28rem 0.62rem',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: viewMode === 'preview' ? '#2563eb' : 'transparent',
+                      color: viewMode === 'preview' ? '#ffffff' : '#cbd5e1',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    មើលគំរូ A4
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('design');
+                      setIsConfigOpen(false);
+                    }}
+                    style={{
+                      padding: '0.28rem 0.62rem',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: viewMode === 'design' ? 'linear-gradient(135deg, #7c3aed, #4f46e5)' : 'transparent',
+                      color: viewMode === 'design' ? '#ffffff' : '#cbd5e1',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <AppIcon name="layers" size={13} />
+                    <span>រចនា &amp; រំកិលធាតុ</span>
+                  </button>
+                </div>
 
-            <button
-              type="button"
-              onClick={() => setIsConfigOpen((v) => !v)}
-              style={{
-                padding: '0.42rem 0.72rem',
-                borderRadius: '8px',
-                background: isConfigOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
-                border: isConfigOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
-                color: '#e0e7ff',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-              }}
-            >
-              <AppIcon name="sliders" size={14} />
-              <span>ស៊ុម, រូបថត &amp; កាលបរិច្ឆេទ</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setIsConfigOpen((v) => !v)}
+                  style={{
+                    padding: '0.42rem 0.72rem',
+                    borderRadius: '8px',
+                    background: isConfigOpen ? 'rgba(99, 102, 241, 0.25)' : '#1e293b',
+                    border: isConfigOpen ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
+                    color: '#e0e7ff',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                  }}
+                >
+                  <AppIcon name="sliders" size={14} />
+                  <span>ស៊ុម, រូបថត &amp; កាលបរិច្ឆេទ</span>
+                </button>
+              </>
+            ) : savedDesignTemplates.length > 0 ? (
+              <TeacherPresetSelect
+                presets={savedDesignTemplates.map((t) => ({ id: t.id, name: t.name }))}
+                activePresetId={activeDesignTemplateId || ''}
+                defaultLabel="គំរូតាមការកំណត់សាលា"
+                label="គំរូរចនា៖"
+                onSelectPresetId={(id) => {
+                  if (!id) {
+                    handleResetCertificatePresetToDefault();
+                    return;
+                  }
+                  const found = savedDesignTemplates.find((t) => t.id === id);
+                  if (found) void handleApplyDesignTemplate(found);
+                }}
+              />
+            ) : (
+              <TeacherPresetSelect
+                presets={[
+                  ...CERTIFICATE_FRAME_PRESETS.map((p) => ({
+                    id: `preset:${p.id}`,
+                    name: p.nameKh,
+                  })),
+                  ...savedCustomFrames.map((f) => ({
+                    id: `custom:${f.id}`,
+                    name: f.label || 'ស៊ុមរក្សាទុក',
+                  })),
+                ]}
+                activePresetId={
+                  customFrameUrl.trim()
+                    ? (() => {
+                        const matched = savedCustomFrames.find(
+                          (f) => f.url === customFrameUrl.trim()
+                        );
+                        return matched ? `custom:${matched.id}` : '';
+                      })()
+                    : `preset:${framePresetId}`
+                }
+                defaultLabel="ស៊ុមតាមលំនាំដើម"
+                label="គំរូស៊ុម៖"
+                onSelectPresetId={(id) => {
+                  if (!id) {
+                    handleResetCertificatePresetToDefault();
+                    return;
+                  }
+                  if (id.startsWith('custom:')) {
+                    const f = savedCustomFrames.find(
+                      (item) => item.id === id.slice('custom:'.length)
+                    );
+                    if (f) setCustomFrameUrl(f.url);
+                  } else if (id.startsWith('preset:')) {
+                    setCustomFrameUrl('');
+                    setFramePresetId(id.slice('preset:'.length));
+                  }
+                }}
+              />
+            )}
 
             <PrintExportControls
               getExportElements={() =>
@@ -2050,7 +2182,7 @@ export default function CertificatePrintModal({
 
       {/* Two-Column Print Studio Workspace: Left Scrollable Settings Sidebar + Right Live Preview */}
       <div className="print-workspace-body">
-        {(isStudentPickerOpen || isConfigOpen) && (
+        {(isStudentPickerOpen || effectiveConfigOpen) && (
           <aside className="no-print print-left-sidebar print-sidebar-wide">
             <div
               style={{
@@ -2065,9 +2197,11 @@ export default function CertificatePrintModal({
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <AppIcon name="sliders" size={15} style={{ color: '#fbbf24' }} />
                 <span style={{ fontWeight: 800, fontSize: '0.84rem', color: '#f8fafc' }}>
-                  {docType === 'certificate'
-                    ? 'ការកំណត់វិញ្ញាបនបត្រ'
-                    : 'ការកំណត់ប័ណ្ណសរសើរ'}
+                  {effectiveConfigOpen
+                    ? docType === 'certificate'
+                      ? 'ការកំណត់វិញ្ញាបនបត្រ'
+                      : 'ការកំណត់ប័ណ្ណសរសើរ'
+                    : 'ជ្រើសរើសសិស្សសម្រាប់ព្រីន'}
                 </span>
               </div>
               <button
@@ -2191,8 +2325,8 @@ export default function CertificatePrintModal({
           </div>
         )}
 
-        {/* Frame Presets, Custom Frame URL Bank, Photo Toggle & Dates Drawer */}
-        {isConfigOpen && (
+        {/* Frame Presets, Custom Frame URL Bank, Photo Toggle & Dates Drawer (Admin only) */}
+        {effectiveConfigOpen && (
           <div
             style={{
               background: '#1e293b',
@@ -3501,7 +3635,7 @@ export default function CertificatePrintModal({
 
       {/* Main Workspace: Interactive Design Studio OR A4/A5 Print Preview */}
       <div className="print-preview-stage">
-      {viewMode === 'design' ? (
+      {effectiveViewMode === 'design' && effectiveIsAdmin ? (
         <div style={{ width: '100%', flex: 1, padding: '1rem' }}>
           <CertificateDesignEditor
             recipient={
@@ -3598,7 +3732,7 @@ export default function CertificatePrintModal({
                 ? 'វិញ្ញាបនបត្រប្រើទិន្នន័យចេញពីការប្រឡងបញ្ចប់វគ្គប៉ុណ្ណោះ (មិនយកពិន្ទុប្រចាំខែទេ)។ សូមជ្រើសរើស ឬបង្កើតការប្រឡងបញ្ចប់វគ្គ។'
                 : 'សូមជ្រើសរើសថ្នាក់រៀនដែលមានពិន្ទុ និងចំណាត់ថ្នាក់រួចរាល់ ឬចុច "សិស្ស" ដើម្បីជ្រើសរើសសិស្ស។'}
             </div>
-            {docType === 'certificate' && onCreateFinalExam && !selectedFinalExamId && (
+            {docType === 'certificate' && effectiveIsAdmin && onCreateFinalExam && !selectedFinalExamId && (
               <button
                 type="button"
                 onClick={onCreateFinalExam}

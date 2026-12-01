@@ -2745,9 +2745,12 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
   const activeFilterIds = selectedClassIdsFilter !== null ? selectedClassIdsFilter : displayClasses.map(c => c.id);
   const filteredDisplayClasses = displayClasses.filter(c => activeFilterIds.includes(c.id));
 
+  const isAdminUser = role === 'admin';
+
   const monthlyResultModal = isMonthlyResultOpen ? (
     <MonthlyResultPrintModal
       isOpen={isMonthlyResultOpen}
+      isAdmin={isAdminUser}
       onClose={() => setIsMonthlyResultOpen(false)}
       classes={displayClasses}
       allStudents={allStudents}
@@ -2759,13 +2762,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       onMonthChange={setSelectedMonth}
       monthExtraData={monthExtraData}
       initialClassId={selectedClassId}
-      onSaveBrandingSettings={handleSaveScorePrintSettings}
+      onSaveBrandingSettings={isAdminUser ? handleSaveScorePrintSettings : undefined}
     />
   ) : null;
 
   const studentReportModal = isStudentReportOpen ? (
     <StudentReportCardModal
       isOpen={isStudentReportOpen}
+      isAdmin={isAdminUser}
       onClose={() => {
         setIsStudentReportOpen(false);
         setStudentReportInitialStudentId(null);
@@ -2785,13 +2789,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       monthExtraData={monthExtraData}
       initialClassId={selectedClassId}
       initialStudentId={studentReportInitialStudentId}
-      onSaveBrandingSettings={handleSaveScorePrintSettings}
+      onSaveBrandingSettings={isAdminUser ? handleSaveScorePrintSettings : undefined}
     />
   ) : null;
 
   const certificateModal = isCertificateModalOpen ? (
     <CertificatePrintModal
       isOpen={isCertificateModalOpen}
+      isAdmin={isAdminUser}
       onClose={() => setIsCertificateModalOpen(false)}
       classes={displayClasses}
       allStudents={allStudents}
@@ -2812,10 +2817,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           setMonthlyMonthDraft(m);
         }
       }}
-      onCreateFinalExam={() => {
-        setIsCertificateModalOpen(false);
-        openCreateFinalExamModal();
-      }}
+      onCreateFinalExam={
+        isAdminUser
+          ? () => {
+              setIsCertificateModalOpen(false);
+              openCreateFinalExamModal();
+            }
+          : undefined
+      }
       monthExtraData={monthExtraData}
       initialClassId={selectedClassId}
       initialDocType={examMode === 'final' || selectedMonth.startsWith('FINAL_') ? 'certificate' : undefined}
@@ -2823,13 +2832,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       finalExamCourseKh={activeFinalExam?.courseNameKh}
       finalExamCourseEn={activeFinalExam?.courseNameEn}
       finalExamDate={activeFinalExam?.examDate}
-      onSaveSettings={handleSaveScorePrintSettings}
+      onSaveSettings={isAdminUser ? handleSaveScorePrintSettings : undefined}
     />
   ) : null;
 
   const honorRollModal = isHonorRollOpen ? (
     <HonorRollPrintModal
       isOpen={isHonorRollOpen}
+      isAdmin={isAdminUser}
       onClose={() => setIsHonorRollOpen(false)}
       classes={displayClasses}
       allStudents={allStudents}
