@@ -3,6 +3,87 @@ export type ViewTab = WeekKey | 'monthly' | 'screenshot';
 export type ScreenshotScope = WeekKey | 'monthly';
 export type CompletionDropdownStatus = 'none' | 'partial' | 'done';
 
+export type BuiltinColumnKey =
+  | 'topic'
+  | 'homework'
+  | 'video'
+  | 'exam'
+  | 'task'
+  | 'absence'
+  | 'late'
+  | 'note'
+  | 'status';
+
+export const TRACKING_BUILTIN_COLUMNS: {
+  id: BuiltinColumnKey;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { id: 'topic', label: '១. រៀន Topic (≥១/សប្តាហ៍)', shortLabel: 'រៀន Topic' },
+  { id: 'homework', label: '២. កិច្ចការផ្ទះសិស្ស', shortLabel: 'កិច្ចការផ្ទះ' },
+  { id: 'video', label: '៣. ថតវីដេអូ Topic', shortLabel: 'ថតវីដេអូ' },
+  { id: 'exam', label: '៤. វិញ្ញាសាប្រឡង (សប្តាហ៍ទី ៤)', shortLabel: 'វិញ្ញាសាប្រឡង' },
+  { id: 'task', label: 'Task (កិច្ចការពិសេស)', shortLabel: 'Task ពិសេស' },
+  { id: 'absence', label: 'អវត្តមាន (ថ្ងៃគត់)', shortLabel: 'អវត្តមាន' },
+  { id: 'late', label: 'មកយឺត & នាទីយឺត', shortLabel: 'មកយឺត' },
+  { id: 'note', label: 'ចំណាំរួម', shortLabel: 'ចំណាំរួម' },
+  { id: 'status', label: 'ស្ថានភាព / អត្រាសម្រេច', shortLabel: 'ស្ថានភាព' },
+];
+
+export type CustomColumnType =
+  | 'checkbox'
+  | 'number'
+  | 'select'
+  | 'text'
+  | 'rating'
+  | 'date'
+  | 'link';
+
+export const CUSTOM_COLUMN_TYPE_META: {
+  type: CustomColumnType;
+  label: string;
+  desc: string;
+  badge: string;
+}[] = [
+  { type: 'checkbox', label: 'ធីកបញ្ជាក់', desc: 'រួចរាល់ / មិនទាន់', badge: 'ធីក' },
+  { type: 'number', label: 'ចំនួនលេខ', desc: 'បូកដកចំនួន ឬ ពិន្ទុ', badge: 'លេខ' },
+  { type: 'select', label: 'ជម្រើសប្រអប់', desc: 'Dropdown កំណត់ជម្រើស', badge: 'ជម្រើស' },
+  { type: 'text', label: 'អក្សរ / ចំណាំ', desc: 'សរសេរអត្ថបទខ្លី', badge: 'អក្សរ' },
+  { type: 'rating', label: 'វាយតម្លៃផ្កាយ', desc: 'កម្រិត ១ ដល់ ៥ ផ្កាយ', badge: 'ផ្កាយ' },
+  { type: 'date', label: 'កាលបរិច្ឆេទ', desc: 'ជ្រើសថ្ងៃខែឆ្នាំ', badge: 'ថ្ងៃខែ' },
+  { type: 'link', label: 'តំណភ្ជាប់ Link', desc: 'URL + ប៊ូតុងបើកមើល', badge: 'Link' },
+];
+
+export const CUSTOM_COLUMN_COLORS: string[] = [
+  '#0d9488',
+  '#2563eb',
+  '#7c3aed',
+  '#d97706',
+  '#e11d48',
+  '#059669',
+  '#475569',
+];
+
+export interface CustomTrackingColumn {
+  id: string;
+  label: string;
+  type: CustomColumnType;
+  unit?: string;
+  options?: string[];
+  color?: string;
+  /** Optional week filter (e.g. ['w1','w2']); undefined or empty means active every week */
+  weeks?: WeekKey[];
+  /** Include in weekly completion percentage / missing check */
+  requiredForCompletion?: boolean;
+  createdAt?: string;
+}
+
+export interface TrackingColumnTemplate {
+  customColumns: CustomTrackingColumn[];
+  hiddenColumnsByTab: Record<string, string[]>;
+  updatedAt?: string;
+}
+
 export interface ExamScheduleConfig {
   enabled?: boolean;
   prepareDate?: string;     // Deprecated manual override (legacy compat only; auto uses 20th)
@@ -57,6 +138,9 @@ export interface TeacherWeekEntry {
 
   // Col 8: ចំណាំ / មូលហេតុរួម
   note: string;
+
+  // Custom dynamic columns data: { [columnId]: value }
+  customValues?: Record<string, string | number | boolean>;
 }
 
 export interface MonthlyTrackingDoc {
@@ -66,6 +150,9 @@ export interface MonthlyTrackingDoc {
   hiddenTeacherIds?: string[];
   weekLabels?: Partial<Record<WeekKey, string>>;
   examSchedules?: Partial<Record<WeekKey, ExamScheduleConfig>>;
+  customColumns?: CustomTrackingColumn[];
+  hiddenColumnsByTab?: Record<string, string[]>;
+  hasColumnConfig?: boolean;
   records?: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>;
   updatedAt?: string;
 }
@@ -179,7 +266,185 @@ export const DEFAULT_ENTRY: TeacherWeekEntry = {
   lateCount: 0,
   lateMinutes: 0,
   note: '',
+  customValues: {},
 };
+
+/** Strip undefined values from custom column values so Firebase RTDB writes never throw. */
+export function sanitizeCustomValues(
+  raw?: unknown
+): Record<string, string | number | boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k) continue;
+    if (typeof v === 'string' || typeof v === 'boolean') {
+      out[k] = v;
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+const VALID_COL_TYPES = new Set<CustomColumnType>([
+  'checkbox',
+  'number',
+  'select',
+  'text',
+  'rating',
+  'date',
+  'link',
+]);
+const VALID_WEEK_KEYS = new Set<WeekKey>(['w1', 'w2', 'w3', 'w4', 'w5']);
+
+export function sanitizeCustomColumns(raw: unknown): CustomTrackingColumn[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const clean: CustomTrackingColumn[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = String(obj.id || '').trim();
+    const label = String(obj.label || '').trim();
+    const type = obj.type as CustomColumnType;
+    if (!id || !label || seen.has(id) || !VALID_COL_TYPES.has(type)) continue;
+    seen.add(id);
+
+    const col: CustomTrackingColumn = {
+      id,
+      label,
+      type,
+      color: typeof obj.color === 'string' && obj.color.trim() ? obj.color.trim() : '#0d9488',
+      requiredForCompletion: Boolean(obj.requiredForCompletion),
+    };
+    if (typeof obj.unit === 'string' && obj.unit.trim()) {
+      col.unit = obj.unit.trim();
+    }
+    if (Array.isArray(obj.options)) {
+      const opts = obj.options.map((o) => String(o || '').trim()).filter(Boolean);
+      if (opts.length > 0) col.options = Array.from(new Set(opts));
+    }
+    if (Array.isArray(obj.weeks)) {
+      const wks = obj.weeks.filter((w): w is WeekKey => VALID_WEEK_KEYS.has(w as WeekKey));
+      if (wks.length > 0 && wks.length < 5) col.weeks = wks;
+    }
+    if (typeof obj.createdAt === 'string' && obj.createdAt) {
+      col.createdAt = obj.createdAt;
+    }
+    clean.push(col);
+  }
+  return clean;
+}
+
+export function sanitizeHiddenColumnsByTab(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: Record<string, string[]> = {};
+  for (const [tabKey, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!tabKey || !Array.isArray(list)) continue;
+    const ids = Array.from(new Set(list.map((v) => String(v || '').trim()).filter(Boolean)));
+    if (ids.length > 0) clean[tabKey] = ids;
+  }
+  return clean;
+}
+
+export function isCustomColActiveInWeek(col: CustomTrackingColumn, weekKey: WeekKey): boolean {
+  if (!col.weeks || col.weeks.length === 0) return true;
+  return col.weeks.includes(weekKey);
+}
+
+export function isColumnHiddenForTab(
+  hiddenByTab: Record<string, string[]> | undefined,
+  tabKey: string,
+  colId: string
+): boolean {
+  if (!hiddenByTab) return false;
+  const list = hiddenByTab[tabKey] ?? hiddenByTab._default;
+  return Array.isArray(list) ? list.includes(colId) : false;
+}
+
+export function isCustomValueFilled(col: CustomTrackingColumn, rawVal: unknown): boolean {
+  if (col.type === 'checkbox') return Boolean(rawVal) === true;
+  if (col.type === 'number' || col.type === 'rating') {
+    return typeof rawVal === 'number' ? rawVal > 0 : Number(rawVal || 0) > 0;
+  }
+  return String(rawVal ?? '').trim().length > 0;
+}
+
+export function formatCustomValueSummary(col: CustomTrackingColumn, rawVal: unknown): string {
+  if (col.type === 'checkbox') {
+    return Boolean(rawVal) ? '✓ រួចរាល់' : '✕ មិនទាន់';
+  }
+  if (col.type === 'number') {
+    const num = Number(rawVal || 0);
+    const val = Number.isFinite(num) ? num : 0;
+    return col.unit ? `${val} ${col.unit}` : String(val);
+  }
+  if (col.type === 'rating') {
+    const stars = Math.max(0, Math.min(5, Math.round(Number(rawVal || 0))));
+    return stars > 0 ? `${'★'.repeat(stars)} (${stars}/5)` : '—';
+  }
+  if (col.type === 'date') {
+    const s = String(rawVal || '').trim();
+    return s ? formatIsoDateKh(s) : '—';
+  }
+  const str = String(rawVal ?? '').trim();
+  return str || '—';
+}
+
+export function buildCustomColumnMonthlySummary(
+  col: CustomTrackingColumn,
+  perWeek: Record<WeekKey, { entry: TeacherWeekEntry }>,
+  activeWeeks: { key: WeekKey; label: string; shortLabel: string }[]
+): {
+  applicableCount: number;
+  filledCount: number;
+  sum: number;
+  summaryText: string;
+  detailItems: { shortLabel: string; text: string }[];
+} {
+  const applicableWeeks = activeWeeks.filter((w) => isCustomColActiveInWeek(col, w.key));
+  let filledCount = 0;
+  let sum = 0;
+  const detailItems: { shortLabel: string; text: string }[] = [];
+
+  for (const w of applicableWeeks) {
+    const val = perWeek?.[w.key]?.entry?.customValues?.[col.id];
+    const filled = isCustomValueFilled(col, val);
+    if (filled) filledCount += 1;
+    if (col.type === 'number' || col.type === 'rating') {
+      const n = Number(val || 0);
+      if (Number.isFinite(n)) sum += n;
+    }
+    if (filled && (col.type === 'text' || col.type === 'select' || col.type === 'date' || col.type === 'link')) {
+      detailItems.push({ shortLabel: w.shortLabel, text: formatCustomValueSummary(col, val) });
+    }
+  }
+
+  let summaryText = '—';
+  if (applicableWeeks.length === 0) {
+    summaryText = '—';
+  } else if (col.type === 'checkbox') {
+    summaryText = `${filledCount}/${applicableWeeks.length} សប្តាហ៍`;
+  } else if (col.type === 'number') {
+    summaryText = col.unit ? `${sum} ${col.unit}` : String(sum);
+  } else if (col.type === 'rating') {
+    const avg = filledCount > 0 ? (sum / filledCount).toFixed(1) : '0';
+    summaryText = filledCount > 0 ? `★ ${avg}/5 (${filledCount})` : '—';
+  } else {
+    summaryText =
+      detailItems.length > 0
+        ? detailItems[detailItems.length - 1].text
+        : '—';
+  }
+
+  return {
+    applicableCount: applicableWeeks.length,
+    filledCount,
+    sum,
+    summaryText,
+    detailItems,
+  };
+}
 
 /** Parse non-negative whole integers cleanly (never allows 0.5). */
 export function toNonNegInt(val: unknown): number {
@@ -245,6 +510,7 @@ export function normalizeEntry(raw?: Partial<TeacherWeekEntry> | null): TeacherW
     lateCount: toNonNegInt(raw.lateCount),
     lateMinutes: toNonNegInt(raw.lateMinutes),
     note: String(raw.note || ''),
+    customValues: sanitizeCustomValues(raw.customValues),
   };
 }
 
@@ -511,7 +777,8 @@ export function hasTeacherSpecialTask(entry: TeacherWeekEntry): boolean {
 export function evaluateWeekEntry(
   entry: TeacherWeekEntry,
   weekExamCfg?: ExamScheduleConfig | null,
-  weekKey: WeekKey = 'w1'
+  weekKey: WeekKey = 'w1',
+  customColumns?: CustomTrackingColumn[]
 ): WeekEvaluation {
   const missingLabels: string[] = [];
   let earnedPoints = 0;
@@ -558,6 +825,19 @@ export function evaluateWeekEntry(
       earnedPoints += 1;
     } else {
       missingLabels.push('Task');
+    }
+  }
+
+  if (Array.isArray(customColumns)) {
+    for (const col of customColumns) {
+      if (!col.requiredForCompletion || !isCustomColActiveInWeek(col, weekKey)) continue;
+      totalPoints += 1;
+      const val = entry.customValues?.[col.id];
+      if (isCustomValueFilled(col, val)) {
+        earnedPoints += 1;
+      } else {
+        missingLabels.push(col.label);
+      }
     }
   }
 
@@ -682,7 +962,8 @@ export function buildMonthlyTeacherSummaries(
   teachers: any[],
   activeWeeks: { key: WeekKey; label: string; shortLabel: string }[],
   records: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>,
-  examSchedules: Partial<Record<WeekKey, ExamScheduleConfig>>
+  examSchedules: Partial<Record<WeekKey, ExamScheduleConfig>>,
+  customColumns?: CustomTrackingColumn[]
 ): TeacherMonthlySummary[] {
   return teachers.map((teacher) => {
     let totalTopics = 0;
@@ -713,7 +994,7 @@ export function buildMonthlyTeacherSummaries(
 
     for (const w of activeWeeks) {
       const e = normalizeEntry(records?.[teacher.id]?.[w.key]);
-      const ev = evaluateWeekEntry(e, examSchedules?.[w.key], w.key);
+      const ev = evaluateWeekEntry(e, examSchedules?.[w.key], w.key, customColumns);
       perWeek[w.key] = { entry: e, complete: ev.isComplete, status: ev };
 
       totalTopics += e.topicCount;
@@ -791,11 +1072,28 @@ export function buildGroupChatSummaryText(params: {
   teachers: any[];
   records: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>;
   monthlySummaries: TeacherMonthlySummary[];
+  customColumns?: CustomTrackingColumn[];
+  hiddenColumnsByTab?: Record<string, string[]>;
+  activeWeeks?: { key: WeekKey; label: string; shortLabel: string }[];
 }): string {
-  const { scope, monthDisplayKh, weekLabels, examSchedules, teachers, records, monthlySummaries } = params;
+  const {
+    scope,
+    monthDisplayKh,
+    weekLabels,
+    examSchedules,
+    teachers,
+    records,
+    monthlySummaries,
+    customColumns = [],
+    hiddenColumnsByTab,
+    activeWeeks = WEEK_META,
+  } = params;
   const lines: string[] = [];
 
   if (scope === 'monthly') {
+    const visibleCustomCols = customColumns.filter(
+      (c) => !isColumnHiddenForTab(hiddenColumnsByTab, 'monthly', c.id)
+    );
     lines.push(`របាយការណ៍បូកសរុបការងារគ្រូបង្រៀន — ${monthDisplayKh}`);
     lines.push(`━━━━━━━━━━━━━━━━━━━━`);
     monthlySummaries.forEach((s, idx) => {
@@ -816,9 +1114,16 @@ export function buildGroupChatSummaryText(params: {
         s.assignedTaskWeeks > 0
           ? ` | Task:${s.totalTaskCount}(✓${s.completedTaskWeeks}/${s.assignedTaskWeeks})`
           : '';
+      const customParts = visibleCustomCols
+        .map((col) => {
+          const sum = buildCustomColumnMonthlySummary(col, s.perWeek, activeWeeks);
+          return sum.summaryText !== '—' ? `${col.label}:${sum.summaryText}` : '';
+        })
+        .filter(Boolean);
+      const customLine = customParts.length > 0 ? `\n   • ${customParts.join(' | ')}` : '';
 
       lines.push(
-        `${idx + 1}. ${badge} ${s.teacher.fullName} (${s.completionPct}%)\n   • Topic:${s.totalTopics} | HW:${s.totalHomeworkCount}(${s.homeworkFullWeeks}✓/${s.homeworkPartialWeeks}◔) | វីដេអូ:${s.totalVideoCount}(${s.videoFullWeeks}✓/${s.videoPartialWeeks}◔)${examPart}${taskPart}\n   • ${absPart} | ${latePart}`
+        `${idx + 1}. ${badge} ${s.teacher.fullName} (${s.completionPct}%)\n   • Topic:${s.totalTopics} | HW:${s.totalHomeworkCount}(${s.homeworkFullWeeks}✓/${s.homeworkPartialWeeks}◔) | វីដេអូ:${s.totalVideoCount}(${s.videoFullWeeks}✓/${s.videoPartialWeeks}◔)${examPart}${taskPart}\n   • ${absPart} | ${latePart}${customLine}`
       );
     });
     return lines.join('\n');
@@ -828,6 +1133,11 @@ export function buildGroupChatSummaryText(params: {
   const dateTag = weekLabels[scope] ? ` (${weekLabels[scope]})` : '';
   const examCfg = examSchedules?.[scope];
   const scopeHasExam = isExamWeek(scope);
+  const visibleWeekCustomCols = customColumns.filter(
+    (c) =>
+      isCustomColActiveInWeek(c, scope) &&
+      !isColumnHiddenForTab(hiddenColumnsByTab, scope, c.id)
+  );
 
   lines.push(`របាយការណ៍តាមដានការងារគ្រូ — ${wMeta.label}${dateTag} • ${monthDisplayKh}`);
   if (scopeHasExam && hasExamConfigActive(examCfg)) {
@@ -839,7 +1149,7 @@ export function buildGroupChatSummaryText(params: {
 
   teachers.forEach((t, idx) => {
     const e = normalizeEntry(records?.[t.id]?.[scope]);
-    const ev = evaluateWeekEntry(e, examCfg, scope);
+    const ev = evaluateWeekEntry(e, examCfg, scope, customColumns);
     const tStr = e.topicDone ? `✓(${e.topicCount})` : '✕';
     const hwIcon = e.homeworkStatus === 'done' ? '✓' : e.homeworkStatus === 'partial' ? '◔' : '✕';
     const hwStr = `${hwIcon}(${e.homeworkCount})`;
@@ -853,9 +1163,16 @@ export function buildGroupChatSummaryText(params: {
         : 'អវត្តមាន:0';
     const lateStr =
       e.lateCount > 0 || e.lateMinutes > 0 ? `យឺត:${e.lateCount}ដង(${e.lateMinutes}ន)` : 'យឺត:0';
+    const customPart = visibleWeekCustomCols
+      .map((col) => {
+        const val = e.customValues?.[col.id];
+        return `${col.label}:${formatCustomValueSummary(col, val)}`;
+      })
+      .join(' | ');
+    const customSuffix = customPart ? ` | ${customPart}` : '';
 
     lines.push(
-      `${idx + 1}. ${ev.isComplete ? '[គ្រប់]' : '[ខ្វះ]'} ${t.fullName} — Topic:${tStr} | HW:${hwStr} | វីដេអូ:${vStr}${exStr}${tkStr} | ${absStr} | ${lateStr}`
+      `${idx + 1}. ${ev.isComplete ? '[គ្រប់]' : '[ខ្វះ]'} ${t.fullName} — Topic:${tStr} | HW:${hwStr} | វីដេអូ:${vStr}${exStr}${tkStr} | ${absStr} | ${lateStr}${customSuffix}`
     );
   });
 
@@ -871,6 +1188,8 @@ export async function exportTrackingExcel(params: {
   teachers: any[];
   records: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>;
   monthlySummaries: TeacherMonthlySummary[];
+  customColumns?: CustomTrackingColumn[];
+  hiddenColumnsByTab?: Record<string, string[]>;
 }) {
   const {
     monthKey,
@@ -881,10 +1200,15 @@ export async function exportTrackingExcel(params: {
     teachers,
     records,
     monthlySummaries,
+    customColumns = [],
+    hiddenColumnsByTab,
   } = params;
 
   const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
+  const visibleMonthlyCustomCols = customColumns.filter(
+    (c) => !isColumnHiddenForTab(hiddenColumnsByTab, 'monthly', c.id)
+  );
 
   const summaryHeader = [
     'ល.រ',
@@ -905,6 +1229,7 @@ export async function exportTrackingExcel(params: {
     'អវត្តមានសរុប (ថ្ងៃ)',
     'មកយឺតសរុប (ដង)',
     'នាទីយឺតសរុប (នាទី)',
+    ...visibleMonthlyCustomCols.map((c) => c.label),
     'អត្រាសម្រេច (%)',
   ];
 
@@ -929,6 +1254,9 @@ export async function exportTrackingExcel(params: {
     s.totalAbsenceDays,
     s.lateCount,
     s.lateMinutes,
+    ...visibleMonthlyCustomCols.map((c) =>
+      buildCustomColumnMonthlySummary(c, s.perWeek, activeWeeks).summaryText
+    ),
     `${s.completionPct}%`,
   ]);
 
@@ -943,6 +1271,11 @@ export async function exportTrackingExcel(params: {
   for (const w of activeWeeks) {
     const includeExam = isExamWeek(w.key);
     const examCfg = examSchedules?.[w.key];
+    const visibleWeekCustomCols = customColumns.filter(
+      (c) =>
+        isCustomColActiveInWeek(c, w.key) &&
+        !isColumnHiddenForTab(hiddenColumnsByTab, w.key, c.id)
+    );
     const examScheduleRow =
       includeExam && hasExamConfigActive(examCfg)
         ? [
@@ -981,12 +1314,13 @@ export async function exportTrackingExcel(params: {
       'មកយឺត (ដង)',
       'នាទីយឺត (នាទី)',
       'ចំណាំផ្សេងៗ',
+      ...visibleWeekCustomCols.map((c) => c.label),
       'ស្ថានភាពសប្តាហ៍',
     ];
 
     const wRows = teachers.map((t, idx) => {
       const e = normalizeEntry(records?.[t.id]?.[w.key]);
-      const ev = evaluateWeekEntry(e, examCfg, w.key);
+      const ev = evaluateWeekEntry(e, examCfg, w.key, customColumns);
       return [
         idx + 1,
         t.teacherId || '',
@@ -1018,6 +1352,9 @@ export async function exportTrackingExcel(params: {
         e.lateCount,
         e.lateMinutes,
         e.note,
+        ...visibleWeekCustomCols.map((c) =>
+          formatCustomValueSummary(c, e.customValues?.[c.id])
+        ),
         ev.isComplete ? 'គ្រប់លក្ខខណ្ឌ' : `ខ្វះ (${ev.missingLabels.join(', ')})`,
       ];
     });

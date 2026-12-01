@@ -1,6 +1,8 @@
 "use client";
 import React from 'react';
 import {
+  BuiltinColumnKey,
+  CustomTrackingColumn,
   EXAM_STAGES,
   EXAM_WEEK_KEY,
   ExamScheduleConfig,
@@ -11,10 +13,15 @@ import {
   VIDEO_STATUS_LABELS,
   WEEK_META,
   WeekKey,
+  buildCustomColumnMonthlySummary,
   evaluateWeekEntry,
+  formatCustomValueSummary,
   formatIsoDateKh,
   getStatusBadgePalette,
   hasExamConfigActive,
+  isColumnHiddenForTab,
+  isCustomColActiveInWeek,
+  isCustomValueFilled,
   isExamWeek,
   normalizeEntry,
 } from './trackingModel';
@@ -114,6 +121,8 @@ export default function ScreenshotReportBoard({
   teachers,
   records,
   monthlySummaries,
+  customColumns = [],
+  hiddenColumnsByTab,
 }: {
   isFullModal?: boolean;
   lightMode?: boolean;
@@ -126,6 +135,8 @@ export default function ScreenshotReportBoard({
   teachers: any[];
   records: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>;
   monthlySummaries: TeacherMonthlySummary[];
+  customColumns?: CustomTrackingColumn[];
+  hiddenColumnsByTab?: Record<string, string[]>;
 }) {
   const light = lightMode;
   const cardBg = light ? '#ffffff' : '#0f172a';
@@ -138,7 +149,14 @@ export default function ScreenshotReportBoard({
     : 'linear-gradient(135deg, #115e59 0%, #1e3a8a 100%)';
 
   const isMonthlyScope = scope === 'monthly';
-  const showExamColumn = isMonthlyScope || isExamWeek(scope);
+  const showCol = (colId: BuiltinColumnKey) =>
+    !isColumnHiddenForTab(hiddenColumnsByTab, scope, colId);
+  const visibleCustomCols = customColumns.filter(
+    (c) =>
+      (isMonthlyScope || isCustomColActiveInWeek(c, scope)) &&
+      !isColumnHiddenForTab(hiddenColumnsByTab, scope, c.id)
+  );
+  const showExamColumn = (isMonthlyScope || isExamWeek(scope)) && showCol('exam');
   const currentWeekMeta = !isMonthlyScope
     ? WEEK_META.find((w) => w.key === scope)!
     : null;
@@ -171,7 +189,7 @@ export default function ScreenshotReportBoard({
   } else {
     for (const t of teachers) {
       const e = normalizeEntry(records?.[t.id]?.[scope]);
-      const ev = evaluateWeekEntry(e, currentExamCfg, scope);
+      const ev = evaluateWeekEntry(e, currentExamCfg, scope, customColumns);
       if (ev.isComplete) scopeCompleteCount += 1;
       scopeTopicsTotal += e.topicCount;
       scopeAbsenceTotal += e.permissionDays + e.absentDays;
@@ -179,6 +197,19 @@ export default function ScreenshotReportBoard({
       scopeLateMinTotal += e.lateMinutes;
     }
   }
+
+  const totalBoardCols =
+    2 +
+    (isMonthlyScope ? 1 : 0) +
+    (showCol('topic') ? 1 : 0) +
+    (showCol('homework') ? 1 : 0) +
+    (showCol('video') ? 1 : 0) +
+    (showExamColumn ? 1 : 0) +
+    (showCol('task') ? 1 : 0) +
+    (showCol('absence') ? 1 : 0) +
+    (showCol('late') ? 1 : 0) +
+    visibleCustomCols.length +
+    (showCol('status') ? 1 : 0);
 
   const todayStr = new Intl.DateTimeFormat('en-GB', {
     day: '2-digit',
@@ -343,25 +374,51 @@ export default function ScreenshotReportBoard({
               {isMonthlyScope && (
                 <th style={{ padding: '0.6rem 0.45rem', textAlign: 'center' }}>សប្តាហ៍</th>
               )}
-              <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>រៀន Topic</th>
-              <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>កិច្ចការផ្ទះ</th>
-              <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>ថតវីដេអូ</th>
+              {showCol('topic') && (
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>រៀន Topic</th>
+              )}
+              {showCol('homework') && (
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>កិច្ចការផ្ទះ</th>
+              )}
+              {showCol('video') && (
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>ថតវីដេអូ</th>
+              )}
               {showExamColumn && (
                 <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
                   {isMonthlyScope ? 'វិញ្ញាសា (S4)' : 'វិញ្ញាសាប្រឡង'}
                 </th>
               )}
-              <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>Task / ថ្នាក់ពិសេស</th>
-              <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>អវត្តមាន</th>
-              <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>មកយឺត</th>
-              <th style={{ padding: '0.6rem 0.65rem', textAlign: 'center' }}>លទ្ធផល</th>
+              {showCol('task') && (
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>Task / ថ្នាក់ពិសេស</th>
+              )}
+              {showCol('absence') && (
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>អវត្តមាន</th>
+              )}
+              {showCol('late') && (
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>មកយឺត</th>
+              )}
+              {visibleCustomCols.map((col) => (
+                <th
+                  key={col.id}
+                  style={{
+                    padding: '0.6rem 0.5rem',
+                    textAlign: 'center',
+                    color: col.color || undefined,
+                  }}
+                >
+                  {col.label}
+                </th>
+              ))}
+              {showCol('status') && (
+                <th style={{ padding: '0.6rem 0.65rem', textAlign: 'center' }}>លទ្ធផល</th>
+              )}
             </tr>
           </thead>
           <tbody>
             {teachers.length === 0 ? (
               <tr>
                 <td
-                  colSpan={isMonthlyScope ? 11 : showExamColumn ? 10 : 9}
+                  colSpan={Math.max(1, totalBoardCols)}
                   style={{ padding: '2rem', textAlign: 'center', color: textSub }}
                 >
                   មិនមានទិន្នន័យគ្រូបង្រៀនទេ
@@ -432,6 +489,7 @@ export default function ScreenshotReportBoard({
                         })}
                       </div>
                     </td>
+                    {showCol('topic') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       <span
                         style={{
@@ -460,6 +518,8 @@ export default function ScreenshotReportBoard({
                         />
                       )}
                     </td>
+                    )}
+                    {showCol('homework') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       <div style={{ fontWeight: 700, color: s.homeworkFullWeeks >= s.weeksCount ? '#059669' : '#d97706' }}>
                         {s.totalHomeworkCount} ដង
@@ -478,6 +538,8 @@ export default function ScreenshotReportBoard({
                         />
                       )}
                     </td>
+                    )}
+                    {showCol('video') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       <div style={{ fontWeight: 700, color: s.videoFullWeeks >= s.weeksCount ? '#059669' : '#d97706' }}>
                         {s.totalVideoCount} វីដេអូ
@@ -496,6 +558,8 @@ export default function ScreenshotReportBoard({
                         />
                       )}
                     </td>
+                    )}
+                    {showExamColumn && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {s.examActiveWeeks === 0 ? (
                         <span style={{ color: textSub, fontSize: '0.74rem' }}>—</span>
@@ -530,6 +594,8 @@ export default function ScreenshotReportBoard({
                         </div>
                       )}
                     </td>
+                    )}
+                    {showCol('task') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {s.assignedTaskWeeks === 0 ? (
                         <span style={{ color: textSub, fontSize: '0.74rem' }}>—</span>
@@ -565,6 +631,8 @@ export default function ScreenshotReportBoard({
                         </div>
                       )}
                     </td>
+                    )}
+                    {showCol('absence') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {s.totalAbsenceDays === 0 ? (
                         <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.74rem' }}>0</span>
@@ -601,6 +669,8 @@ export default function ScreenshotReportBoard({
                         </div>
                       )}
                     </td>
+                    )}
+                    {showCol('late') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {s.lateCount === 0 && s.lateMinutes === 0 ? (
                         <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.74rem' }}>0</span>
@@ -619,6 +689,47 @@ export default function ScreenshotReportBoard({
                         </span>
                       )}
                     </td>
+                    )}
+                    {visibleCustomCols.map((col) => {
+                      const summary = buildCustomColumnMonthlySummary(col, s.perWeek, activeWeeks);
+                      const accent = col.color || '#0d9488';
+                      return (
+                        <td key={col.id} style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
+                          {summary.detailItems.length > 0 && (col.type === 'text' || col.type === 'select') ? (
+                            showDetails ? (
+                              <MonthlyNotesList
+                                light={light}
+                                textSub={textSub}
+                                items={summary.detailItems}
+                              />
+                            ) : (
+                              <span style={{ fontWeight: 700, fontSize: '0.73rem', color: accent }}>
+                                {summary.summaryText}
+                              </span>
+                            )
+                          ) : (
+                            <span
+                              style={{
+                                padding: '0.16rem 0.45rem',
+                                borderRadius: '999px',
+                                fontWeight: 700,
+                                fontSize: '0.72rem',
+                                background:
+                                  summary.filledCount > 0 || summary.sum > 0
+                                    ? `color-mix(in srgb, ${accent} 14%, transparent)`
+                                    : 'transparent',
+                                color:
+                                  summary.filledCount > 0 || summary.sum > 0 ? accent : textSub,
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {summary.summaryText}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    {showCol('status') && (
                     <td style={{ padding: '0.52rem 0.65rem', textAlign: 'center' }}>
                       <span
                         style={{
@@ -640,13 +751,14 @@ export default function ScreenshotReportBoard({
                         </span>
                       </span>
                     </td>
+                    )}
                   </tr>
                 );
               })
             ) : (
               teachers.map((teacher, idx) => {
                 const e = normalizeEntry(records?.[teacher.id]?.[scope]);
-                const ev = evaluateWeekEntry(e, currentExamCfg, scope);
+                const ev = evaluateWeekEntry(e, currentExamCfg, scope, customColumns);
                 const hwPal = getStatusBadgePalette(e.homeworkStatus);
                 const vPal = getStatusBadgePalette(e.videoStatus);
 
@@ -677,6 +789,7 @@ export default function ScreenshotReportBoard({
                     </td>
 
                     {/* Topic */}
+                    {showCol('topic') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       <div>
                         {e.topicDone && e.topicCount >= 1 ? (
@@ -721,8 +834,10 @@ export default function ScreenshotReportBoard({
                         )}
                       </div>
                     </td>
+                    )}
 
                     {/* Homework */}
+                    {showCol('homework') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       <span
                         style={{
@@ -748,8 +863,10 @@ export default function ScreenshotReportBoard({
                         <WrappedDetailBox text={e.homeworkNote} light={light} textSub={textSub} />
                       )}
                     </td>
+                    )}
 
                     {/* Video */}
+                    {showCol('video') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       <span
                         style={{
@@ -775,6 +892,7 @@ export default function ScreenshotReportBoard({
                         <WrappedDetailBox text={e.videoNote} light={light} textSub={textSub} />
                       )}
                     </td>
+                    )}
 
                     {/* Exam Papers (3 stages - Week 4 only) */}
                     {showExamColumn && (
@@ -818,6 +936,7 @@ export default function ScreenshotReportBoard({
                     )}
 
                     {/* Special Task */}
+                    {showCol('task') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {!ev.taskAssigned ? (
                         <span style={{ color: textSub, fontSize: '0.74rem' }}>—</span>
@@ -851,8 +970,10 @@ export default function ScreenshotReportBoard({
                         </div>
                       )}
                     </td>
+                    )}
 
                     {/* Absences */}
+                    {showCol('absence') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {e.permissionDays === 0 && e.absentDays === 0 ? (
                         <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.74rem' }}>0</span>
@@ -889,8 +1010,10 @@ export default function ScreenshotReportBoard({
                         </div>
                       )}
                     </td>
+                    )}
 
                     {/* Late */}
+                    {showCol('late') && (
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                       {e.lateCount === 0 && e.lateMinutes === 0 ? (
                         <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.74rem' }}>0</span>
@@ -910,8 +1033,53 @@ export default function ScreenshotReportBoard({
                         </span>
                       )}
                     </td>
+                    )}
+
+                    {/* Dynamic Custom Columns */}
+                    {visibleCustomCols.map((col) => {
+                      const rawVal = e.customValues?.[col.id];
+                      const filled = isCustomValueFilled(col, rawVal);
+                      const accent = col.color || '#0d9488';
+                      return (
+                        <td key={col.id} style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
+                          {col.type === 'text' || col.type === 'link' ? (
+                            showDetails ? (
+                              <WrappedDetailBox
+                                text={formatCustomValueSummary(col, rawVal)}
+                                light={light}
+                                textSub={textSub}
+                              />
+                            ) : (
+                              <span style={{ fontSize: '0.73rem', fontWeight: 700, color: filled ? accent : textSub }}>
+                                {formatCustomValueSummary(col, rawVal)}
+                              </span>
+                            )
+                          ) : (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.2rem',
+                                padding: '0.16rem 0.48rem',
+                                borderRadius: '999px',
+                                fontWeight: 700,
+                                fontSize: '0.72rem',
+                                background: filled
+                                  ? `color-mix(in srgb, ${accent} 15%, transparent)`
+                                  : 'rgba(148, 163, 184, 0.12)',
+                                color: filled ? accent : textSub,
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {formatCustomValueSummary(col, rawVal)}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
 
                     {/* Overall Result */}
+                    {showCol('status') && (
                     <td style={{ padding: '0.52rem 0.65rem', textAlign: 'center' }}>
                       <span
                         style={{
@@ -939,10 +1107,11 @@ export default function ScreenshotReportBoard({
                             : `ខ្វះ ${ev.missingLabels.length}`}
                         </span>
                       </span>
-                      {showDetails && (
+                      {showDetails && showCol('note') && (
                         <WrappedDetailBox text={e.note} light={light} textSub={textSub} />
                       )}
                     </td>
+                    )}
                   </tr>
                 );
               })

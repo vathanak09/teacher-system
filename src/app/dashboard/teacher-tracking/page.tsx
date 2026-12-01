@@ -4,10 +4,15 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { patchTeacherTrackingMonth, settingsService, teacherService, teacherTrackingService } from '@/services/db';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
+import MultiSortDropdown from '@/components/MultiSortDropdown';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import SearchClearButton from '@/components/SearchClearButton';
+import { sortListByRules, usePersistedSortRules } from '@/utils/multiSort';
 import {
+  BuiltinColumnKey,
   CompletionDropdownStatus,
+  CustomTrackingColumn,
   EXAM_WEEK_KEY,
   ExamScheduleConfig,
   HOMEWORK_STATUS_LABELS,
@@ -15,6 +20,7 @@ import {
   MonthlyTrackingDoc,
   ScreenshotScope,
   TeacherWeekEntry,
+  TrackingColumnTemplate,
   VIDEO_STATUS_LABELS,
   ViewTab,
   WEEK_META,
@@ -29,8 +35,13 @@ import {
   formatMinutesLabel,
   hasAnyExamScheduleDate,
   hasExamConfigActive,
+  isColumnHiddenForTab,
+  isCustomColActiveInWeek,
   isExamWeek,
   normalizeEntry,
+  sanitizeCustomColumns,
+  sanitizeCustomValues,
+  sanitizeHiddenColumnsByTab,
   toNonNegInt,
 } from '@/components/teacher-tracking/trackingModel';
 import {
@@ -41,11 +52,39 @@ import {
   StatusCountNoteCell,
   TeacherAvatar,
 } from '@/components/teacher-tracking/TrackingControls';
+import {
+  ColumnVisibilityPopover,
+  CustomColumnEditorModal,
+} from '@/components/teacher-tracking/ColumnManagerModal';
+import {
+  CustomColumnCell,
+  CustomColumnMonthlyCell,
+} from '@/components/teacher-tracking/CustomColumnCell';
 import ScreenshotReportBoard from '@/components/teacher-tracking/ScreenshotReportBoard';
 import ExamNoticeModal from '@/components/teacher-tracking/ExamNoticeModal';
 
+const TRACKING_TEMPLATE_LS_KEY = 'bsis_teacher_tracking_template_v1';
+
+function readLocalTrackingTemplate(): TrackingColumnTemplate {
+  if (typeof window === 'undefined') {
+    return { customColumns: [], hiddenColumnsByTab: {} };
+  }
+  try {
+    const raw = localStorage.getItem(TRACKING_TEMPLATE_LS_KEY);
+    if (!raw) return { customColumns: [], hiddenColumnsByTab: {} };
+    const parsed = JSON.parse(raw);
+    return {
+      customColumns: sanitizeCustomColumns(parsed?.customColumns),
+      hiddenColumnsByTab: sanitizeHiddenColumnsByTab(parsed?.hiddenColumnsByTab),
+    };
+  } catch {
+    return { customColumns: [], hiddenColumnsByTab: {} };
+  }
+}
+
 export default function TeacherTrackingPage() {
   const router = useRouter();
+  const confirmDialog = useConfirm();
   const [mounted, setMounted] = useState(false);
   const [role, setRole] = useState('');
 
@@ -72,14 +111,31 @@ export default function TeacherTrackingPage() {
   const [showInactiveTeachers, setShowInactiveTeachers] = useState(false);
   const [hiddenTeacherIds, setHiddenTeacherIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete' | 'issue'>('all');
+  const [sortRules, setSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_teacher_tracking_v1',
+    ['teacherId', 'fullName', 'subject', 'completionPct', 'absences', 'lateCount'],
+    []
+  );
 
   // Tracking Document State for current month
   const [enableWeek5, setEnableWeek5] = useState(defaultHasWeek5);
   const [weekLabels, setWeekLabels] = useState<Partial<Record<WeekKey, string>>>({});
   const [examSchedules, setExamSchedules] = useState<Partial<Record<WeekKey, ExamScheduleConfig>>>({});
+  const [customColumns, setCustomColumns] = useState<CustomTrackingColumn[]>([]);
+  const [hiddenColumnsByTab, setHiddenColumnsByTab] = useState<Record<string, string[]>>({});
+  const [hasColumnConfig, setHasColumnConfig] = useState(false);
   const [records, setRecords] = useState<Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>>({});
   const [isLoadingDoc, setIsLoadingDoc] = useState(true);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+
+  // Column Builder & Bulk Actions Modals/Popovers
+  const [isColEditorOpen, setIsColEditorOpen] = useState(false);
+  const [editingCustomCol, setEditingCustomCol] = useState<CustomTrackingColumn | null>(null);
+  const [isBulkMenuOpen, setIsBulkMenuOpen] = useState(false);
+  const bulkMenuRef = useRef<HTMLDivElement | null>(null);
+  const templateRef = useRef<TrackingColumnTemplate>(readLocalTrackingTemplate());
+  const monthHasColConfigRef = useRef(false);
 
   // Navigation Tabs, Screenshot Modal & Exam Notice Letter Modal
   const [activeTab, setActiveTab] = useState<ViewTab>('w1');
@@ -101,7 +157,15 @@ export default function TeacherTrackingPage() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightRef = useRef(false);
   const dirtyMetaFieldsRef = useRef<
-    Set<'enableWeek5' | 'hiddenTeacherIds' | 'weekLabels' | 'examSchedules'>
+    Set<
+      | 'enableWeek5'
+      | 'hiddenTeacherIds'
+      | 'weekLabels'
+      | 'examSchedules'
+      | 'customColumns'
+      | 'hiddenColumnsByTab'
+      | 'hasColumnConfig'
+    >
   >(new Set());
   const dirtyRecordPathsRef = useRef<Set<string>>(new Set());
   const latestPayloadRef = useRef<{
@@ -110,6 +174,9 @@ export default function TeacherTrackingPage() {
     hiddenTeacherIds: string[];
     weekLabels: Partial<Record<WeekKey, string>>;
     examSchedules: Partial<Record<WeekKey, ExamScheduleConfig>>;
+    customColumns: CustomTrackingColumn[];
+    hiddenColumnsByTab: Record<string, string[]>;
+    hasColumnConfig: boolean;
     records: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>;
   }>({
     month: monthKey,
@@ -117,6 +184,9 @@ export default function TeacherTrackingPage() {
     hiddenTeacherIds: [],
     weekLabels: {},
     examSchedules: {},
+    customColumns: [],
+    hiddenColumnsByTab: {},
+    hasColumnConfig: false,
     records: {},
   });
 
@@ -149,11 +219,47 @@ export default function TeacherTrackingPage() {
       }
     });
 
+    const unsubTemplate = teacherTrackingService.subscribeOne('_template', (tplDoc: any) => {
+      if (!tplDoc) return;
+      const tpl: TrackingColumnTemplate = {
+        customColumns: sanitizeCustomColumns(tplDoc.customColumns),
+        hiddenColumnsByTab: sanitizeHiddenColumnsByTab(tplDoc.hiddenColumnsByTab),
+      };
+      templateRef.current = tpl;
+      try {
+        localStorage.setItem(TRACKING_TEMPLATE_LS_KEY, JSON.stringify(tpl));
+      } catch {
+        // ignore storage errors
+      }
+      if (!monthHasColConfigRef.current) {
+        setCustomColumns(tpl.customColumns);
+        setHiddenColumnsByTab(tpl.hiddenColumnsByTab);
+        latestPayloadRef.current = {
+          ...latestPayloadRef.current,
+          customColumns: tpl.customColumns,
+          hiddenColumnsByTab: tpl.hiddenColumnsByTab,
+        };
+      }
+    });
+
     return () => {
       unsubTeachers();
       unsubSettings();
+      unsubTemplate();
     };
   }, [router]);
+
+  // Close Bulk Action dropdown on outside click
+  useEffect(() => {
+    if (!isBulkMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (bulkMenuRef.current && !bulkMenuRef.current.contains(e.target as Node)) {
+        setIsBulkMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [isBulkMenuOpen]);
 
   // Subscribe to selected month's RTDB tracking doc
   useEffect(() => {
@@ -182,6 +288,8 @@ export default function TeacherTrackingPage() {
         storedHiddenFallback = [];
       }
 
+      const fallbackTpl = templateRef.current;
+
       if (doc) {
         const hasAnyW5Data =
           Boolean(doc.examSchedules?.w5 && hasExamConfigActive(doc.examSchedules.w5)) ||
@@ -194,11 +302,25 @@ export default function TeacherTrackingPage() {
         const nextLabels = doc.weekLabels || {};
         const nextExams = doc.examSchedules || {};
         const nextRecords = doc.records || {};
+        const docHasConfig =
+          Boolean(doc.hasColumnConfig) ||
+          (Array.isArray(doc.customColumns) && doc.customColumns.length > 0) ||
+          Boolean(doc.hiddenColumnsByTab && Object.keys(doc.hiddenColumnsByTab).length > 0);
+        const nextCustomCols = docHasConfig
+          ? sanitizeCustomColumns(doc.customColumns)
+          : fallbackTpl.customColumns;
+        const nextHiddenColsByTab = docHasConfig
+          ? sanitizeHiddenColumnsByTab(doc.hiddenColumnsByTab)
+          : fallbackTpl.hiddenColumnsByTab;
 
+        monthHasColConfigRef.current = docHasConfig;
+        setHasColumnConfig(docHasConfig);
         setEnableWeek5(nextW5);
         setHiddenTeacherIds(nextHidden);
         setWeekLabels(nextLabels);
         setExamSchedules(nextExams);
+        setCustomColumns(nextCustomCols);
+        setHiddenColumnsByTab(nextHiddenColsByTab);
         setRecords(nextRecords);
         latestPayloadRef.current = {
           month: monthKey,
@@ -206,13 +328,20 @@ export default function TeacherTrackingPage() {
           hiddenTeacherIds: nextHidden,
           weekLabels: nextLabels,
           examSchedules: nextExams,
+          customColumns: nextCustomCols,
+          hiddenColumnsByTab: nextHiddenColsByTab,
+          hasColumnConfig: docHasConfig,
           records: nextRecords,
         };
       } else {
+        monthHasColConfigRef.current = false;
+        setHasColumnConfig(false);
         setEnableWeek5(defaultHasWeek5);
         setHiddenTeacherIds(storedHiddenFallback);
         setWeekLabels({});
         setExamSchedules({});
+        setCustomColumns(fallbackTpl.customColumns);
+        setHiddenColumnsByTab(fallbackTpl.hiddenColumnsByTab);
         setRecords({});
         latestPayloadRef.current = {
           month: monthKey,
@@ -220,6 +349,9 @@ export default function TeacherTrackingPage() {
           hiddenTeacherIds: storedHiddenFallback,
           weekLabels: {},
           examSchedules: {},
+          customColumns: fallbackTpl.customColumns,
+          hiddenColumnsByTab: fallbackTpl.hiddenColumnsByTab,
+          hasColumnConfig: false,
           records: {},
         };
       }
@@ -271,6 +403,11 @@ export default function TeacherTrackingPage() {
       else if (metaKey === 'hiddenTeacherIds') updatesMap.hiddenTeacherIds = payload.hiddenTeacherIds;
       else if (metaKey === 'weekLabels') updatesMap.weekLabels = payload.weekLabels;
       else if (metaKey === 'examSchedules') updatesMap.examSchedules = payload.examSchedules;
+      else if (metaKey === 'customColumns')
+        updatesMap.customColumns = sanitizeCustomColumns(payload.customColumns);
+      else if (metaKey === 'hiddenColumnsByTab')
+        updatesMap.hiddenColumnsByTab = sanitizeHiddenColumnsByTab(payload.hiddenColumnsByTab);
+      else if (metaKey === 'hasColumnConfig') updatesMap.hasColumnConfig = payload.hasColumnConfig;
     }
 
     for (const pathKey of recordPathsToSave) {
@@ -282,7 +419,12 @@ export default function TeacherTrackingPage() {
       if (!entry) continue;
       const cleanEntry: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(entry)) {
-        if (v !== undefined) cleanEntry[k] = v;
+        if (k === 'customValues') {
+          const cleanCv = sanitizeCustomValues(v);
+          cleanEntry.customValues = cleanCv;
+        } else if (v !== undefined) {
+          cleanEntry[k] = v;
+        }
       }
       updatesMap[`records/${tid}/${wk}`] = cleanEntry;
     }
@@ -329,6 +471,9 @@ export default function TeacherTrackingPage() {
         hiddenTeacherIds: string[];
         weekLabels: Partial<Record<WeekKey, string>>;
         examSchedules: Partial<Record<WeekKey, ExamScheduleConfig>>;
+        customColumns: CustomTrackingColumn[];
+        hiddenColumnsByTab: Record<string, string[]>;
+        hasColumnConfig: boolean;
         records: Record<string, Partial<Record<WeekKey, Partial<TeacherWeekEntry>>>>;
       }>,
       immediate = false
@@ -337,6 +482,15 @@ export default function TeacherTrackingPage() {
       if ('hiddenTeacherIds' in patch) dirtyMetaFieldsRef.current.add('hiddenTeacherIds');
       if ('weekLabels' in patch) dirtyMetaFieldsRef.current.add('weekLabels');
       if ('examSchedules' in patch) dirtyMetaFieldsRef.current.add('examSchedules');
+      if ('customColumns' in patch) dirtyMetaFieldsRef.current.add('customColumns');
+      if ('hiddenColumnsByTab' in patch) dirtyMetaFieldsRef.current.add('hiddenColumnsByTab');
+      if ('hasColumnConfig' in patch) dirtyMetaFieldsRef.current.add('hasColumnConfig');
+
+      // Also persist template changes on column layout when modified explicitly
+      if ('hasColumnConfig' in patch && patch.hasColumnConfig) {
+        monthHasColConfigRef.current = true;
+        setHasColumnConfig(true);
+      }
 
       latestPayloadRef.current = {
         ...latestPayloadRef.current,
@@ -474,9 +628,390 @@ export default function TeacherTrackingPage() {
     });
   };
 
+  const isWeekTab = activeTab !== 'monthly' && activeTab !== 'screenshot';
+  const currentWeekKey: WeekKey = isWeekTab ? activeTab : 'w1';
+
+  const persistTemplateMeta = useCallback(
+    (nextCols: CustomTrackingColumn[], nextHiddenByTab: Record<string, string[]>) => {
+      const cleanCols = sanitizeCustomColumns(nextCols);
+      const cleanHidden = sanitizeHiddenColumnsByTab(nextHiddenByTab);
+      templateRef.current = { customColumns: cleanCols, hiddenColumnsByTab: cleanHidden };
+      try {
+        localStorage.setItem(
+          TRACKING_TEMPLATE_LS_KEY,
+          JSON.stringify({ customColumns: cleanCols, hiddenColumnsByTab: cleanHidden })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      void patchTeacherTrackingMonth('_template', {
+        customColumns: cleanCols,
+        hiddenColumnsByTab: cleanHidden,
+      }).catch((err) => {
+        console.error('Failed saving tracking template:', err);
+      });
+    },
+    []
+  );
+
+  const updateCustomCellValue = useCallback(
+    (
+      teacherId: string,
+      week: WeekKey,
+      colId: string,
+      nextVal: string | number | boolean,
+      immediate = false
+    ) => {
+      updateTeacherWeek(
+        teacherId,
+        week,
+        (prev) => ({
+          ...prev,
+          customValues: {
+            ...(prev.customValues || {}),
+            [colId]: nextVal,
+          },
+        }),
+        immediate
+      );
+    },
+    [updateTeacherWeek]
+  );
+
+  const handleToggleColumnVisibility = useCallback(
+    (colId: string, scope: 'thisTab' | 'allTabs') => {
+      setHiddenColumnsByTab((prev) => {
+        const next: Record<string, string[]> = { ...prev };
+        const tabKey = activeTab === 'screenshot' ? screenshotScope : activeTab;
+
+        if (scope === 'thisTab') {
+          const curList = prev[tabKey] ?? prev._default ?? [];
+          const has = curList.includes(colId);
+          const updated = has ? curList.filter((id) => id !== colId) : [...curList, colId];
+          if (updated.length > 0) next[tabKey] = updated;
+          else delete next[tabKey];
+        } else {
+          const allScopes = ['w1', 'w2', 'w3', 'w4', 'w5', 'monthly', '_default'];
+          const currentlyHidden = isColumnHiddenForTab(prev, tabKey, colId);
+          for (const sk of allScopes) {
+            const curList = prev[sk] ?? prev._default ?? [];
+            const updated = currentlyHidden
+              ? curList.filter((id) => id !== colId)
+              : Array.from(new Set([...curList, colId]));
+            if (updated.length > 0) next[sk] = updated;
+            else delete next[sk];
+          }
+        }
+
+        const sanitized = sanitizeHiddenColumnsByTab(next);
+        scheduleSavePatch(
+          { hiddenColumnsByTab: sanitized, customColumns, hasColumnConfig: true },
+          true
+        );
+        persistTemplateMeta(customColumns, sanitized);
+        return sanitized;
+      });
+    },
+    [activeTab, screenshotScope, customColumns, scheduleSavePatch, persistTemplateMeta]
+  );
+
+  const handleApplyColumnPreset = useCallback(
+    (preset: 'showAll' | 'compact', scope: 'thisTab' | 'allTabs') => {
+      setHiddenColumnsByTab((prev) => {
+        const next: Record<string, string[]> = { ...prev };
+        const tabKey = activeTab === 'screenshot' ? screenshotScope : activeTab;
+        const compactHidden: string[] = ['note', 'exam'];
+
+        const scopesToUpdate =
+          scope === 'thisTab'
+            ? [tabKey]
+            : ['w1', 'w2', 'w3', 'w4', 'w5', 'monthly', '_default'];
+
+        for (const sk of scopesToUpdate) {
+          if (preset === 'showAll') {
+            delete next[sk];
+          } else {
+            next[sk] = compactHidden;
+          }
+        }
+
+        const sanitized = sanitizeHiddenColumnsByTab(next);
+        scheduleSavePatch(
+          { hiddenColumnsByTab: sanitized, customColumns, hasColumnConfig: true },
+          true
+        );
+        persistTemplateMeta(customColumns, sanitized);
+        return sanitized;
+      });
+    },
+    [activeTab, screenshotScope, customColumns, scheduleSavePatch, persistTemplateMeta]
+  );
+
+  const handleSaveCustomColumn = useCallback(
+    (col: CustomTrackingColumn, saveToTemplate: boolean) => {
+      setCustomColumns((prev) => {
+        const exists = prev.some((c) => c.id === col.id);
+        const nextCols = sanitizeCustomColumns(
+          exists ? prev.map((c) => (c.id === col.id ? col : c)) : [...prev, col]
+        );
+        scheduleSavePatch(
+          { customColumns: nextCols, hiddenColumnsByTab, hasColumnConfig: true },
+          true
+        );
+        if (saveToTemplate) {
+          persistTemplateMeta(nextCols, hiddenColumnsByTab);
+        }
+        return nextCols;
+      });
+    },
+    [hiddenColumnsByTab, scheduleSavePatch, persistTemplateMeta]
+  );
+
+  const handleDeleteCustomColumn = useCallback(
+    async (colId: string) => {
+      const target = customColumns.find((c) => c.id === colId);
+      const ok = await confirmDialog({
+        title: 'លុប Column ផ្ទាល់ខ្លួន',
+        message: `តើអ្នកប្រាកដជាចង់លុប Column "${target?.label || ''}" មែនទេ?`,
+        confirmText: 'លុបចេញ',
+        cancelText: 'បោះបង់',
+        variant: 'danger',
+      });
+      if (!ok) return;
+
+      const nextCols = customColumns.filter((c) => c.id !== colId);
+      const nextHidden: Record<string, string[]> = {};
+      for (const [k, arr] of Object.entries(hiddenColumnsByTab)) {
+        const filtered = arr.filter((id) => id !== colId);
+        if (filtered.length > 0) nextHidden[k] = filtered;
+      }
+
+      setCustomColumns(nextCols);
+      setHiddenColumnsByTab(nextHidden);
+      scheduleSavePatch(
+        { customColumns: nextCols, hiddenColumnsByTab: nextHidden, hasColumnConfig: true },
+        true
+      );
+      persistTemplateMeta(nextCols, nextHidden);
+    },
+    [customColumns, hiddenColumnsByTab, confirmDialog, scheduleSavePatch, persistTemplateMeta]
+  );
+
+  const handleMoveCustomColumn = useCallback(
+    (colId: string, dir: -1 | 1) => {
+      setCustomColumns((prev) => {
+        const idx = prev.findIndex((c) => c.id === colId);
+        if (idx < 0) return prev;
+        const swapIdx = idx + dir;
+        if (swapIdx < 0 || swapIdx >= prev.length) return prev;
+        const nextCols = [...prev];
+        [nextCols[idx], nextCols[swapIdx]] = [nextCols[swapIdx], nextCols[idx]];
+        scheduleSavePatch(
+          { customColumns: nextCols, hiddenColumnsByTab, hasColumnConfig: true },
+          true
+        );
+        persistTemplateMeta(nextCols, hiddenColumnsByTab);
+        return nextCols;
+      });
+    },
+    [hiddenColumnsByTab, scheduleSavePatch, persistTemplateMeta]
+  );
+
   const monthlySummaries = useMemo(
-    () => buildMonthlyTeacherSummaries(visibleTeachers, activeWeeks, records, examSchedules),
-    [visibleTeachers, activeWeeks, records, examSchedules]
+    () =>
+      buildMonthlyTeacherSummaries(
+        visibleTeachers,
+        activeWeeks,
+        records,
+        examSchedules,
+        customColumns
+      ),
+    [visibleTeachers, activeWeeks, records, examSchedules, customColumns]
+  );
+
+  const monthlySummaryByTeacherId = useMemo(() => {
+    const map = new Map<string, (typeof monthlySummaries)[number]>();
+    for (const s of monthlySummaries) {
+      map.set(s.teacher.id, s);
+    }
+    return map;
+  }, [monthlySummaries]);
+
+  const displayedTeachers = useMemo(() => {
+    const wkExamCfg = isExamWeek(currentWeekKey) ? examSchedules?.[currentWeekKey] : undefined;
+    const filtered = visibleTeachers.filter((t) => {
+      if (statusFilter === 'all') return true;
+      if (activeTab === 'monthly') {
+        const summary = monthlySummaryByTeacherId.get(t.id);
+        if (!summary) return true;
+        if (statusFilter === 'complete') return summary.completionPct === 100;
+        if (statusFilter === 'incomplete') return summary.completionPct < 100;
+        if (statusFilter === 'issue') return summary.totalAbsenceDays > 0 || summary.lateCount > 0;
+        return true;
+      }
+      const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+      const ev = evaluateWeekEntry(entry, wkExamCfg, currentWeekKey, customColumns);
+      if (statusFilter === 'complete') return ev.isComplete;
+      if (statusFilter === 'incomplete') return !ev.isComplete;
+      if (statusFilter === 'issue') {
+        return entry.permissionDays > 0 || entry.absentDays > 0 || entry.lateCount > 0;
+      }
+      return true;
+    });
+
+    return sortListByRules(filtered, sortRules, (t, field) => {
+      if (field === 'completionPct') {
+        if (activeTab === 'monthly') {
+          return monthlySummaryByTeacherId.get(t.id)?.completionPct ?? 0;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        const ev = evaluateWeekEntry(entry, wkExamCfg, currentWeekKey, customColumns);
+        return ev.totalPoints > 0 ? Math.round((ev.earnedPoints / ev.totalPoints) * 100) : 0;
+      }
+      if (field === 'absences') {
+        if (activeTab === 'monthly') {
+          return monthlySummaryByTeacherId.get(t.id)?.totalAbsenceDays ?? 0;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return entry.permissionDays + entry.absentDays;
+      }
+      if (field === 'lateCount') {
+        if (activeTab === 'monthly') {
+          return monthlySummaryByTeacherId.get(t.id)?.lateCount ?? 0;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return entry.lateCount;
+      }
+      return t?.[field] ?? '';
+    });
+  }, [
+    visibleTeachers,
+    statusFilter,
+    activeTab,
+    currentWeekKey,
+    examSchedules,
+    records,
+    customColumns,
+    monthlySummaryByTeacherId,
+    sortRules,
+  ]);
+
+  const displayedMonthlySummaries = useMemo(() => {
+    return displayedTeachers
+      .map((t) => monthlySummaryByTeacherId.get(t.id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+  }, [displayedTeachers, monthlySummaryByTeacherId]);
+
+  const handleBulkWeekAction = useCallback(
+    async (
+      action:
+        | 'markAllTopicDone'
+        | 'markAllHomeworkDone'
+        | 'markAllVideoDone'
+        | 'copyFromPrevWeek'
+        | 'clearWeek'
+    ) => {
+      setIsBulkMenuOpen(false);
+      if (displayedTeachers.length === 0) return;
+
+      if (action === 'clearWeek') {
+        const ok = await confirmDialog({
+          title: `សម្អាតទិន្នន័យ (${WEEK_META.find((w) => w.key === currentWeekKey)?.label})`,
+          message: `តើអ្នកប្រាកដជាចង់សម្អាតទិន្នន័យសប្តាហ៍នេះសម្រាប់គ្រូ ${displayedTeachers.length} នាក់មែនទេ?`,
+          confirmText: 'សម្អាត',
+          cancelText: 'បោះបង់',
+          variant: 'danger',
+        });
+        if (!ok) return;
+      }
+
+      const weekIdx = WEEK_META.findIndex((w) => w.key === currentWeekKey);
+      const prevWeekKey = weekIdx > 0 ? WEEK_META[weekIdx - 1].key : null;
+
+      if (action === 'copyFromPrevWeek' && prevWeekKey) {
+        const prevLabel = WEEK_META[weekIdx - 1].label;
+        const ok = await confirmDialog({
+          title: 'ចម្លងទិន្នន័យពីសប្តាហ៍មុន',
+          message: `ចម្លងកិច្ចការពិសេស (Task), ចំណាំ និងតម្លៃ Column ថ្មី ពី ${prevLabel} មក ${WEEK_META[weekIdx].label}?`,
+          confirmText: 'ចម្លងមក',
+          cancelText: 'បោះបង់',
+        });
+        if (!ok) return;
+      }
+
+      setRecords((prevRecords) => {
+        const nextRecords = { ...prevRecords };
+        for (const teacher of displayedTeachers) {
+          const cur = normalizeEntry(prevRecords?.[teacher.id]?.[currentWeekKey]);
+          let updated: TeacherWeekEntry = cur;
+
+          if (action === 'markAllTopicDone') {
+            updated = {
+              ...cur,
+              topicDone: true,
+              topicCount: Math.max(1, cur.topicCount),
+            };
+          } else if (action === 'markAllHomeworkDone') {
+            updated = applyDropdownStatusChange(cur, 'homework', 'done');
+          } else if (action === 'markAllVideoDone') {
+            updated = applyDropdownStatusChange(cur, 'video', 'done');
+          } else if (action === 'copyFromPrevWeek' && prevWeekKey) {
+            const prevEntry = normalizeEntry(prevRecords?.[teacher.id]?.[prevWeekKey]);
+            updated = {
+              ...cur,
+              taskCount: cur.taskCount || prevEntry.taskCount,
+              taskDescription: cur.taskDescription || prevEntry.taskDescription,
+              note: cur.note || prevEntry.note,
+              customValues: {
+                ...(prevEntry.customValues || {}),
+                ...(cur.customValues || {}),
+              },
+            };
+          } else if (action === 'clearWeek') {
+            updated = normalizeEntry(null);
+          }
+
+          nextRecords[teacher.id] = {
+            ...(nextRecords[teacher.id] || {}),
+            [currentWeekKey]: updated,
+          };
+          dirtyRecordPathsRef.current.add(`${teacher.id}/${currentWeekKey}`);
+        }
+        scheduleSavePatch({ records: nextRecords }, true);
+        return nextRecords;
+      });
+    },
+    [displayedTeachers, currentWeekKey, confirmDialog, scheduleSavePatch]
+  );
+
+  const handleBulkToggleCustomCheckbox = useCallback(
+    (col: CustomTrackingColumn) => {
+      if (displayedTeachers.length === 0) return;
+      const allChecked = displayedTeachers.every((t) =>
+        Boolean(records?.[t.id]?.[currentWeekKey]?.customValues?.[col.id])
+      );
+      const nextBool = !allChecked;
+      setRecords((prevRecords) => {
+        const nextRecords = { ...prevRecords };
+        for (const t of displayedTeachers) {
+          const cur = normalizeEntry(prevRecords?.[t.id]?.[currentWeekKey]);
+          nextRecords[t.id] = {
+            ...(nextRecords[t.id] || {}),
+            [currentWeekKey]: {
+              ...cur,
+              customValues: {
+                ...(cur.customValues || {}),
+                [col.id]: nextBool,
+              },
+            },
+          };
+          dirtyRecordPathsRef.current.add(`${t.id}/${currentWeekKey}`);
+        }
+        scheduleSavePatch({ records: nextRecords }, true);
+        return nextRecords;
+      });
+    },
+    [displayedTeachers, records, currentWeekKey, scheduleSavePatch]
   );
 
   // Global KPI totals across visible teachers
@@ -551,9 +1086,12 @@ export default function TeacherTrackingPage() {
       monthDisplayKh,
       weekLabels,
       examSchedules,
-      teachers: visibleTeachers,
+      teachers: displayedTeachers,
       records,
-      monthlySummaries,
+      monthlySummaries: displayedMonthlySummaries,
+      customColumns,
+      hiddenColumnsByTab,
+      activeWeeks,
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -571,19 +1109,43 @@ export default function TeacherTrackingPage() {
       activeWeeks,
       weekLabels,
       examSchedules,
-      teachers: visibleTeachers,
+      teachers: displayedTeachers,
       records,
-      monthlySummaries,
+      monthlySummaries: displayedMonthlySummaries,
+      customColumns,
+      hiddenColumnsByTab,
     });
   };
 
   if (role && role !== 'admin') return null;
 
-  const isWeekTab = activeTab !== 'monthly' && activeTab !== 'screenshot';
-  const currentWeekKey: WeekKey = isWeekTab ? activeTab : 'w1';
+  const activeColTabKey = activeTab === 'screenshot' ? screenshotScope : activeTab;
+  const activeColTabLabel =
+    activeColTabKey === 'monthly'
+      ? 'បូកសរុបខែ'
+      : WEEK_META.find((w) => w.key === activeColTabKey)?.label || 'សប្តាហ៍';
+  const showCol = (colId: BuiltinColumnKey) =>
+    !isColumnHiddenForTab(hiddenColumnsByTab, activeColTabKey, colId);
   const currentWeekHasExam = isExamWeek(currentWeekKey);
   const currentWeekInfo = WEEK_META.find((w) => w.key === currentWeekKey)!;
+  const currentWeekIdx = activeWeeks.findIndex((w) => w.key === currentWeekKey);
   const currentExamCfg = currentWeekHasExam ? examSchedules?.[currentWeekKey] : undefined;
+  const visibleWeekCustomCols = customColumns.filter(
+    (c) =>
+      isCustomColActiveInWeek(c, currentWeekKey) &&
+      !isColumnHiddenForTab(hiddenColumnsByTab, currentWeekKey, c.id)
+  );
+  const visibleMonthlyCustomCols = customColumns.filter(
+    (c) => !isColumnHiddenForTab(hiddenColumnsByTab, 'monthly', c.id)
+  );
+  const currentWeekCompletedCount = displayedTeachers.filter((t) =>
+    evaluateWeekEntry(
+      normalizeEntry(records?.[t.id]?.[currentWeekKey]),
+      currentExamCfg,
+      currentWeekKey,
+      customColumns
+    ).isComplete
+  ).length;
 
   const w4ExamCfg = examSchedules?.[EXAM_WEEK_KEY];
   const activeMonthExamRibbons = hasExamConfigActive(w4ExamCfg)
@@ -682,7 +1244,7 @@ export default function TeacherTrackingPage() {
                   'បញ្ហាក្នុងការរក្សាទុក!'
                 ) : (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                    <span>រក្សាទុកស្វ័យប្រវត្តិ</span>
+                    <span>រក្សាទុក Auto តាមសប្តាហ៍ និងខែ</span>
                     <AppIcon name="check" size={11} strokeWidth={2.8} />
                   </span>
                 )}
@@ -918,8 +1480,68 @@ export default function TeacherTrackingPage() {
           </label>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.55rem' }}>
           {renderTeacherVisibilityDropdown()}
+
+          <ColumnVisibilityPopover
+            activeTabKey={activeColTabKey}
+            activeTabLabel={activeColTabLabel}
+            hiddenColumnsByTab={hiddenColumnsByTab}
+            customColumns={customColumns}
+            onToggleColumn={handleToggleColumnVisibility}
+            onApplyPreset={handleApplyColumnPreset}
+            onOpenAddModal={() => {
+              setEditingCustomCol(null);
+              setIsColEditorOpen(true);
+            }}
+            onEditCustomColumn={(col) => {
+              setEditingCustomCol(col);
+              setIsColEditorOpen(true);
+            }}
+            onDeleteCustomColumn={handleDeleteCustomColumn}
+            onMoveCustomColumn={handleMoveCustomColumn}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingCustomCol(null);
+              setIsColEditorOpen(true);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: '0.42rem 0.78rem',
+              borderRadius: '8px',
+              border: '1px solid rgba(13, 148, 136, 0.45)',
+              background: 'rgba(13, 148, 136, 0.1)',
+              color: '#0d9488',
+              fontWeight: 700,
+              fontSize: '0.78rem',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+            title="បន្ថែម Column ថ្មី (អាចកំណត់ប្រភេទ)"
+          >
+            <AppIcon name="plus" size={14} strokeWidth={2.6} />
+            <span>បន្ថែម Column</span>
+          </button>
+
+          <MultiSortDropdown
+            options={[
+              { value: 'teacherId', label: 'អត្តលេខគ្រូ' },
+              { value: 'fullName', label: 'ឈ្មោះគ្រូ' },
+              { value: 'subject', label: 'មុខវិជ្ជា' },
+              { value: 'completionPct', label: 'អត្រាសម្រេច (%)' },
+              { value: 'absences', label: 'អវត្តមាន' },
+              { value: 'lateCount', label: 'មកយឺត' },
+            ]}
+            rules={sortRules}
+            defaultRules={[]}
+            onChange={setSortRules}
+            title="តម្រៀបគ្រូបង្រៀន"
+          />
 
           <div style={{ position: 'relative', minWidth: '185px' }}>
             <input
@@ -964,6 +1586,58 @@ export default function TeacherTrackingPage() {
             />
             បង្ហាញទាំងគ្រូឈប់បង្រៀន
           </label>
+        </div>
+
+        {/* Status Quick Filter Bar */}
+        <div
+          style={{
+            width: '100%',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+            paddingTop: '0.55rem',
+            borderTop: '1px dashed var(--border-color)',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', marginRight: '0.2rem' }}>
+              ច្រោះស្ថានភាព៖
+            </span>
+            {[
+              { id: 'all', label: `ទាំងអស់ (${visibleTeachers.length})`, color: '#0d9488' },
+              { id: 'complete', label: 'គ្រប់លក្ខខណ្ឌ ✓', color: '#059669' },
+              { id: 'incomplete', label: 'មិនទាន់គ្រប់ ⚠', color: '#d97706' },
+              { id: 'issue', label: 'មានអវត្តមាន / មកយឺត', color: '#dc2626' },
+            ].map((pill) => {
+              const active = statusFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id as any)}
+                  style={{
+                    padding: '0.24rem 0.62rem',
+                    borderRadius: '999px',
+                    border: active ? `1px solid ${pill.color}` : '1px solid var(--border-color)',
+                    background: active ? `color-mix(in srgb, ${pill.color} 14%, transparent)` : 'var(--main-bg)',
+                    color: active ? pill.color : 'var(--text-secondary)',
+                    fontWeight: 700,
+                    fontSize: '0.74rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+          {statusFilter !== 'all' && (
+            <span style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+              កំពុងបង្ហាញ {displayedTeachers.length}/{visibleTeachers.length} នាក់
+            </span>
+          )}
         </div>
       </div>
 
@@ -1143,7 +1817,35 @@ export default function TeacherTrackingPage() {
               background: 'var(--main-bg)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={currentWeekIdx <= 0}
+                onClick={() => {
+                  const prevW = activeWeeks[currentWeekIdx - 1];
+                  if (prevW) {
+                    setActiveTab(prevW.key);
+                    setScreenshotScope(prevW.key);
+                  }
+                }}
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  padding: 0,
+                  borderRadius: '7px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--modal-bg)',
+                  color: 'var(--text-primary)',
+                  opacity: currentWeekIdx <= 0 ? 0.4 : 1,
+                  cursor: currentWeekIdx <= 0 ? 'default' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                title="សប្តាហ៍មុន"
+              >
+                <AppIcon name="chevron-left" size={14} />
+              </button>
               <span
                 style={{
                   background: '#0d9488',
@@ -1156,6 +1858,34 @@ export default function TeacherTrackingPage() {
               >
                 {currentWeekInfo.label}
               </span>
+              <button
+                type="button"
+                disabled={currentWeekIdx < 0 || currentWeekIdx >= activeWeeks.length - 1}
+                onClick={() => {
+                  const nextW = activeWeeks[currentWeekIdx + 1];
+                  if (nextW) {
+                    setActiveTab(nextW.key);
+                    setScreenshotScope(nextW.key);
+                  }
+                }}
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  padding: 0,
+                  borderRadius: '7px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--modal-bg)',
+                  color: 'var(--text-primary)',
+                  opacity: currentWeekIdx < 0 || currentWeekIdx >= activeWeeks.length - 1 ? 0.4 : 1,
+                  cursor: currentWeekIdx < 0 || currentWeekIdx >= activeWeeks.length - 1 ? 'default' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                title="សប្តាហ៍បន្ទាប់"
+              >
+                <AppIcon name="chevron-right" size={14} />
+              </button>
               <input
                 type="text"
                 value={weekLabels[currentWeekKey] || ''}
@@ -1168,13 +1898,104 @@ export default function TeacherTrackingPage() {
                   background: 'var(--modal-bg)',
                   color: 'var(--text-primary)',
                   fontSize: '0.8rem',
-                  minWidth: '235px',
+                  minWidth: '220px',
                   outline: 'none',
                 }}
               />
+              <span
+                style={{
+                  padding: '0.24rem 0.58rem',
+                  borderRadius: '999px',
+                  fontSize: '0.73rem',
+                  fontWeight: 800,
+                  background:
+                    currentWeekCompletedCount === displayedTeachers.length && displayedTeachers.length > 0
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : 'rgba(245, 158, 11, 0.14)',
+                  color:
+                    currentWeekCompletedCount === displayedTeachers.length && displayedTeachers.length > 0
+                      ? '#059669'
+                      : '#d97706',
+                }}
+              >
+                គ្រប់ {currentWeekCompletedCount}/{displayedTeachers.length} នាក់
+              </span>
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+              {/* Quick Bulk Actions Dropdown */}
+              <div style={{ position: 'relative' }} ref={bulkMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkMenuOpen((v) => !v)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    padding: '0.38rem 0.72rem',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--modal-bg)',
+                    color: 'var(--text-primary)',
+                    fontWeight: 700,
+                    fontSize: '0.77rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <AppIcon name="zap" size={13} style={{ color: '#d97706' }} />
+                  <span>សកម្មភាពរហ័ស</span>
+                  <AppIcon name="chevron-down" size={12} />
+                </button>
+                {isBulkMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      minWidth: '250px',
+                      background: 'var(--modal-bg, #ffffff)',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: '11px',
+                      boxShadow: '0 12px 30px rgba(0,0,0,0.22)',
+                      padding: '0.45rem',
+                      zIndex: 60,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.25rem',
+                    }}
+                  >
+                    {[
+                      { id: 'markAllTopicDone', label: '✓ ធីក "រៀន Topic" គ្រប់គ្រូ', color: '#059669' },
+                      { id: 'markAllHomeworkDone', label: '✓ កំណត់ "កិច្ចការផ្ទះ = បានដាក់" ទាំងអស់', color: '#059669' },
+                      { id: 'markAllVideoDone', label: '✓ កំណត់ "ថតវីដេអូ = បានថត" ទាំងអស់', color: '#059669' },
+                      ...(currentWeekIdx > 0
+                        ? [{ id: 'copyFromPrevWeek', label: 'ចម្លង Task/ចំណាំ/Column ពីសប្តាហ៍មុន', color: '#2563eb' }]
+                        : []),
+                      { id: 'clearWeek', label: 'សម្អាតទិន្នន័យសប្តាហ៍នេះ', color: '#dc2626' },
+                    ].map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleBulkWeekAction(item.id as any)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '0.42rem 0.6rem',
+                          borderRadius: '7px',
+                          border: 'none',
+                          background: 'transparent',
+                          color: item.color,
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {!currentWeekHasExam && (
                 <button
                   type="button"
@@ -1236,7 +2057,7 @@ export default function TeacherTrackingPage() {
                   width: '100%',
                   borderCollapse: 'collapse',
                   fontSize: '0.82rem',
-                  minWidth: currentWeekHasExam ? '1580px' : '1310px',
+                  minWidth: 'max-content',
                 }}
               >
                 <thead>
@@ -1265,18 +2086,24 @@ export default function TeacherTrackingPage() {
                     >
                       គ្រូបង្រៀន
                     </th>
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '195px', verticalAlign: 'middle' }}>
-                      ១. រៀន Topic (≥១/សប្តាហ៍)
-                    </th>
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '215px', verticalAlign: 'middle' }}>
-                      ២. កិច្ចការផ្ទះសិស្ស
-                    </th>
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '225px', verticalAlign: 'middle' }}>
-                      ៣. ថតវីដេអូ Topic
-                    </th>
+                    {showCol('topic') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '195px', verticalAlign: 'middle' }}>
+                        ១. រៀន Topic (≥១/សប្តាហ៍)
+                      </th>
+                    )}
+                    {showCol('homework') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '215px', verticalAlign: 'middle' }}>
+                        ២. កិច្ចការផ្ទះសិស្ស
+                      </th>
+                    )}
+                    {showCol('video') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '225px', verticalAlign: 'middle' }}>
+                        ៣. ថតវីដេអូ Topic
+                      </th>
+                    )}
 
                     {/* Col 4 (Week 4 once-a-month only): វិញ្ញាសាប្រឡង */}
-                    {currentWeekHasExam && (
+                    {currentWeekHasExam && showCol('exam') && (
                       <th
                         style={{
                           padding: '0.55rem 0.65rem',
@@ -1297,39 +2124,133 @@ export default function TeacherTrackingPage() {
                     )}
 
                     {/* Task (Special Task by Admin) */}
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '205px', verticalAlign: 'middle' }}>
-                      {currentWeekHasExam ? '៥' : '៤'}. Task (កិច្ចការពិសេស)
-                    </th>
+                    {showCol('task') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '205px', verticalAlign: 'middle' }}>
+                        {currentWeekHasExam ? '៥' : '៤'}. Task (កិច្ចការពិសេស)
+                      </th>
+                    )}
 
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '165px', verticalAlign: 'middle' }}>
-                      {currentWeekHasExam ? '៦' : '៥'}. អវត្តមាន (ថ្ងៃគត់)
-                    </th>
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '175px', verticalAlign: 'middle' }}>
-                      {currentWeekHasExam ? '៧' : '៦'}. មកយឺត & នាទីយឺត
-                    </th>
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '130px', verticalAlign: 'middle' }}>
-                      ចំណាំរួម
-                    </th>
-                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '112px', verticalAlign: 'middle' }}>
-                      ស្ថានភាព
-                    </th>
+                    {showCol('absence') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '165px', verticalAlign: 'middle' }}>
+                        {currentWeekHasExam ? '៦' : '៥'}. អវត្តមាន (ថ្ងៃគត់)
+                      </th>
+                    )}
+                    {showCol('late') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '175px', verticalAlign: 'middle' }}>
+                        {currentWeekHasExam ? '៧' : '៦'}. មកយឺត & នាទីយឺត
+                      </th>
+                    )}
+
+                    {/* Dynamic Custom Columns */}
+                    {visibleWeekCustomCols.map((col) => {
+                      const accent = col.color || '#0d9488';
+                      return (
+                        <th
+                          key={col.id}
+                          style={{
+                            padding: '0.55rem 0.55rem',
+                            textAlign: col.type === 'text' || col.type === 'select' || col.type === 'link' ? 'left' : 'center',
+                            minWidth: col.type === 'checkbox' ? '125px' : col.type === 'rating' ? '130px' : '155px',
+                            verticalAlign: 'middle',
+                            borderBottom: `2px solid ${accent}`,
+                            background: `color-mix(in srgb, ${accent} 5%, var(--main-bg))`,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+                            <span style={{ color: accent, fontWeight: 800, fontSize: '0.8rem' }}>
+                              {col.label}
+                              {col.requiredForCompletion && (
+                                <span title="រាប់បញ្ចូលក្នុងអត្រាសម្រេច" style={{ color: '#ef4444', marginLeft: '2px' }}>*</span>
+                              )}
+                            </span>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                              {col.type === 'checkbox' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBulkToggleCustomCheckbox(col)}
+                                  title="ធីក/ដកធីកទាំងអស់"
+                                  style={{
+                                    padding: '0.1rem 0.35rem',
+                                    borderRadius: '5px',
+                                    border: `1px solid color-mix(in srgb, ${accent} 40%, transparent)`,
+                                    background: `color-mix(in srgb, ${accent} 12%, transparent)`,
+                                    color: accent,
+                                    fontSize: '0.66rem',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  ✓ ទាំងអស់
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCustomCol(col);
+                                  setIsColEditorOpen(true);
+                                }}
+                                title="កែប្រែ Column នេះ"
+                                style={{
+                                  width: '20px',
+                                  height: '20px',
+                                  padding: 0,
+                                  borderRadius: '5px',
+                                  border: '1px solid var(--border-color)',
+                                  background: 'var(--modal-bg)',
+                                  color: 'var(--text-secondary)',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <AppIcon name="edit" size={11} />
+                              </button>
+                            </div>
+                          </div>
+                        </th>
+                      );
+                    })}
+
+                    {showCol('note') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '130px', verticalAlign: 'middle' }}>
+                        ចំណាំរួម
+                      </th>
+                    )}
+                    {showCol('status') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '112px', verticalAlign: 'middle' }}>
+                        ស្ថានភាព
+                      </th>
+                    )}
                   </tr>
                 </thead>
 
                 <tbody>
-                  {visibleTeachers.length === 0 ? (
+                  {displayedTeachers.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={currentWeekHasExam ? 11 : 10}
+                        colSpan={
+                          2 +
+                          (showCol('topic') ? 1 : 0) +
+                          (showCol('homework') ? 1 : 0) +
+                          (showCol('video') ? 1 : 0) +
+                          (currentWeekHasExam && showCol('exam') ? 1 : 0) +
+                          (showCol('task') ? 1 : 0) +
+                          (showCol('absence') ? 1 : 0) +
+                          (showCol('late') ? 1 : 0) +
+                          visibleWeekCustomCols.length +
+                          (showCol('note') ? 1 : 0) +
+                          (showCol('status') ? 1 : 0)
+                        }
                         style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}
                       >
                         មិនមានឈ្មោះគ្រូបង្រៀនត្រូវនឹងការស្វែងរកទេ
                       </td>
                     </tr>
                   ) : (
-                    visibleTeachers.map((teacher, idx) => {
+                    displayedTeachers.map((teacher, idx) => {
                       const entry = normalizeEntry(records?.[teacher.id]?.[currentWeekKey]);
-                      const ev = evaluateWeekEntry(entry, currentExamCfg, currentWeekKey);
+                      const ev = evaluateWeekEntry(entry, currentExamCfg, currentWeekKey, customColumns);
 
                       return (
                         <tr
@@ -1387,6 +2308,7 @@ export default function TeacherTrackingPage() {
                           </td>
 
                           {/* Col 1: រៀន Topic */}
+                          {showCol('topic') && (
                           <td style={{ padding: '0.65rem 0.55rem' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
@@ -1481,8 +2403,10 @@ export default function TeacherTrackingPage() {
                               />
                             </div>
                           </td>
+                          )}
 
                           {/* Col 2: កិច្ចការផ្ទះ (Dropdown + Stepper + Comment Note) */}
+                          {showCol('homework') && (
                           <td style={{ padding: '0.65rem 0.55rem' }}>
                             <StatusCountNoteCell
                               status={entry.homeworkStatus}
@@ -1516,8 +2440,10 @@ export default function TeacherTrackingPage() {
                               }
                             />
                           </td>
+                          )}
 
                           {/* Col 3: ថតវីដេអូ Topic (Dropdown + Stepper + Video URL + Comment Note) */}
+                          {showCol('video') && (
                           <td style={{ padding: '0.65rem 0.55rem' }}>
                             <StatusCountNoteCell
                               status={entry.videoStatus}
@@ -1576,9 +2502,10 @@ export default function TeacherTrackingPage() {
                               }
                             />
                           </td>
+                          )}
 
                           {/* Col 4 (Week 4 only): វិញ្ញាសាប្រឡង (3 Stages) */}
-                          {currentWeekHasExam && (
+                          {currentWeekHasExam && showCol('exam') && (
                             <td
                               style={{
                                 padding: '0.65rem 0.6rem',
@@ -1610,6 +2537,7 @@ export default function TeacherTrackingPage() {
                           )}
 
                           {/* Col 5: Task (កិច្ចការពិសេសពី Admin) */}
+                          {showCol('task') && (
                           <td style={{ padding: '0.65rem 0.55rem' }}>
                             <SpecialTaskCell
                               entry={entry}
@@ -1649,8 +2577,10 @@ export default function TeacherTrackingPage() {
                               }
                             />
                           </td>
+                          )}
 
                           {/* Col 6: អវត្តមាន (integer only) */}
+                          {showCol('absence') && (
                           <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center', verticalAlign: 'middle' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignItems: 'center' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem' }}>
@@ -1693,8 +2623,10 @@ export default function TeacherTrackingPage() {
                               </div>
                             </div>
                           </td>
+                          )}
 
                           {/* Col 7: មកយឺត & នាទីយឺត */}
+                          {showCol('late') && (
                           <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center', verticalAlign: 'middle' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignItems: 'center' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem' }}>
@@ -1805,8 +2737,30 @@ export default function TeacherTrackingPage() {
                               </div>
                             </div>
                           </td>
+                          )}
+
+                          {/* Dynamic Custom Columns */}
+                          {visibleWeekCustomCols.map((col) => (
+                            <td
+                              key={col.id}
+                              style={{
+                                padding: '0.65rem 0.55rem',
+                                verticalAlign: 'middle',
+                                background: `color-mix(in srgb, ${col.color || '#0d9488'} 2.5%, transparent)`,
+                              }}
+                            >
+                              <CustomColumnCell
+                                column={col}
+                                value={entry.customValues?.[col.id]}
+                                onChange={(nextVal, imm) =>
+                                  updateCustomCellValue(teacher.id, currentWeekKey, col.id, nextVal, imm)
+                                }
+                              />
+                            </td>
+                          ))}
 
                           {/* ចំណាំរួម */}
+                          {showCol('note') && (
                           <td style={{ padding: '0.65rem 0.55rem', verticalAlign: 'middle' }}>
                             <input
                               type="text"
@@ -1832,8 +2786,10 @@ export default function TeacherTrackingPage() {
                               }}
                             />
                           </td>
+                          )}
 
                           {/* ស្ថានភាពសប្តាហ៍ */}
+                          {showCol('status') && (
                           <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center', verticalAlign: 'middle' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'center' }}>
                               <span
@@ -1866,6 +2822,7 @@ export default function TeacherTrackingPage() {
                               )}
                             </div>
                           </td>
+                          )}
                         </tr>
                       );
                     })
@@ -1953,30 +2910,59 @@ export default function TeacherTrackingPage() {
           )}
 
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem', minWidth: '1120px' }}>
-              <thead>
-                <tr
-                  style={{
-                    background: 'var(--main-bg)',
-                    borderBottom: '2px solid var(--border-color)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <th style={{ padding: '0.7rem 0.5rem', textAlign: 'center', width: '42px' }}>ល.រ</th>
-                  <th style={{ padding: '0.7rem 0.75rem', textAlign: 'left' }}>គ្រូបង្រៀន</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>សប្តាហ៍ (S1–S{activeWeeks.length})</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>សរុប Topic</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>កិច្ចការផ្ទះ</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>វីដេអូ Topic</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>វិញ្ញាសា (សប្តាហ៍ទី ៤)</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>Task ពិសេស</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>អវត្តមានខែ</th>
-                  <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>មកយឺតខែ</th>
-                  <th style={{ padding: '0.7rem 0.75rem', textAlign: 'center', minWidth: '130px' }}>អត្រាសម្រេច</th>
-                </tr>
-              </thead>
-              <tbody>
-                {monthlySummaries.map((s, idx) => (
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem', minWidth: 'max-content' }}>
+                <thead>
+                  <tr
+                    style={{
+                      background: 'var(--main-bg)',
+                      borderBottom: '2px solid var(--border-color)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <th style={{ padding: '0.7rem 0.5rem', textAlign: 'center', width: '42px' }}>ល.រ</th>
+                    <th style={{ padding: '0.7rem 0.75rem', textAlign: 'left' }}>គ្រូបង្រៀន</th>
+                    <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>សប្តាហ៍ (S1–S{activeWeeks.length})</th>
+                    {showCol('topic') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>សរុប Topic</th>
+                    )}
+                    {showCol('homework') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>កិច្ចការផ្ទះ</th>
+                    )}
+                    {showCol('video') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>វីដេអូ Topic</th>
+                    )}
+                    {showCol('exam') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>វិញ្ញាសា (សប្តាហ៍ទី ៤)</th>
+                    )}
+                    {showCol('task') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>Task ពិសេស</th>
+                    )}
+                    {showCol('absence') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>អវត្តមានខែ</th>
+                    )}
+                    {showCol('late') && (
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>មកយឺតខែ</th>
+                    )}
+                    {visibleMonthlyCustomCols.map((col) => (
+                      <th
+                        key={col.id}
+                        style={{
+                          padding: '0.7rem 0.55rem',
+                          textAlign: 'center',
+                          color: col.color || undefined,
+                          borderBottom: `2px solid ${col.color || '#0d9488'}`,
+                        }}
+                      >
+                        {col.label}
+                      </th>
+                    ))}
+                    {showCol('status') && (
+                      <th style={{ padding: '0.7rem 0.75rem', textAlign: 'center', minWidth: '130px' }}>អត្រាសម្រេច</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayedMonthlySummaries.map((s, idx) => (
                   <tr key={s.teacher.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                     <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 700, color: 'var(--text-secondary)' }}>
                       {idx + 1}
@@ -2024,6 +3010,7 @@ export default function TeacherTrackingPage() {
                         })}
                       </div>
                     </td>
+                    {showCol('topic') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center', fontWeight: 700 }}>
                       <span
                         style={{
@@ -2040,6 +3027,8 @@ export default function TeacherTrackingPage() {
                         {s.totalTopics} Topics ({s.topicWeeksDone}/{s.weeksCount})
                       </span>
                     </td>
+                    )}
+                    {showCol('homework') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
                       <div style={{ fontWeight: 700, color: s.homeworkFullWeeks >= s.weeksCount ? '#059669' : 'var(--text-primary)' }}>
                         {s.totalHomeworkCount} ដង
@@ -2049,6 +3038,8 @@ export default function TeacherTrackingPage() {
                         {s.homeworkPartialWeeks > 0 ? ` • ${s.homeworkPartialWeeks} តិចតួច` : ''}
                       </div>
                     </td>
+                    )}
+                    {showCol('video') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
                       <div style={{ fontWeight: 700, color: s.videoFullWeeks >= s.weeksCount ? '#059669' : 'var(--text-primary)' }}>
                         {s.totalVideoCount} វីដេអូ
@@ -2058,6 +3049,8 @@ export default function TeacherTrackingPage() {
                         {s.videoPartialWeeks > 0 ? ` • ${s.videoPartialWeeks} តិចតួច` : ''}
                       </div>
                     </td>
+                    )}
+                    {showCol('exam') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
                       {s.examActiveWeeks === 0 ? (
                         <span style={{ color: 'var(--text-secondary)', fontSize: '0.76rem' }}>— (គ្មាន)</span>
@@ -2082,6 +3075,8 @@ export default function TeacherTrackingPage() {
                         </span>
                       )}
                     </td>
+                    )}
+                    {showCol('task') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
                       {s.assignedTaskWeeks === 0 ? (
                         <span style={{ color: 'var(--text-secondary)', fontSize: '0.76rem' }}>—</span>
@@ -2104,6 +3099,8 @@ export default function TeacherTrackingPage() {
                         </span>
                       )}
                     </td>
+                    )}
+                    {showCol('absence') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
                       {s.totalAbsenceDays === 0 ? (
                         <span style={{ color: '#10b981', fontWeight: 700, fontSize: '0.79rem' }}>0 ថ្ងៃ</span>
@@ -2118,6 +3115,8 @@ export default function TeacherTrackingPage() {
                         </div>
                       )}
                     </td>
+                    )}
+                    {showCol('late') && (
                     <td style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
                       {s.lateCount === 0 && s.lateMinutes === 0 ? (
                         <span style={{ color: '#10b981', fontWeight: 700, fontSize: '0.79rem' }}>0 ដង</span>
@@ -2130,6 +3129,17 @@ export default function TeacherTrackingPage() {
                         </div>
                       )}
                     </td>
+                    )}
+                    {visibleMonthlyCustomCols.map((col) => (
+                      <td key={col.id} style={{ padding: '0.65rem 0.55rem', textAlign: 'center' }}>
+                        <CustomColumnMonthlyCell
+                          column={col}
+                          perWeek={s.perWeek}
+                          activeWeeks={activeWeeks}
+                        />
+                      </td>
+                    ))}
+                    {showCol('status') && (
                     <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center' }}>
                         <span
@@ -2170,6 +3180,7 @@ export default function TeacherTrackingPage() {
                         </div>
                       </div>
                     </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -2331,9 +3342,11 @@ export default function TeacherTrackingPage() {
             activeWeeks={activeWeeks}
             weekLabels={weekLabels}
             examSchedules={examSchedules}
-            teachers={visibleTeachers}
+            teachers={displayedTeachers}
             records={records}
-            monthlySummaries={monthlySummaries}
+            monthlySummaries={displayedMonthlySummaries}
+            customColumns={customColumns}
+            hiddenColumnsByTab={hiddenColumnsByTab}
           />
         </div>
       )}
@@ -2527,13 +3540,28 @@ export default function TeacherTrackingPage() {
               activeWeeks={activeWeeks}
               weekLabels={weekLabels}
               examSchedules={examSchedules}
-              teachers={visibleTeachers}
+              teachers={displayedTeachers}
               records={records}
-              monthlySummaries={monthlySummaries}
+              monthlySummaries={displayedMonthlySummaries}
+              customColumns={customColumns}
+              hiddenColumnsByTab={hiddenColumnsByTab}
             />
           </div>,
           document.body
         )}
+
+      {/* Add / Edit Custom Column Modal */}
+      <CustomColumnEditorModal
+        isOpen={isColEditorOpen}
+        editingColumn={editingCustomCol}
+        currentWeekKey={currentWeekKey}
+        onClose={() => {
+          setIsColEditorOpen(false);
+          setEditingCustomCol(null);
+        }}
+        onSave={handleSaveCustomColumn}
+        onDelete={handleDeleteCustomColumn}
+      />
 
       {/* Exam Notice Letter & Screenshot Modal */}
       <ExamNoticeModal
