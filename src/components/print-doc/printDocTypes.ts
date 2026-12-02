@@ -5,6 +5,26 @@ export type PrintOrientation = 'portrait' | 'landscape';
 export type PageBorderStyle = 'none' | 'solid' | 'double' | 'dashed' | 'rounded';
 export type FloatingElementKind = 'textbox' | 'callout' | 'image';
 export type FloatingStrokeStyle = 'none' | 'solid' | 'dashed' | 'dotted' | 'double';
+export type FloatingRepeatRole = 'none' | 'header' | 'footer';
+export type HeaderFooterDividerStyle = 'none' | 'solid' | 'dashed' | 'dotted' | 'double' | 'gradient';
+export type HeaderFooterAlign = 'left' | 'center' | 'right';
+export type PageNumberPosition =
+  | 'header-left'
+  | 'header-center'
+  | 'header-right'
+  | 'footer-left'
+  | 'footer-center'
+  | 'footer-right';
+export type PageNumberFormat =
+  | 'number'
+  | 'number_total'
+  | 'kh_page'
+  | 'kh_page_total'
+  | 'kh_digits'
+  | 'kh_digits_total'
+  | 'en_page'
+  | 'en_page_total'
+  | 'dash_number';
 
 export interface PrintFloatingElement {
   id: string;
@@ -15,6 +35,10 @@ export interface PrintFloatingElement {
   widthMm: number;
   heightMm?: number;
   zIndex: number;
+  /** When set to 'header' or 'footer', this image/textbox acts as a repeating Header/Footer element across pages & presets */
+  repeatRole?: FloatingRepeatRole;
+  /** Shared sync ID across pages for repeating Header/Footer floating elements */
+  repeatGroupId?: string;
   // Content
   html?: string;
   calloutTitle?: string;
@@ -54,6 +78,7 @@ export interface LessonPrintPage {
   fontSizePt: number;
   lineHeight: number;
   letterSpacingPx: number;
+  paragraphSpacingPt?: number;
   textColor: string;
   backgroundColor: string;
   pageColumns: 1 | 2 | 3;
@@ -62,10 +87,38 @@ export interface LessonPrintPage {
   borderStyle: PageBorderStyle;
   borderColor: string;
   borderWidthPt: number;
+  // Header configuration
   headerText?: string;
-  footerText?: string;
   showHeader?: boolean;
+  headerAlign?: HeaderFooterAlign;
+  headerTextColor?: string;
+  headerFontSizePt?: number;
+  headerImageUrl?: string;
+  headerImageHeightMm?: number;
+  headerImagePosition?: HeaderFooterAlign;
+  headerDividerStyle?: HeaderFooterDividerStyle;
+  headerDividerColor?: string;
+  headerDividerWidthPt?: number;
+  // Footer configuration
+  footerText?: string;
   showFooter?: boolean;
+  footerAlign?: HeaderFooterAlign;
+  footerTextColor?: string;
+  footerFontSizePt?: number;
+  footerImageUrl?: string;
+  footerImageHeightMm?: number;
+  footerImagePosition?: HeaderFooterAlign;
+  footerDividerStyle?: HeaderFooterDividerStyle;
+  footerDividerColor?: string;
+  footerDividerWidthPt?: number;
+  // Automatic Page Number configuration
+  showPageNumber?: boolean;
+  pageNumberPosition?: PageNumberPosition;
+  pageNumberFormat?: PageNumberFormat;
+  pageNumberStart?: number;
+  pageNumberColor?: string;
+  pageNumberFontSizePt?: number;
+  hidePageNumberOnFirst?: boolean;
   /** Freely draggable & resizable floating elements (images, callouts, textboxes) */
   floatingItems?: PrintFloatingElement[];
   /** Nested link to the root page ID when this page auto-continues from overflowing content */
@@ -572,6 +625,12 @@ export function normalizeFloatingElement(raw: any): PrintFloatingElement {
   if (raw?.letterSpacingPx !== undefined && Number.isFinite(Number(raw.letterSpacingPx))) {
     result.letterSpacingPx = Number(raw.letterSpacingPx);
   }
+  if (raw?.repeatRole === 'header' || raw?.repeatRole === 'footer') {
+    result.repeatRole = raw.repeatRole;
+  }
+  if (typeof raw?.repeatGroupId === 'string' && raw.repeatGroupId.trim()) {
+    result.repeatGroupId = raw.repeatGroupId.trim();
+  }
 
   return result;
 }
@@ -583,12 +642,21 @@ export function createContinuationPrintPage(
   initialHtml = '<p><br /></p>'
 ): LessonPrintPage {
   const baseTitle = sourcePage.title.replace(/\s*\(ទំព័រត\s*\d+\)\s*$/i, '').trim() || 'ទំព័រ Print';
+  // Automatically repeat Header/Footer pinned floating images & textboxes onto continuation pages
+  const repeatedHeaderFooterItems = (sourcePage.floatingItems || [])
+    .filter((fi) => fi.repeatRole === 'header' || fi.repeatRole === 'footer')
+    .map((fi) => ({
+      ...fi,
+      id: generateFloatingElementId(),
+      repeatGroupId: fi.repeatGroupId || fi.id,
+    }));
+
   return {
     ...sourcePage,
     id: generatePrintPageId(),
     title: `${baseTitle} (ទំព័រត ${continuationIndex})`,
     html: initialHtml,
-    floatingItems: [],
+    floatingItems: repeatedHeaderFooterItems,
     parentPageId: rootPageId,
     continuationIndex,
     autoFlow: sourcePage.autoFlow !== false,
@@ -630,11 +698,62 @@ export function createDefaultPrintPage(
     footerText: '',
     showHeader: false,
     showFooter: false,
+    headerAlign: 'left',
+    headerTextColor: '#64748b',
+    headerImageUrl: '',
+    headerImageHeightMm: 8,
+    headerImagePosition: 'left',
+    headerDividerStyle: 'solid',
+    headerDividerColor: '#cbd5e1',
+    headerDividerWidthPt: 0.75,
+    footerAlign: 'center',
+    footerTextColor: '#64748b',
+    footerImageUrl: '',
+    footerImageHeightMm: 7,
+    footerImagePosition: 'left',
+    footerDividerStyle: 'solid',
+    footerDividerColor: '#cbd5e1',
+    footerDividerWidthPt: 0.75,
+    showPageNumber: false,
+    pageNumberPosition: 'footer-right',
+    pageNumberFormat: 'kh_page_total',
+    pageNumberStart: 1,
+    pageNumberColor: '#475569',
+    hidePageNumberOnFirst: false,
     floatingItems: [],
     autoFlow: true,
     updatedAt: Date.now(),
   };
 }
+
+const VALID_DIVIDER_STYLES: HeaderFooterDividerStyle[] = [
+  'none',
+  'solid',
+  'dashed',
+  'dotted',
+  'double',
+  'gradient',
+];
+const VALID_HF_ALIGN: HeaderFooterAlign[] = ['left', 'center', 'right'];
+const VALID_PN_POSITIONS: PageNumberPosition[] = [
+  'header-left',
+  'header-center',
+  'header-right',
+  'footer-left',
+  'footer-center',
+  'footer-right',
+];
+const VALID_PN_FORMATS: PageNumberFormat[] = [
+  'number',
+  'number_total',
+  'kh_page',
+  'kh_page_total',
+  'kh_digits',
+  'kh_digits_total',
+  'en_page',
+  'en_page_total',
+  'dash_number',
+];
 
 export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
   const template: PrintTemplateId =
@@ -670,6 +789,9 @@ export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
     fontSizePt: Number.isFinite(Number(raw?.fontSizePt)) ? Number(raw.fontSizePt) : meta.defaultFontSizePt,
     lineHeight: Number.isFinite(Number(raw?.lineHeight)) ? Number(raw.lineHeight) : 1.5,
     letterSpacingPx: Number.isFinite(Number(raw?.letterSpacingPx)) ? Number(raw.letterSpacingPx) : 0,
+    ...(raw?.paragraphSpacingPt !== undefined && Number.isFinite(Number(raw.paragraphSpacingPt))
+      ? { paragraphSpacingPt: Math.max(0, Number(raw.paragraphSpacingPt)) }
+      : {}),
     textColor: typeof raw?.textColor === 'string' && raw.textColor ? raw.textColor : '#0f172a',
     backgroundColor: typeof raw?.backgroundColor === 'string' && raw.backgroundColor ? raw.backgroundColor : '#ffffff',
     pageColumns,
@@ -682,6 +804,73 @@ export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
     footerText: typeof raw?.footerText === 'string' ? raw.footerText : '',
     showHeader: Boolean(raw?.showHeader),
     showFooter: Boolean(raw?.showFooter),
+    headerAlign: VALID_HF_ALIGN.includes(raw?.headerAlign) ? raw.headerAlign : 'left',
+    headerTextColor:
+      typeof raw?.headerTextColor === 'string' && raw.headerTextColor ? raw.headerTextColor : '#64748b',
+    ...(raw?.headerFontSizePt !== undefined && Number.isFinite(Number(raw.headerFontSizePt)) && Number(raw.headerFontSizePt) > 0
+      ? { headerFontSizePt: Number(raw.headerFontSizePt) }
+      : {}),
+    headerImageUrl: typeof raw?.headerImageUrl === 'string' ? raw.headerImageUrl : '',
+    headerImageHeightMm:
+      Number.isFinite(Number(raw?.headerImageHeightMm)) && Number(raw.headerImageHeightMm) > 0
+        ? Math.max(3, Math.min(40, Number(raw.headerImageHeightMm)))
+        : 8,
+    headerImagePosition: VALID_HF_ALIGN.includes(raw?.headerImagePosition)
+      ? raw.headerImagePosition
+      : 'left',
+    headerDividerStyle: VALID_DIVIDER_STYLES.includes(raw?.headerDividerStyle)
+      ? raw.headerDividerStyle
+      : 'solid',
+    headerDividerColor:
+      typeof raw?.headerDividerColor === 'string' && raw.headerDividerColor
+        ? raw.headerDividerColor
+        : '#cbd5e1',
+    headerDividerWidthPt:
+      Number.isFinite(Number(raw?.headerDividerWidthPt)) && Number(raw.headerDividerWidthPt) > 0
+        ? Math.max(0.5, Math.min(6, Number(raw.headerDividerWidthPt)))
+        : 0.75,
+    footerAlign: VALID_HF_ALIGN.includes(raw?.footerAlign) ? raw.footerAlign : 'center',
+    footerTextColor:
+      typeof raw?.footerTextColor === 'string' && raw.footerTextColor ? raw.footerTextColor : '#64748b',
+    ...(raw?.footerFontSizePt !== undefined && Number.isFinite(Number(raw.footerFontSizePt)) && Number(raw.footerFontSizePt) > 0
+      ? { footerFontSizePt: Number(raw.footerFontSizePt) }
+      : {}),
+    footerImageUrl: typeof raw?.footerImageUrl === 'string' ? raw.footerImageUrl : '',
+    footerImageHeightMm:
+      Number.isFinite(Number(raw?.footerImageHeightMm)) && Number(raw.footerImageHeightMm) > 0
+        ? Math.max(3, Math.min(35, Number(raw.footerImageHeightMm)))
+        : 7,
+    footerImagePosition: VALID_HF_ALIGN.includes(raw?.footerImagePosition)
+      ? raw.footerImagePosition
+      : 'left',
+    footerDividerStyle: VALID_DIVIDER_STYLES.includes(raw?.footerDividerStyle)
+      ? raw.footerDividerStyle
+      : 'solid',
+    footerDividerColor:
+      typeof raw?.footerDividerColor === 'string' && raw.footerDividerColor
+        ? raw.footerDividerColor
+        : '#cbd5e1',
+    footerDividerWidthPt:
+      Number.isFinite(Number(raw?.footerDividerWidthPt)) && Number(raw.footerDividerWidthPt) > 0
+        ? Math.max(0.5, Math.min(6, Number(raw.footerDividerWidthPt)))
+        : 0.75,
+    showPageNumber: Boolean(raw?.showPageNumber),
+    pageNumberPosition: VALID_PN_POSITIONS.includes(raw?.pageNumberPosition)
+      ? raw.pageNumberPosition
+      : 'footer-right',
+    pageNumberFormat: VALID_PN_FORMATS.includes(raw?.pageNumberFormat)
+      ? raw.pageNumberFormat
+      : 'kh_page_total',
+    pageNumberStart:
+      Number.isFinite(Number(raw?.pageNumberStart)) && Number(raw.pageNumberStart) >= 0
+        ? Math.round(Number(raw.pageNumberStart))
+        : 1,
+    pageNumberColor:
+      typeof raw?.pageNumberColor === 'string' && raw.pageNumberColor ? raw.pageNumberColor : '#475569',
+    ...(raw?.pageNumberFontSizePt !== undefined && Number.isFinite(Number(raw.pageNumberFontSizePt)) && Number(raw.pageNumberFontSizePt) > 0
+      ? { pageNumberFontSizePt: Number(raw.pageNumberFontSizePt) }
+      : {}),
+    hidePageNumberOnFirst: Boolean(raw?.hidePageNumberOnFirst),
     floatingItems: Array.isArray(raw?.floatingItems)
       ? raw.floatingItems.map((fi: any) => normalizeFloatingElement(fi))
       : [],
@@ -693,6 +882,360 @@ export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
       : {}),
     autoFlow: raw?.autoFlow === false ? false : true,
     updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
+  };
+}
+
+const KHMER_DIGITS = ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'];
+
+export function toKhmerDigits(n: number): string {
+  return String(n).replace(/\d/g, (d) => KHMER_DIGITS[Number(d)] ?? d);
+}
+
+export function formatPrintPageNumber(
+  pageNumber: number,
+  totalPages: number,
+  format: PageNumberFormat = 'kh_page_total'
+): string {
+  const cur = Math.max(0, Math.round(pageNumber));
+  const tot = Math.max(cur, Math.round(totalPages));
+  switch (format) {
+    case 'number':
+      return `${cur}`;
+    case 'number_total':
+      return `${cur} / ${tot}`;
+    case 'kh_page':
+      return `ទំព័រ ${cur}`;
+    case 'kh_page_total':
+      return `ទំព័រ ${cur} / ${tot}`;
+    case 'kh_digits':
+      return toKhmerDigits(cur);
+    case 'kh_digits_total':
+      return `ទំព័រ ${toKhmerDigits(cur)} / ${toKhmerDigits(tot)}`;
+    case 'en_page':
+      return `Page ${cur}`;
+    case 'en_page_total':
+      return `Page ${cur} of ${tot}`;
+    case 'dash_number':
+      return `— ${cur} —`;
+    default:
+      return `${cur}`;
+  }
+}
+
+export function resolveHeaderFooterTokens(
+  text: string,
+  pageNumber: number,
+  totalPages: number
+): string {
+  if (!text) return '';
+  return text
+    .replace(/\{\{\s*page\s*\}\}/gi, String(pageNumber))
+    .replace(/\{\{\s*total\s*\}\}/gi, String(totalPages))
+    .replace(/\{\{\s*page_kh\s*\}\}/gi, toKhmerDigits(pageNumber))
+    .replace(/\{\{\s*total_kh\s*\}\}/gi, toKhmerDigits(totalPages));
+}
+
+/**
+ * Reusable Print Document Editor Style Preset — saves ALL formatting, paper layout,
+ * typography, spacing, columns, margins, borders, header/footer (including pinned
+ * Header/Footer images & textboxes), dividers, and page number settings.
+ */
+export interface PrintDocStylePreset {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+  // Paper & Layout
+  template: PrintTemplateId;
+  orientation: PrintOrientation;
+  marginTopMm: number;
+  marginRightMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  pageColumns: 1 | 2 | 3;
+  pageColumnGapMm: number;
+  pageColumnRule: boolean;
+  autoFlow: boolean;
+  // Typography & Colors
+  fontFamily: string;
+  fontSizePt: number;
+  lineHeight: number;
+  letterSpacingPx: number;
+  paragraphSpacingPt?: number;
+  textColor: string;
+  backgroundColor: string;
+  // Border Frame
+  borderStyle: PageBorderStyle;
+  borderColor: string;
+  borderWidthPt: number;
+  // Header & Footer + Dividers
+  showHeader: boolean;
+  headerText: string;
+  headerAlign: HeaderFooterAlign;
+  headerTextColor: string;
+  headerFontSizePt?: number;
+  headerImageUrl: string;
+  headerImageHeightMm: number;
+  headerImagePosition: HeaderFooterAlign;
+  headerDividerStyle: HeaderFooterDividerStyle;
+  headerDividerColor: string;
+  headerDividerWidthPt: number;
+  showFooter: boolean;
+  footerText: string;
+  footerAlign: HeaderFooterAlign;
+  footerTextColor: string;
+  footerFontSizePt?: number;
+  footerImageUrl: string;
+  footerImageHeightMm: number;
+  footerImagePosition: HeaderFooterAlign;
+  footerDividerStyle: HeaderFooterDividerStyle;
+  footerDividerColor: string;
+  footerDividerWidthPt: number;
+  // Page Numbers
+  showPageNumber: boolean;
+  pageNumberPosition: PageNumberPosition;
+  pageNumberFormat: PageNumberFormat;
+  pageNumberStart: number;
+  pageNumberColor: string;
+  pageNumberFontSizePt?: number;
+  hidePageNumberOnFirst: boolean;
+  /** Floating Images / Textboxes pinned as Header or Footer elements */
+  headerFooterFloatingItems?: PrintFloatingElement[];
+  updatedAt: number;
+}
+
+export function generatePrintDocStylePresetId(): string {
+  return `docstyle_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function extractStylePresetFromPage(
+  page: LessonPrintPage,
+  name: string,
+  options?: {
+    id?: string;
+    isDefault?: boolean;
+    includeHeaderFooter?: boolean;
+    paragraphSpacingPt?: number;
+  }
+): PrintDocStylePreset {
+  const norm = normalizePrintPage(page);
+  const includeHF = options?.includeHeaderFooter !== false;
+  const pinnedFloating = includeHF
+    ? (norm.floatingItems || [])
+        .filter((fi) => fi.repeatRole === 'header' || fi.repeatRole === 'footer')
+        .map((fi) => ({ ...fi, repeatGroupId: fi.repeatGroupId || fi.id }))
+    : [];
+
+  return stripUndefinedDeep({
+    id: options?.id || generatePrintDocStylePresetId(),
+    name: name.trim() || 'គំរូការកំណត់ Print',
+    ...(options?.isDefault ? { isDefault: true } : {}),
+    template: norm.template,
+    orientation: norm.orientation,
+    marginTopMm: norm.marginTopMm,
+    marginRightMm: norm.marginRightMm,
+    marginBottomMm: norm.marginBottomMm,
+    marginLeftMm: norm.marginLeftMm,
+    pageColumns: norm.pageColumns,
+    pageColumnGapMm: norm.pageColumnGapMm,
+    pageColumnRule: norm.pageColumnRule,
+    autoFlow: norm.autoFlow !== false,
+    fontFamily: norm.fontFamily,
+    fontSizePt: norm.fontSizePt,
+    lineHeight: norm.lineHeight,
+    letterSpacingPx: norm.letterSpacingPx,
+    ...(options?.paragraphSpacingPt !== undefined
+      ? { paragraphSpacingPt: options.paragraphSpacingPt }
+      : norm.paragraphSpacingPt !== undefined
+      ? { paragraphSpacingPt: norm.paragraphSpacingPt }
+      : {}),
+    textColor: norm.textColor,
+    backgroundColor: norm.backgroundColor,
+    borderStyle: norm.borderStyle,
+    borderColor: norm.borderColor,
+    borderWidthPt: norm.borderWidthPt,
+    showHeader: includeHF ? Boolean(norm.showHeader) : false,
+    headerText: includeHF ? norm.headerText || '' : '',
+    headerAlign: norm.headerAlign || 'left',
+    headerTextColor: norm.headerTextColor || '#64748b',
+    ...(norm.headerFontSizePt ? { headerFontSizePt: norm.headerFontSizePt } : {}),
+    headerImageUrl: includeHF ? norm.headerImageUrl || '' : '',
+    headerImageHeightMm: norm.headerImageHeightMm || 8,
+    headerImagePosition: norm.headerImagePosition || 'left',
+    headerDividerStyle: norm.headerDividerStyle || 'solid',
+    headerDividerColor: norm.headerDividerColor || '#cbd5e1',
+    headerDividerWidthPt: norm.headerDividerWidthPt || 0.75,
+    showFooter: includeHF ? Boolean(norm.showFooter) : false,
+    footerText: includeHF ? norm.footerText || '' : '',
+    footerAlign: norm.footerAlign || 'center',
+    footerTextColor: norm.footerTextColor || '#64748b',
+    ...(norm.footerFontSizePt ? { footerFontSizePt: norm.footerFontSizePt } : {}),
+    footerImageUrl: includeHF ? norm.footerImageUrl || '' : '',
+    footerImageHeightMm: norm.footerImageHeightMm || 7,
+    footerImagePosition: norm.footerImagePosition || 'left',
+    footerDividerStyle: norm.footerDividerStyle || 'solid',
+    footerDividerColor: norm.footerDividerColor || '#cbd5e1',
+    footerDividerWidthPt: norm.footerDividerWidthPt || 0.75,
+    showPageNumber: includeHF ? Boolean(norm.showPageNumber) : false,
+    pageNumberPosition: norm.pageNumberPosition || 'footer-right',
+    pageNumberFormat: norm.pageNumberFormat || 'kh_page_total',
+    pageNumberStart: norm.pageNumberStart ?? 1,
+    pageNumberColor: norm.pageNumberColor || '#475569',
+    ...(norm.pageNumberFontSizePt ? { pageNumberFontSizePt: norm.pageNumberFontSizePt } : {}),
+    hidePageNumberOnFirst: Boolean(norm.hidePageNumberOnFirst),
+    headerFooterFloatingItems: pinnedFloating,
+    updatedAt: Date.now(),
+  });
+}
+
+export function normalizePrintDocStylePreset(raw: any, index = 0): PrintDocStylePreset {
+  const normPage = normalizePrintPage(raw, index);
+  const pinnedFloating = Array.isArray(raw?.headerFooterFloatingItems)
+    ? raw.headerFooterFloatingItems.map((fi: any) => normalizeFloatingElement(fi))
+    : [];
+
+  return stripUndefinedDeep({
+    id: typeof raw?.id === 'string' && raw.id.trim() ? raw.id.trim() : generatePrintDocStylePresetId(),
+    name:
+      typeof raw?.name === 'string' && raw.name.trim()
+        ? raw.name.trim()
+        : `គំរូការកំណត់ ${index + 1}`,
+    ...(raw?.isDefault ? { isDefault: true } : {}),
+    template: normPage.template,
+    orientation: normPage.orientation,
+    marginTopMm: normPage.marginTopMm,
+    marginRightMm: normPage.marginRightMm,
+    marginBottomMm: normPage.marginBottomMm,
+    marginLeftMm: normPage.marginLeftMm,
+    pageColumns: normPage.pageColumns,
+    pageColumnGapMm: normPage.pageColumnGapMm,
+    pageColumnRule: normPage.pageColumnRule,
+    autoFlow: normPage.autoFlow !== false,
+    fontFamily: normPage.fontFamily,
+    fontSizePt: normPage.fontSizePt,
+    lineHeight: normPage.lineHeight,
+    letterSpacingPx: normPage.letterSpacingPx,
+    ...(normPage.paragraphSpacingPt !== undefined
+      ? { paragraphSpacingPt: normPage.paragraphSpacingPt }
+      : {}),
+    textColor: normPage.textColor,
+    backgroundColor: normPage.backgroundColor,
+    borderStyle: normPage.borderStyle,
+    borderColor: normPage.borderColor,
+    borderWidthPt: normPage.borderWidthPt,
+    showHeader: Boolean(normPage.showHeader),
+    headerText: normPage.headerText || '',
+    headerAlign: normPage.headerAlign || 'left',
+    headerTextColor: normPage.headerTextColor || '#64748b',
+    ...(normPage.headerFontSizePt ? { headerFontSizePt: normPage.headerFontSizePt } : {}),
+    headerImageUrl: normPage.headerImageUrl || '',
+    headerImageHeightMm: normPage.headerImageHeightMm || 8,
+    headerImagePosition: normPage.headerImagePosition || 'left',
+    headerDividerStyle: normPage.headerDividerStyle || 'solid',
+    headerDividerColor: normPage.headerDividerColor || '#cbd5e1',
+    headerDividerWidthPt: normPage.headerDividerWidthPt || 0.75,
+    showFooter: Boolean(normPage.showFooter),
+    footerText: normPage.footerText || '',
+    footerAlign: normPage.footerAlign || 'center',
+    footerTextColor: normPage.footerTextColor || '#64748b',
+    ...(normPage.footerFontSizePt ? { footerFontSizePt: normPage.footerFontSizePt } : {}),
+    footerImageUrl: normPage.footerImageUrl || '',
+    footerImageHeightMm: normPage.footerImageHeightMm || 7,
+    footerImagePosition: normPage.footerImagePosition || 'left',
+    footerDividerStyle: normPage.footerDividerStyle || 'solid',
+    footerDividerColor: normPage.footerDividerColor || '#cbd5e1',
+    footerDividerWidthPt: normPage.footerDividerWidthPt || 0.75,
+    showPageNumber: Boolean(normPage.showPageNumber),
+    pageNumberPosition: normPage.pageNumberPosition || 'footer-right',
+    pageNumberFormat: normPage.pageNumberFormat || 'kh_page_total',
+    pageNumberStart: normPage.pageNumberStart ?? 1,
+    pageNumberColor: normPage.pageNumberColor || '#475569',
+    ...(normPage.pageNumberFontSizePt ? { pageNumberFontSizePt: normPage.pageNumberFontSizePt } : {}),
+    hidePageNumberOnFirst: Boolean(normPage.hidePageNumberOnFirst),
+    headerFooterFloatingItems: pinnedFloating,
+    updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
+  });
+}
+
+export function normalizePrintDocStylePresetsList(rawList: any): PrintDocStylePreset[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.map((item, idx) => normalizePrintDocStylePreset(item, idx));
+}
+
+export function serializePrintDocStylePresetsForDb(
+  presets: PrintDocStylePreset[]
+): PrintDocStylePreset[] {
+  return stripUndefinedDeep(normalizePrintDocStylePresetsList(presets));
+}
+
+export function applyStylePresetToPage(
+  page: LessonPrintPage,
+  preset: PrintDocStylePreset
+): LessonPrintPage {
+  // Keep body floating elements intact, replace only pinned Header/Footer floating elements with preset's pinned ones
+  const existingBodyFloating = (page.floatingItems || []).filter(
+    (fi) => fi.repeatRole !== 'header' && fi.repeatRole !== 'footer'
+  );
+  const presetPinnedFloating = (preset.headerFooterFloatingItems || []).map((fi) => ({
+    ...fi,
+    id: generateFloatingElementId(),
+    repeatGroupId: fi.repeatGroupId || fi.id,
+  }));
+
+  return {
+    ...page,
+    template: preset.template,
+    orientation: preset.orientation,
+    marginTopMm: preset.marginTopMm,
+    marginRightMm: preset.marginRightMm,
+    marginBottomMm: preset.marginBottomMm,
+    marginLeftMm: preset.marginLeftMm,
+    pageColumns: preset.pageColumns,
+    pageColumnGapMm: preset.pageColumnGapMm,
+    pageColumnRule: preset.pageColumnRule,
+    autoFlow: preset.autoFlow,
+    fontFamily: preset.fontFamily,
+    fontSizePt: preset.fontSizePt,
+    lineHeight: preset.lineHeight,
+    letterSpacingPx: preset.letterSpacingPx,
+    ...(preset.paragraphSpacingPt !== undefined
+      ? { paragraphSpacingPt: preset.paragraphSpacingPt }
+      : {}),
+    textColor: preset.textColor,
+    backgroundColor: preset.backgroundColor,
+    borderStyle: preset.borderStyle,
+    borderColor: preset.borderColor,
+    borderWidthPt: preset.borderWidthPt,
+    showHeader: preset.showHeader,
+    headerText: preset.headerText,
+    headerAlign: preset.headerAlign,
+    headerTextColor: preset.headerTextColor,
+    headerFontSizePt: preset.headerFontSizePt,
+    headerImageUrl: preset.headerImageUrl,
+    headerImageHeightMm: preset.headerImageHeightMm,
+    headerImagePosition: preset.headerImagePosition,
+    headerDividerStyle: preset.headerDividerStyle,
+    headerDividerColor: preset.headerDividerColor,
+    headerDividerWidthPt: preset.headerDividerWidthPt,
+    showFooter: preset.showFooter,
+    footerText: preset.footerText,
+    footerAlign: preset.footerAlign,
+    footerTextColor: preset.footerTextColor,
+    footerFontSizePt: preset.footerFontSizePt,
+    footerImageUrl: preset.footerImageUrl,
+    footerImageHeightMm: preset.footerImageHeightMm,
+    footerImagePosition: preset.footerImagePosition,
+    footerDividerStyle: preset.footerDividerStyle,
+    footerDividerColor: preset.footerDividerColor,
+    footerDividerWidthPt: preset.footerDividerWidthPt,
+    showPageNumber: preset.showPageNumber,
+    pageNumberPosition: preset.pageNumberPosition,
+    pageNumberFormat: preset.pageNumberFormat,
+    pageNumberStart: preset.pageNumberStart,
+    pageNumberColor: preset.pageNumberColor,
+    pageNumberFontSizePt: preset.pageNumberFontSizePt,
+    hidePageNumberOnFirst: preset.hidePageNumberOnFirst,
+    floatingItems: [...existingBodyFloating, ...presetPinnedFloating],
+    updatedAt: Date.now(),
   };
 }
 

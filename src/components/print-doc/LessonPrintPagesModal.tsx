@@ -2050,10 +2050,15 @@ export default function LessonPrintPagesModal({
                                   );
                                 }
 
+                                const slotPageNum =
+                                  Math.max(0, selectedPages.findIndex((sp) => sp.id === slotPage.id)) + 1;
+
                                 return (
                                   <PrintDocPageRenderer
                                     key={`${slotPage.id}-${slotIdx}`}
                                     page={slotPage}
+                                    pageNumber={slotPageNum}
+                                    totalPages={Math.max(1, selectedPages.length)}
                                     cutLineMode={cutMode}
                                   />
                                 );
@@ -2103,7 +2108,11 @@ export default function LessonPrintPagesModal({
                                 overflow: 'hidden',
                               }}
                             >
-                              <PrintDocPageRenderer page={currentSinglePage} />
+                              <PrintDocPageRenderer
+                                page={currentSinglePage}
+                                pageNumber={safeSingleIdx + 1}
+                                totalPages={Math.max(1, selectedPages.length)}
+                              />
                             </div>
                           </div>
                         </div>

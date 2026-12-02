@@ -2,10 +2,13 @@
 
 import React from 'react';
 import {
+  HeaderFooterDividerStyle,
   LessonPrintPage,
   PrintFloatingElement,
+  formatPrintPageNumber,
   getPageDimensions,
   hexToRgba,
+  resolveHeaderFooterTokens,
   sanitizePrintDocHtml,
 } from './printDocTypes';
 
@@ -49,7 +52,7 @@ export const PRINT_DOC_CONTENT_CSS = `
   -webkit-touch-callout: default;
 }
 .bsis-print-doc-content p {
-  margin: 0 0 0.45em 0;
+  margin: 0 0 var(--bsis-para-gap, 0.45em) 0;
 }
 .bsis-print-doc-content p:last-child {
   margin-bottom: 0;
@@ -295,8 +298,349 @@ export function getFloatingElementBoxStyle(el: PrintFloatingElement): React.CSSP
   return base;
 }
 
+export function shouldShowHeaderBand(page: LessonPrintPage): boolean {
+  const hasHeaderContent =
+    Boolean(page.showHeader) &&
+    (Boolean(page.headerText && page.headerText.trim()) ||
+      Boolean(page.headerImageUrl && page.headerImageUrl.trim()) ||
+      (page.headerDividerStyle && page.headerDividerStyle !== 'none'));
+  const hasHeaderPageNum =
+    Boolean(page.showPageNumber) &&
+    Boolean(page.pageNumberPosition?.startsWith('header-'));
+  return hasHeaderContent || hasHeaderPageNum;
+}
+
+export function shouldShowFooterBand(page: LessonPrintPage): boolean {
+  const hasFooterContent =
+    Boolean(page.showFooter) &&
+    (Boolean(page.footerText && page.footerText.trim()) ||
+      Boolean(page.footerImageUrl && page.footerImageUrl.trim()) ||
+      (page.footerDividerStyle && page.footerDividerStyle !== 'none'));
+  const hasFooterPageNum =
+    Boolean(page.showPageNumber) &&
+    (!page.pageNumberPosition || page.pageNumberPosition.startsWith('footer-'));
+  return hasFooterContent || hasFooterPageNum;
+}
+
+function buildDividerBarElement(
+  dividerStyle: HeaderFooterDividerStyle | undefined,
+  color: string | undefined,
+  widthPt: number | undefined,
+  placement: 'header' | 'footer'
+) {
+  const st = dividerStyle || 'solid';
+  if (st === 'none') return null;
+  const col = color || '#cbd5e1';
+  const w = Math.max(0.5, Math.min(6, Number(widthPt) || 0.75));
+  const marginStyle: React.CSSProperties =
+    placement === 'header'
+      ? { marginTop: '1.3mm' }
+      : { marginBottom: '1.3mm' };
+
+  if (st === 'gradient') {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: `${Math.max(1, w)}pt`,
+          background: `linear-gradient(90deg, transparent 0%, ${col} 18%, ${col} 82%, transparent 100%)`,
+          borderRadius: '999px',
+          ...marginStyle,
+        }}
+      />
+    );
+  }
+
+  if (st === 'double') {
+    return (
+      <div
+        style={{
+          width: '100%',
+          borderTop: `${Math.max(1.8, w * 2.2)}pt double ${col}`,
+          height: 0,
+          ...marginStyle,
+        }}
+      />
+    );
+  }
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        borderTop: `${w}pt ${st} ${col}`,
+        height: 0,
+        ...marginStyle,
+      }}
+    />
+  );
+}
+
+export function PrintPageHeaderBand({
+  page,
+  pageNumber = 1,
+  totalPages = 1,
+}: {
+  page: LessonPrintPage;
+  pageNumber?: number;
+  totalPages?: number;
+}) {
+  if (!shouldShowHeaderBand(page)) return null;
+
+  const startNum = page.pageNumberStart ?? 1;
+  const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
+  const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const showPgNumHere =
+    Boolean(page.showPageNumber) &&
+    Boolean(page.pageNumberPosition?.startsWith('header-')) &&
+    !(page.hidePageNumberOnFirst && pageNumber <= 1);
+  const pgSlot =
+    page.pageNumberPosition === 'header-left'
+      ? 'left'
+      : page.pageNumberPosition === 'header-center'
+      ? 'center'
+      : 'right';
+
+  const resolvedText =
+    page.showHeader && page.headerText
+      ? resolveHeaderFooterTokens(page.headerText, displayPageNum, displayTotal)
+      : '';
+  const textSlot = page.headerAlign || 'left';
+  const imgUrl = page.showHeader && page.headerImageUrl ? page.headerImageUrl.trim() : '';
+  const imgSlot = page.headerImagePosition || 'left';
+  const imgH = page.headerImageHeightMm || 8;
+
+  const pgNumNode = showPgNumHere ? (
+    <span
+      style={{
+        color: page.pageNumberColor || '#475569',
+        fontSize: page.pageNumberFontSizePt ? `${page.pageNumberFontSizePt}pt` : '0.82em',
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {formatPrintPageNumber(displayPageNum, displayTotal, page.pageNumberFormat || 'kh_page_total')}
+    </span>
+  ) : null;
+
+  const imgNode = imgUrl ? (
+    <img
+      src={imgUrl}
+      alt="Header"
+      style={{
+        height: `${imgH}mm`,
+        width: 'auto',
+        maxWidth: '100%',
+        objectFit: 'contain',
+        display: 'block',
+      }}
+    />
+  ) : null;
+
+  const textNode = resolvedText ? (
+    <span
+      style={{
+        color: page.headerTextColor || '#64748b',
+        fontSize: page.headerFontSizePt ? `${page.headerFontSizePt}pt` : '0.78em',
+        lineHeight: 1.35,
+      }}
+    >
+      {resolvedText}
+    </span>
+  ) : null;
+
+  const renderSlot = (slot: 'left' | 'center' | 'right') => {
+    const items: React.ReactNode[] = [];
+    if (imgNode && imgSlot === slot) items.push(<React.Fragment key="img">{imgNode}</React.Fragment>);
+    if (textNode && textSlot === slot) items.push(<React.Fragment key="txt">{textNode}</React.Fragment>);
+    if (pgNumNode && pgSlot === slot) items.push(<React.Fragment key="pg">{pgNumNode}</React.Fragment>);
+    if (items.length === 0) return null;
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '2mm',
+          justifyContent:
+            slot === 'center' ? 'center' : slot === 'right' ? 'flex-end' : 'flex-start',
+          textAlign: slot,
+          minWidth: 0,
+        }}
+      >
+        {items}
+      </div>
+    );
+  };
+
+  const hasAnySlotContent = Boolean(imgNode || textNode || pgNumNode);
+  const dividerEl = page.showHeader
+    ? buildDividerBarElement(
+        page.headerDividerStyle,
+        page.headerDividerColor,
+        page.headerDividerWidthPt,
+        'header'
+      )
+    : showPgNumHere
+    ? buildDividerBarElement('solid', '#cbd5e1', 0.5, 'header')
+    : null;
+
+  return (
+    <div style={{ flexShrink: 0, marginBottom: '2.4mm', width: '100%' }}>
+      {hasAnySlotContent && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr auto 1fr',
+            alignItems: 'center',
+            gap: '2mm',
+            width: '100%',
+          }}
+        >
+          <div>{renderSlot('left')}</div>
+          <div>{renderSlot('center')}</div>
+          <div>{renderSlot('right')}</div>
+        </div>
+      )}
+      {dividerEl}
+    </div>
+  );
+}
+
+export function PrintPageFooterBand({
+  page,
+  pageNumber = 1,
+  totalPages = 1,
+}: {
+  page: LessonPrintPage;
+  pageNumber?: number;
+  totalPages?: number;
+}) {
+  if (!shouldShowFooterBand(page)) return null;
+
+  const startNum = page.pageNumberStart ?? 1;
+  const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
+  const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const showPgNumHere =
+    Boolean(page.showPageNumber) &&
+    (!page.pageNumberPosition || page.pageNumberPosition.startsWith('footer-')) &&
+    !(page.hidePageNumberOnFirst && pageNumber <= 1);
+  const pgSlot =
+    page.pageNumberPosition === 'footer-left'
+      ? 'left'
+      : page.pageNumberPosition === 'footer-center'
+      ? 'center'
+      : 'right';
+
+  const resolvedText =
+    page.showFooter && page.footerText
+      ? resolveHeaderFooterTokens(page.footerText, displayPageNum, displayTotal)
+      : '';
+  const textSlot = page.footerAlign || 'center';
+  const imgUrl = page.showFooter && page.footerImageUrl ? page.footerImageUrl.trim() : '';
+  const imgSlot = page.footerImagePosition || 'left';
+  const imgH = page.footerImageHeightMm || 7;
+
+  const pgNumNode = showPgNumHere ? (
+    <span
+      style={{
+        color: page.pageNumberColor || '#475569',
+        fontSize: page.pageNumberFontSizePt ? `${page.pageNumberFontSizePt}pt` : '0.8em',
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {formatPrintPageNumber(displayPageNum, displayTotal, page.pageNumberFormat || 'kh_page_total')}
+    </span>
+  ) : null;
+
+  const imgNode = imgUrl ? (
+    <img
+      src={imgUrl}
+      alt="Footer"
+      style={{
+        height: `${imgH}mm`,
+        width: 'auto',
+        maxWidth: '100%',
+        objectFit: 'contain',
+        display: 'block',
+      }}
+    />
+  ) : null;
+
+  const textNode = resolvedText ? (
+    <span
+      style={{
+        color: page.footerTextColor || '#64748b',
+        fontSize: page.footerFontSizePt ? `${page.footerFontSizePt}pt` : '0.76em',
+        lineHeight: 1.35,
+      }}
+    >
+      {resolvedText}
+    </span>
+  ) : null;
+
+  const renderSlot = (slot: 'left' | 'center' | 'right') => {
+    const items: React.ReactNode[] = [];
+    if (imgNode && imgSlot === slot) items.push(<React.Fragment key="img">{imgNode}</React.Fragment>);
+    if (textNode && textSlot === slot) items.push(<React.Fragment key="txt">{textNode}</React.Fragment>);
+    if (pgNumNode && pgSlot === slot) items.push(<React.Fragment key="pg">{pgNumNode}</React.Fragment>);
+    if (items.length === 0) return null;
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '2mm',
+          justifyContent:
+            slot === 'center' ? 'center' : slot === 'right' ? 'flex-end' : 'flex-start',
+          textAlign: slot,
+          minWidth: 0,
+        }}
+      >
+        {items}
+      </div>
+    );
+  };
+
+  const hasAnySlotContent = Boolean(imgNode || textNode || pgNumNode);
+  const dividerEl = page.showFooter
+    ? buildDividerBarElement(
+        page.footerDividerStyle,
+        page.footerDividerColor,
+        page.footerDividerWidthPt,
+        'footer'
+      )
+    : showPgNumHere
+    ? buildDividerBarElement('solid', '#cbd5e1', 0.5, 'footer')
+    : null;
+
+  return (
+    <div style={{ flexShrink: 0, marginTop: '2.4mm', width: '100%' }}>
+      {dividerEl}
+      {hasAnySlotContent && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr auto 1fr',
+            alignItems: 'center',
+            gap: '2mm',
+            width: '100%',
+          }}
+        >
+          <div>{renderSlot('left')}</div>
+          <div>{renderSlot('center')}</div>
+          <div>{renderSlot('right')}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface PrintDocPageRendererProps {
   page: LessonPrintPage;
+  /** Optional 1-based page number & total pages for automatic Page Numbering and {{page}}/{{total}} tokens */
+  pageNumber?: number;
+  totalPages?: number;
   /** Optional dashed cut line around the outer edge of this card (used in A4 tiling) */
   cutLineMode?: 'none' | 'right' | 'bottom' | 'both' | 'all';
   className?: string;
@@ -305,6 +649,8 @@ export interface PrintDocPageRendererProps {
 
 export default function PrintDocPageRenderer({
   page,
+  pageNumber = 1,
+  totalPages = 1,
   cutLineMode = 'none',
   className,
   style,
@@ -313,6 +659,9 @@ export default function PrintDocPageRenderer({
   const { outerFrameStyle, hasDoubleInner, innerBorderStyle } = getPageInnerBorderProps(page);
   const safeHtml = sanitizePrintDocHtml(page.html);
   const columnsStyle = getPageContentColumnsStyle(page);
+  const startNum = page.pageNumberStart ?? 1;
+  const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
+  const displayTotal = startNum + (Math.max(1, totalPages) - 1);
 
   const cutBorderStyle: React.CSSProperties = {};
   const cutRule = '0.5pt dashed #94a3b8';
@@ -351,20 +700,7 @@ export default function PrintDocPageRenderer({
         overflow: 'hidden',
       }}
     >
-      {page.showHeader && page.headerText ? (
-        <div
-          style={{
-            fontSize: '0.78em',
-            color: '#64748b',
-            borderBottom: '0.5pt solid #cbd5e1',
-            paddingBottom: '1.5mm',
-            marginBottom: '2.5mm',
-            flexShrink: 0,
-          }}
-        >
-          {page.headerText}
-        </div>
-      ) : null}
+      <PrintPageHeaderBand page={page} pageNumber={pageNumber} totalPages={totalPages} />
 
       <div
         style={{
@@ -393,21 +729,7 @@ export default function PrintDocPageRenderer({
         />
       </div>
 
-      {page.showFooter && page.footerText ? (
-        <div
-          style={{
-            fontSize: '0.76em',
-            color: '#64748b',
-            borderTop: '0.5pt solid #cbd5e1',
-            paddingTop: '1.5mm',
-            marginTop: '2.5mm',
-            flexShrink: 0,
-            textAlign: 'center',
-          }}
-        >
-          {page.footerText}
-        </div>
-      ) : null}
+      <PrintPageFooterBand page={page} pageNumber={pageNumber} totalPages={totalPages} />
     </div>
   );
 
@@ -428,6 +750,9 @@ export default function PrintDocPageRenderer({
         flexDirection: 'column',
         overflow: 'hidden',
         padding: hasFrame ? `${frameOuterGapMm}mm` : 0,
+        ...(page.paragraphSpacingPt !== undefined
+          ? ({ '--bsis-para-gap': `${page.paragraphSpacingPt}pt` } as React.CSSProperties)
+          : {}),
         ...cutBorderStyle,
         ...style,
       }}
@@ -454,9 +779,14 @@ export default function PrintDocPageRenderer({
         bodyArea
       )}
 
-      {/* Draggable Floating Layer (Textboxes, Callout Notes, Images) */}
+      {/* Draggable Floating Layer (Textboxes, Callout Notes, Images — including pinned Header/Footer elements) */}
       {(page.floatingItems || []).map((el) => {
         const boxStyle = getFloatingElementBoxStyle(el);
+        const rawElHtml = el.html || '';
+        const resolvedElHtml =
+          el.repeatRole === 'header' || el.repeatRole === 'footer'
+            ? resolveHeaderFooterTokens(rawElHtml, displayPageNum, displayTotal)
+            : rawElHtml;
         return (
           <div key={el.id} style={boxStyle}>
             {el.kind === 'image' ? (
@@ -487,7 +817,7 @@ export default function PrintDocPageRenderer({
                 ) : null}
                 <div
                   className="bsis-print-doc-content"
-                  dangerouslySetInnerHTML={{ __html: sanitizePrintDocHtml(el.html || '') }}
+                  dangerouslySetInnerHTML={{ __html: sanitizePrintDocHtml(resolvedElHtml) }}
                 />
               </>
             )}

@@ -8,6 +8,7 @@ import {
 } from '@/components/scores/certificateRichText';
 import {
   CM_TO_PX,
+  FloatingRepeatRole,
   FloatingStrokeStyle,
   LessonPrintPage,
   PrintFloatingElement,
@@ -66,6 +67,7 @@ const pillStyle: React.CSSProperties = {
 export interface FloatingElementInspectorBarProps {
   element: PrintFloatingElement;
   onUpdate: (patch: Partial<PrintFloatingElement>) => void;
+  onSetRepeatRole?: (role: FloatingRepeatRole) => void;
   onBringForward: () => void;
   onSendBackward: () => void;
   onDuplicate: () => void;
@@ -80,6 +82,7 @@ export interface FloatingElementInspectorBarProps {
 export function FloatingElementInspectorBar({
   element,
   onUpdate,
+  onSetRepeatRole,
   onBringForward,
   onSendBackward,
   onDuplicate,
@@ -303,6 +306,59 @@ export function FloatingElementInspectorBar({
         >
           ស្រមោល
         </button>
+
+        {/* Repeat Role: Turn any Image or Textbox into a Header or Footer repeated across pages */}
+        {onSetRepeatRole && (
+          <>
+            <span style={{ width: '1px', height: '18px', background: '#fcd34d', margin: '0 2px' }} />
+            <div
+              style={{
+                display: 'inline-flex',
+                borderRadius: '5px',
+                overflow: 'hidden',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+              }}
+              title="កំណត់រូបភាព ឬ Textbox នេះជា Header ឬ Footer (បង្ហាញដូចគ្នាគ្រប់ទំព័រ & រក្សាទុកក្នុង Preset)"
+            >
+              {(
+                [
+                  { id: 'none', label: 'ធម្មតា' },
+                  { id: 'header', label: 'Header' },
+                  { id: 'footer', label: 'Footer' },
+                ] as { id: FloatingRepeatRole; label: string }[]
+              ).map((r, rIdx) => {
+                const active = (element.repeatRole || 'none') === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => onSetRepeatRole(r.id)}
+                    style={{
+                      height: '22px',
+                      padding: '0 0.42rem',
+                      border: 'none',
+                      borderLeft: rIdx > 0 ? '1px solid #cbd5e1' : 'none',
+                      background: active
+                        ? r.id === 'header'
+                          ? '#2563eb'
+                          : r.id === 'footer'
+                          ? '#059669'
+                          : '#334155'
+                        : '#ffffff',
+                      color: active ? '#ffffff' : '#334155',
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
 
         {/* Actions */}
         <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
@@ -769,13 +825,17 @@ export default function PrintDocFloatingLayer({
               overflow: isSelected ? 'visible' : 'hidden',
               outline: isSelected
                 ? '1.5pt solid #4f46e5'
+                : el.repeatRole === 'header'
+                ? '0.75pt dashed rgba(37, 99, 235, 0.5)'
+                : el.repeatRole === 'footer'
+                ? '0.75pt dashed rgba(5, 150, 105, 0.5)'
                 : '0.75pt dashed rgba(100, 116, 139, 0.35)',
               outlineOffset: '1px',
               cursor: el.kind === 'image' ? 'move' : 'default',
               touchAction: el.kind === 'image' ? 'none' : 'auto',
             }}
           >
-            {/* Top Drag Handle Pill (always visible when selected, subtle hover grab for easy touch & mouse drag!) */}
+            {/* Top Drag Handle Pill (always visible when selected, or subtle badge when pinned as Header/Footer) */}
             <div
               onPointerDown={(e) => startPointerInteraction(e, el, 'drag')}
               style={{
@@ -785,11 +845,20 @@ export default function PrintDocFloatingLayer({
                 height: '18px',
                 padding: '0 6px',
                 borderRadius: '5px 5px 0 0',
-                background: isSelected ? '#4f46e5' : 'rgba(71, 85, 105, 0.78)',
+                background: isSelected
+                  ? '#4f46e5'
+                  : el.repeatRole === 'header'
+                  ? 'rgba(37, 99, 235, 0.85)'
+                  : el.repeatRole === 'footer'
+                  ? 'rgba(5, 150, 105, 0.85)'
+                  : 'rgba(71, 85, 105, 0.78)',
                 color: '#ffffff',
                 fontSize: '9px',
                 fontWeight: 700,
-                display: isSelected ? 'inline-flex' : 'none',
+                display:
+                  isSelected || el.repeatRole === 'header' || el.repeatRole === 'footer'
+                    ? 'inline-flex'
+                    : 'none',
                 alignItems: 'center',
                 gap: '3px',
                 cursor: 'grab',
@@ -801,7 +870,13 @@ export default function PrintDocFloatingLayer({
               title="ចុចអូសដើម្បីផ្លាស់ទី"
             >
               <AppIcon name="move" size={10} />
-              <span>អូសផ្លាស់ទី</span>
+              <span>
+                {el.repeatRole === 'header'
+                  ? 'Header'
+                  : el.repeatRole === 'footer'
+                  ? 'Footer'
+                  : 'អូសផ្លាស់ទី'}
+              </span>
             </div>
 
             {/* Inner Content */}

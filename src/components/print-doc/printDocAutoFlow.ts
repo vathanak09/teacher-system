@@ -1050,6 +1050,9 @@ function mountOffscreenMeasureEditor(page: LessonPrintPage): {
   sheet.style.fontSize = `${page.fontSizePt || 11}pt`;
   sheet.style.lineHeight = String(page.lineHeight || 1.5);
   sheet.style.letterSpacing = page.letterSpacingPx ? `${page.letterSpacingPx}px` : 'normal';
+  if (page.paragraphSpacingPt !== undefined) {
+    sheet.style.setProperty('--bsis-para-gap', `${page.paragraphSpacingPt}pt`);
+  }
   sheet.style.display = 'flex';
   sheet.style.flexDirection = 'column';
   sheet.style.overflow = 'hidden';
@@ -1069,11 +1072,18 @@ function mountOffscreenMeasureEditor(page: LessonPrintPage): {
   bodyArea.style.paddingLeft = `${innerPadLeft}mm`;
   bodyArea.style.overflow = 'hidden';
 
-  if (page.showHeader && page.headerText) {
+  const hasHeaderBand =
+    (Boolean(page.showHeader) &&
+      (Boolean(page.headerText && page.headerText.trim()) ||
+        Boolean(page.headerImageUrl && page.headerImageUrl.trim()) ||
+        (page.headerDividerStyle && page.headerDividerStyle !== 'none'))) ||
+    (Boolean(page.showPageNumber) && Boolean(page.pageNumberPosition?.startsWith('header-')));
+
+  if (hasHeaderBand) {
     const hdr = document.createElement('div');
-    hdr.style.cssText =
-      'font-size:0.78em;color:#64748b;border-bottom:0.5pt solid #cbd5e1;padding-bottom:1.5mm;margin-bottom:2.5mm;flex-shrink:0;';
-    hdr.textContent = page.headerText;
+    const hdrImgH = page.showHeader && page.headerImageUrl ? page.headerImageHeightMm || 8 : 0;
+    hdr.style.cssText = `font-size:${page.headerFontSizePt ? `${page.headerFontSizePt}pt` : '0.78em'};min-height:${hdrImgH > 0 ? `${hdrImgH}mm` : 'auto'};border-bottom:0.75pt solid #cbd5e1;padding-bottom:1.3mm;margin-bottom:2.4mm;flex-shrink:0;`;
+    hdr.textContent = page.headerText || (page.showPageNumber ? 'ទំព័រ 1 / 1' : ' ');
     bodyArea.appendChild(hdr);
   }
 
@@ -1102,11 +1112,19 @@ function mountOffscreenMeasureEditor(page: LessonPrintPage): {
   contentWrap.appendChild(editorEl);
   bodyArea.appendChild(contentWrap);
 
-  if (page.showFooter && page.footerText) {
+  const hasFooterBand =
+    (Boolean(page.showFooter) &&
+      (Boolean(page.footerText && page.footerText.trim()) ||
+        Boolean(page.footerImageUrl && page.footerImageUrl.trim()) ||
+        (page.footerDividerStyle && page.footerDividerStyle !== 'none'))) ||
+    (Boolean(page.showPageNumber) &&
+      (!page.pageNumberPosition || page.pageNumberPosition.startsWith('footer-')));
+
+  if (hasFooterBand) {
     const ftr = document.createElement('div');
-    ftr.style.cssText =
-      'font-size:0.76em;color:#64748b;border-top:0.5pt solid #cbd5e1;padding-top:1.5mm;margin-top:2.5mm;flex-shrink:0;text-align:center;';
-    ftr.textContent = page.footerText;
+    const ftrImgH = page.showFooter && page.footerImageUrl ? page.footerImageHeightMm || 7 : 0;
+    ftr.style.cssText = `font-size:${page.footerFontSizePt ? `${page.footerFontSizePt}pt` : '0.76em'};min-height:${ftrImgH > 0 ? `${ftrImgH}mm` : 'auto'};border-top:0.75pt solid #cbd5e1;padding-top:1.3mm;margin-top:2.4mm;flex-shrink:0;text-align:center;`;
+    ftr.textContent = page.footerText || (page.showPageNumber ? 'ទំព័រ 1 / 1' : ' ');
     bodyArea.appendChild(ftr);
   }
 

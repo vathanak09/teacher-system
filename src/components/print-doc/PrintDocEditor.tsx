@@ -3,26 +3,37 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from '@/components/AppIcons';
+import { settingsService } from '@/services/db';
 import {
   BUILTIN_RICH_FONT_CHOICES,
   formatLocalFontFamilyCss,
 } from '@/components/scores/certificateRichText';
 import {
+  FloatingRepeatRole,
+  HeaderFooterAlign,
+  HeaderFooterDividerStyle,
   LessonPrintPage,
   PageBorderStyle,
+  PageNumberFormat,
+  PageNumberPosition,
   PRINT_TEMPLATE_LIST,
   PRINT_TEMPLATE_MAP,
+  PrintDocStylePreset,
   PrintFloatingElement,
   PrintOrientation,
   PrintTemplateId,
   STARTER_TEMPLATES,
+  applyStylePresetToPage,
   createContinuationPrintPage,
   createDefaultPrintPage,
   createFloatingElement,
+  extractStylePresetFromPage,
   generateFloatingElementId,
   generatePrintPageId,
   getA4TilingSpec,
   getPageDimensions,
+  normalizePrintDocStylePresetsList,
+  serializePrintDocStylePresetsForDb,
 } from './printDocTypes';
 import PrintDocFloatingLayer, {
   FloatingElementInspectorBar,
@@ -40,6 +51,8 @@ import {
 } from './printDocAutoFlow';
 import PrintDocPageRenderer, {
   PRINT_DOC_CONTENT_CSS,
+  PrintPageFooterBand,
+  PrintPageHeaderBand,
   getPageContentColumnsStyle,
   getPageInnerBorderProps,
 } from './PrintDocPageRenderer';
@@ -104,6 +117,7 @@ export interface PrintDocEditorProps {
 }
 
 const FLOATING_CLIPBOARD_MARKER = '__BSIS_FLOATING_CLIP__:';
+const STYLE_PRESETS_STORAGE_KEY = 'bsis_print_doc_style_presets_v1';
 
 type OpenPopover =
   | null
@@ -118,6 +132,7 @@ type OpenPopover =
   | 'margins'
   | 'border'
   | 'headerFooter'
+  | 'stylePresets'
   | 'starter'
   | 'fontSize';
 
@@ -261,6 +276,21 @@ export default function PrintDocEditor({
   // Quick save status
   const [quickSaveState, setQuickSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
+  // Reusable Page Formatting & Layout Style Presets (saved to Firestore + localStorage)
+  const [stylePresets, setStylePresets] = useState<PrintDocStylePreset[]>([]);
+  const [selectedStylePresetId, setSelectedStylePresetId] = useState<string | null>(null);
+  const [stylePresetNameInput, setStylePresetNameInput] = useState<string>('');
+  const [presetIncludeHF, setPresetIncludeHF] = useState<boolean>(true);
+  const [stylePresetSaving, setStylePresetSaving] = useState<boolean>(false);
+
+  // Header / Footer / Page Number popover UI state
+  const [hfTab, setHfTab] = useState<'header' | 'footer' | 'pageNumber'>('header');
+  const [hfUploadTarget, setHfUploadTarget] = useState<
+    'headerBand' | 'footerBand' | 'headerFloat' | 'footerFloat' | null
+  >(null);
+  const [isUploadingHfImage, setIsUploadingHfImage] = useState<boolean>(false);
+  const hfFileInputRef = useRef<HTMLInputElement | null>(null);
+
   // Floating draggable elements & auto-flow nested continuation state
   const [selectedFloatingId, setSelectedFloatingId] = useState<string | null>(null);
   const [imageInsertAsFloating, setImageInsertAsFloating] = useState<boolean>(true);
@@ -304,6 +334,39 @@ export default function PrintDocEditor({
   const historyRef = useRef<Record<string, { stack: string[]; index: number }>>({});
   const lastLoadedPageKeyRef = useRef<string>('');
   const typingTimerRef = useRef<number | null>(null);
+
+  // Load & subscribe to reusable Print Document Style Presets (localStorage + Firestore global settings)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(STYLE_PRESETS_STORAGE_KEY);
+        if (raw) {
+          const parsed = normalizePrintDocStylePresetsList(JSON.parse(raw));
+          if (parsed.length > 0) setStylePresets(parsed);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    const unsub = settingsService.subscribeOne('printDocStylePresets', (data: any) => {
+      if (data && Array.isArray(data.presets)) {
+        const normalized = normalizePrintDocStylePresetsList(data.presets);
+        setStylePresets(normalized);
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(STYLE_PRESETS_STORAGE_KEY, JSON.stringify(normalized));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    });
+
+    return () => {
+      unsub();
+    };
+  }, []);
 
   // Keep activePageId valid whenever pages array changes
   useEffect(() => {
@@ -477,6 +540,7 @@ export default function PrintDocEditor({
         'fontSizePt',
         'lineHeight',
         'letterSpacingPx',
+        'paragraphSpacingPt',
         'textColor',
         'backgroundColor',
         'borderStyle',
@@ -484,8 +548,33 @@ export default function PrintDocEditor({
         'borderWidthPt',
         'showHeader',
         'headerText',
+        'headerAlign',
+        'headerTextColor',
+        'headerFontSizePt',
+        'headerImageUrl',
+        'headerImageHeightMm',
+        'headerImagePosition',
+        'headerDividerStyle',
+        'headerDividerColor',
+        'headerDividerWidthPt',
         'showFooter',
         'footerText',
+        'footerAlign',
+        'footerTextColor',
+        'footerFontSizePt',
+        'footerImageUrl',
+        'footerImageHeightMm',
+        'footerImagePosition',
+        'footerDividerStyle',
+        'footerDividerColor',
+        'footerDividerWidthPt',
+        'showPageNumber',
+        'pageNumberPosition',
+        'pageNumberFormat',
+        'pageNumberStart',
+        'pageNumberColor',
+        'pageNumberFontSizePt',
+        'hidePageNumberOnFirst',
         'autoFlow',
       ];
       const sharedPatch: Partial<LessonPrintPage> = {};
@@ -651,6 +740,7 @@ export default function PrintDocEditor({
         activePage.fontSizePt,
         activePage.lineHeight,
         activePage.letterSpacingPx,
+        activePage.paragraphSpacingPt ?? '',
         activePage.fontFamily,
         activePage.marginTopMm,
         activePage.marginRightMm,
@@ -659,8 +749,13 @@ export default function PrintDocEditor({
         activePage.pageColumns,
         activePage.pageColumnGapMm,
         activePage.pageColumnRule ? '1' : '0',
-        activePage.showHeader ? activePage.headerText : '',
-        activePage.showFooter ? activePage.footerText : '',
+        activePage.showHeader
+          ? `${activePage.headerText || ''}:${activePage.headerImageUrl || ''}:${activePage.headerImageHeightMm || 8}:${activePage.headerDividerStyle || 'solid'}`
+          : '',
+        activePage.showFooter
+          ? `${activePage.footerText || ''}:${activePage.footerImageUrl || ''}:${activePage.footerImageHeightMm || 7}:${activePage.footerDividerStyle || 'solid'}`
+          : '',
+        activePage.showPageNumber ? `${activePage.pageNumberPosition || 'footer-right'}` : '',
         activePage.borderStyle,
         activePage.borderWidthPt,
       ].join('|')
@@ -1255,14 +1350,39 @@ export default function PrintDocEditor({
       const currPages = pagesRef.current;
       const currPage = currPages.find((p) => p.id === activePage?.id);
       if (!currPage) return;
-      const nextItems = (currPage.floatingItems || []).map((el) =>
-        el.id === id ? { ...el, ...patch } : el
-      );
-      onChange(
-        currPages.map((p) =>
-          p.id === currPage.id ? { ...p, floatingItems: nextItems, updatedAt: Date.now() } : p
-        )
-      );
+      const targetEl = (currPage.floatingItems || []).find((el) => el.id === id);
+      if (!targetEl) return;
+      const syncGroupId =
+        targetEl.repeatRole === 'header' || targetEl.repeatRole === 'footer'
+          ? targetEl.repeatGroupId || targetEl.id
+          : null;
+      const now = Date.now();
+      const { id: _ignoreId, ...syncPatch } = patch;
+
+      const nextPages = currPages.map((p) => {
+        if (p.id === currPage.id) {
+          const nextItems = (p.floatingItems || []).map((el) =>
+            el.id === id ? { ...el, ...patch } : el
+          );
+          return { ...p, floatingItems: nextItems, updatedAt: now };
+        }
+        if (syncGroupId) {
+          const hasMatch = (p.floatingItems || []).some(
+            (el) => el.repeatGroupId === syncGroupId || el.id === syncGroupId
+          );
+          if (hasMatch) {
+            const nextItems = (p.floatingItems || []).map((el) =>
+              el.repeatGroupId === syncGroupId || el.id === syncGroupId
+                ? { ...el, ...syncPatch }
+                : el
+            );
+            return { ...p, floatingItems: nextItems, updatedAt: now };
+          }
+        }
+        return p;
+      });
+      pagesRef.current = nextPages;
+      onChange(nextPages);
     },
     [activePage?.id, onChange]
   );
@@ -1270,11 +1390,382 @@ export default function PrintDocEditor({
   const handleDeleteFloatingElement = useCallback(
     (id: string) => {
       if (!activePage) return;
-      const nextItems = (activePage.floatingItems || []).filter((el) => el.id !== id);
-      updateActivePage({ floatingItems: nextItems });
+      const currPages = pagesRef.current;
+      const targetEl = (activePage.floatingItems || []).find((el) => el.id === id);
+      const syncGroupId =
+        targetEl && (targetEl.repeatRole === 'header' || targetEl.repeatRole === 'footer')
+          ? targetEl.repeatGroupId || targetEl.id
+          : null;
+      const now = Date.now();
+      const nextPages = currPages.map((p) => {
+        if (p.id === activePage.id) {
+          return {
+            ...p,
+            floatingItems: (p.floatingItems || []).filter((el) => el.id !== id),
+            updatedAt: now,
+          };
+        }
+        if (syncGroupId) {
+          const filtered = (p.floatingItems || []).filter(
+            (el) => el.repeatGroupId !== syncGroupId && el.id !== syncGroupId
+          );
+          if (filtered.length !== (p.floatingItems || []).length) {
+            return { ...p, floatingItems: filtered, updatedAt: now };
+          }
+        }
+        return p;
+      });
+      pagesRef.current = nextPages;
+      onChange(nextPages);
       if (selectedFloatingId === id) setSelectedFloatingId(null);
     },
-    [activePage, selectedFloatingId, updateActivePage]
+    [activePage, onChange, selectedFloatingId]
+  );
+
+  const handleSetFloatingRepeatRole = useCallback(
+    (id: string, nextRole: FloatingRepeatRole) => {
+      if (!activePage) return;
+      const currPages = pagesRef.current;
+      const targetEl = (activePage.floatingItems || []).find((el) => el.id === id);
+      if (!targetEl) return;
+      const groupId = targetEl.repeatGroupId || targetEl.id;
+      const now = Date.now();
+
+      if (nextRole === 'none') {
+        // Keep only on active page, clear repeat role, remove synced copies from other pages
+        const nextPages = currPages.map((p) => {
+          if (p.id === activePage.id) {
+            return {
+              ...p,
+              floatingItems: (p.floatingItems || []).map((el) =>
+                el.id === id ? { ...el, repeatRole: undefined, repeatGroupId: undefined } : el
+              ),
+              updatedAt: now,
+            };
+          }
+          const filtered = (p.floatingItems || []).filter(
+            (el) => el.repeatGroupId !== groupId && el.id !== groupId
+          );
+          if (filtered.length !== (p.floatingItems || []).length) {
+            return { ...p, floatingItems: filtered, updatedAt: now };
+          }
+          return p;
+        });
+        pagesRef.current = nextPages;
+        onChange(nextPages);
+        showQuickToast('បានប្តូរជាធាតុធម្មតា (សម្រាប់តែទំព័រនេះ)');
+        return;
+      }
+
+      const updatedMaster: PrintFloatingElement = {
+        ...targetEl,
+        repeatRole: nextRole,
+        repeatGroupId: groupId,
+      };
+      const nextPages = currPages.map((p) => {
+        if (p.id === activePage.id) {
+          return {
+            ...p,
+            floatingItems: (p.floatingItems || []).map((el) =>
+              el.id === id ? updatedMaster : el
+            ),
+            updatedAt: now,
+          };
+        }
+        const existingIdx = (p.floatingItems || []).findIndex(
+          (el) => el.repeatGroupId === groupId || el.id === groupId
+        );
+        const list = [...(p.floatingItems || [])];
+        if (existingIdx >= 0) {
+          list[existingIdx] = { ...updatedMaster, id: list[existingIdx].id };
+        } else {
+          list.push({ ...updatedMaster, id: generateFloatingElementId() });
+        }
+        return { ...p, floatingItems: list, updatedAt: now };
+      });
+      pagesRef.current = nextPages;
+      onChange(nextPages);
+      showQuickToast(
+        nextRole === 'header'
+          ? 'បានកំណត់ជា Header លើគ្រប់ទំព័រ! (អាចអូសកែទីតាំង និងទំហំបាន)'
+          : 'បានកំណត់ជា Footer លើគ្រប់ទំព័រ! (អាចអូសកែទីតាំង និងទំហំបាន)'
+      );
+    },
+    [activePage, onChange, showQuickToast]
+  );
+
+  const handleCreateHeaderFooterFloating = useCallback(
+    (role: 'header' | 'footer', kind: 'image' | 'textbox', imageUrl?: string) => {
+      if (!activePage) return;
+      const dims = getPageDimensions(activePage.template, activePage.orientation);
+      const pageWMm = dims.widthCm * 10;
+      const pageHMm = dims.heightCm * 10;
+      const groupId = generateFloatingElementId();
+
+      const overrides: Partial<PrintFloatingElement> =
+        kind === 'image'
+          ? {
+              imageUrl: imageUrl || '',
+              widthMm: Math.round(Math.min(pageWMm * 0.25, 36)),
+              xMm: Math.max(4, activePage.marginLeftMm || 10),
+              yMm: role === 'header' ? 4 : Math.max(8, Math.round(pageHMm - 18)),
+              repeatRole: role,
+              repeatGroupId: groupId,
+            }
+          : {
+              widthMm: Math.round(Math.max(45, pageWMm - (activePage.marginLeftMm || 10) - (activePage.marginRightMm || 10))),
+              xMm: Math.max(4, activePage.marginLeftMm || 10),
+              yMm: role === 'header' ? 4 : Math.max(8, Math.round(pageHMm - 15)),
+              html:
+                role === 'header'
+                  ? `<p style="margin:0;">${postTitle ? postTitle.replace(/</g, '&lt;') : 'ក្បាលទំព័រ (Header) — សាលា...'}</p>`
+                  : `<p style="margin:0;">ជើងទំព័រ (Footer) — ទំព័រ {{page}} / {{total}}</p>`,
+              fillColor: 'transparent',
+              strokeStyle: 'none',
+              strokeWidthPt: 0,
+              paddingMm: 1,
+              fontSizePt: Math.max(8.5, (activePage.fontSizePt || 11) - 2),
+              textColor: '#475569',
+              textAlign: role === 'footer' ? 'center' : 'left',
+              repeatRole: role,
+              repeatGroupId: groupId,
+            };
+
+      const created = createFloatingElement(kind, activePage, overrides);
+      const now = Date.now();
+      const nextPages = pagesRef.current.map((p) => {
+        const clone = p.id === activePage.id ? created : { ...created, id: generateFloatingElementId() };
+        return {
+          ...p,
+          floatingItems: [...(p.floatingItems || []), clone],
+          updatedAt: now,
+        };
+      });
+      pagesRef.current = nextPages;
+      onChange(nextPages);
+      setSelectedFloatingId(created.id);
+      setOpenPopover(null);
+      showQuickToast(
+        role === 'header'
+          ? `បានបន្ថែម ${kind === 'image' ? 'រូបភាព' : 'Textbox'} Header លើគ្រប់ទំព័រ!`
+          : `បានបន្ថែម ${kind === 'image' ? 'រូបភាព' : 'Textbox'} Footer លើគ្រប់ទំព័រ!`
+      );
+    },
+    [activePage, onChange, postTitle, showQuickToast]
+  );
+
+  const handleApplyHeaderFooterToAllPages = useCallback(() => {
+    if (!activePage) return;
+    const pinnedHF = (activePage.floatingItems || [])
+      .filter((fi) => fi.repeatRole === 'header' || fi.repeatRole === 'footer')
+      .map((fi) => ({ ...fi, repeatGroupId: fi.repeatGroupId || fi.id }));
+    const now = Date.now();
+
+    const nextPages = pagesRef.current.map((p) => {
+      if (p.id === activePage.id) return p;
+      const bodyFloating = (p.floatingItems || []).filter(
+        (fi) => fi.repeatRole !== 'header' && fi.repeatRole !== 'footer'
+      );
+      const clonedHF = pinnedHF.map((fi) => ({ ...fi, id: generateFloatingElementId() }));
+      return {
+        ...p,
+        showHeader: activePage.showHeader,
+        headerText: activePage.headerText,
+        headerAlign: activePage.headerAlign,
+        headerTextColor: activePage.headerTextColor,
+        headerFontSizePt: activePage.headerFontSizePt,
+        headerImageUrl: activePage.headerImageUrl,
+        headerImageHeightMm: activePage.headerImageHeightMm,
+        headerImagePosition: activePage.headerImagePosition,
+        headerDividerStyle: activePage.headerDividerStyle,
+        headerDividerColor: activePage.headerDividerColor,
+        headerDividerWidthPt: activePage.headerDividerWidthPt,
+        showFooter: activePage.showFooter,
+        footerText: activePage.footerText,
+        footerAlign: activePage.footerAlign,
+        footerTextColor: activePage.footerTextColor,
+        footerFontSizePt: activePage.footerFontSizePt,
+        footerImageUrl: activePage.footerImageUrl,
+        footerImageHeightMm: activePage.footerImageHeightMm,
+        footerImagePosition: activePage.footerImagePosition,
+        footerDividerStyle: activePage.footerDividerStyle,
+        footerDividerColor: activePage.footerDividerColor,
+        footerDividerWidthPt: activePage.footerDividerWidthPt,
+        showPageNumber: activePage.showPageNumber,
+        pageNumberPosition: activePage.pageNumberPosition,
+        pageNumberFormat: activePage.pageNumberFormat,
+        pageNumberStart: activePage.pageNumberStart,
+        pageNumberColor: activePage.pageNumberColor,
+        pageNumberFontSizePt: activePage.pageNumberFontSizePt,
+        hidePageNumberOnFirst: activePage.hidePageNumberOnFirst,
+        floatingItems: [...bodyFloating, ...clonedHF],
+        updatedAt: now,
+      };
+    });
+
+    pagesRef.current = nextPages;
+    onChange(nextPages);
+    showQuickToast(`បានអនុវត្ត Header / Footer & លេខទំព័រ លើគ្រប់ ${nextPages.length} ទំព័ររួចរាល់!`);
+  }, [activePage, onChange, showQuickToast]);
+
+  const handleUploadHfImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
+    const target = hfUploadTarget;
+    setHfUploadTarget(null);
+    if (!file || !target) return;
+
+    try {
+      setIsUploadingHfImage(true);
+      const url = await uploadImageFile(file, postCode);
+      if (target === 'headerBand') {
+        updateActivePage({ headerImageUrl: url, showHeader: true });
+        showQuickToast('បានបញ្ចូលរូបភាពក្បាលទំព័រ (Header) រួចរាល់!');
+      } else if (target === 'footerBand') {
+        updateActivePage({ footerImageUrl: url, showFooter: true });
+        showQuickToast('បានបញ្ចូលរូបភាពជើងទំព័រ (Footer) រួចរាល់!');
+      } else if (target === 'headerFloat') {
+        handleCreateHeaderFooterFloating('header', 'image', url);
+      } else if (target === 'footerFloat') {
+        handleCreateHeaderFooterFloating('footer', 'image', url);
+      }
+    } catch (err) {
+      console.error('Upload header/footer image failed:', err);
+      alert('បរាជ័យក្នុងការបញ្ចូលរូបភាព Header/Footer។ សូមសាកល្បងម្តងទៀត!');
+    } finally {
+      setIsUploadingHfImage(false);
+    }
+  };
+
+  // --- Reusable Style Presets (Save / Apply / Default / Delete) ---
+  const persistStylePresets = useCallback(async (nextList: PrintDocStylePreset[]) => {
+    const serialized = serializePrintDocStylePresetsForDb(nextList);
+    setStylePresets(serialized);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(STYLE_PRESETS_STORAGE_KEY, JSON.stringify(serialized));
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      setStylePresetSaving(true);
+      await settingsService.add({ presets: serialized }, 'printDocStylePresets');
+    } catch (err) {
+      console.error('Failed to save print doc style presets to Firestore:', err);
+    } finally {
+      setStylePresetSaving(false);
+    }
+  }, []);
+
+  const handleSaveStylePreset = useCallback(
+    async (mode: 'new' | 'update') => {
+      if (!activePage) return;
+      const existing =
+        mode === 'update' && selectedStylePresetId
+          ? stylePresets.find((pr) => pr.id === selectedStylePresetId)
+          : undefined;
+      const chosenName =
+        stylePresetNameInput.trim() ||
+        existing?.name ||
+        `${PRINT_TEMPLATE_MAP[activePage.template]?.shortLabel || 'A4'} · ${activePage.fontSizePt}pt · ${activePage.pageColumns}ជួរ`;
+
+      const captured = extractStylePresetFromPage(activePage, chosenName, {
+        id: existing?.id,
+        isDefault: existing?.isDefault,
+        includeHeaderFooter: presetIncludeHF,
+        paragraphSpacingPt: activePage.paragraphSpacingPt ?? activeParaGapPt,
+      });
+
+      const nextList = existing
+        ? stylePresets.map((pr) => (pr.id === existing.id ? captured : pr))
+        : [captured, ...stylePresets];
+
+      await persistStylePresets(nextList);
+      setSelectedStylePresetId(captured.id);
+      setStylePresetNameInput(captured.name);
+      showQuickToast(
+        existing
+          ? `បានធ្វើបច្ចុប្បន្នភាព Preset «${captured.name}» រួចរាល់!`
+          : `បានរក្សាទុក Preset «${captured.name}» រួចរាល់!`
+      );
+    },
+    [
+      activePage,
+      activeParaGapPt,
+      persistStylePresets,
+      presetIncludeHF,
+      selectedStylePresetId,
+      showQuickToast,
+      stylePresetNameInput,
+      stylePresets,
+    ]
+  );
+
+  const handleApplyStylePreset = useCallback(
+    (preset: PrintDocStylePreset, scope: 'current' | 'all') => {
+      if (!activePage) return;
+      const rootId = activePage.parentPageId || activePage.id;
+      const nextPages = pagesRef.current.map((p) => {
+        const shouldApply =
+          scope === 'all' || p.id === activePage.id || p.id === rootId || p.parentPageId === rootId;
+        return shouldApply ? applyStylePresetToPage(p, preset) : p;
+      });
+      pagesRef.current = nextPages;
+      onChange(nextPages);
+      setActiveFontFamily(preset.fontFamily);
+      setActiveFontSizePt(preset.fontSizePt);
+      setActiveLineHeight(preset.lineHeight);
+      setActiveLetterSpacingPx(preset.letterSpacingPx);
+      setActiveTextColor(preset.textColor);
+      if (preset.paragraphSpacingPt !== undefined) {
+        setActiveParaGapPt(preset.paragraphSpacingPt);
+      }
+      setSelectedStylePresetId(preset.id);
+      setStylePresetNameInput(preset.name);
+      setOpenPopover(null);
+      showQuickToast(
+        scope === 'all'
+          ? `បានអនុវត្ត Preset «${preset.name}» លើគ្រប់ ${nextPages.length} ទំព័រ!`
+          : `បានអនុវត្ត Preset «${preset.name}» លើទំព័រនេះ!`
+      );
+    },
+    [activePage, onChange, showQuickToast]
+  );
+
+  const handleToggleDefaultStylePreset = useCallback(
+    async (presetId: string) => {
+      const target = stylePresets.find((pr) => pr.id === presetId);
+      if (!target) return;
+      const nextDefault = !target.isDefault;
+      const nextList = stylePresets.map((pr) => ({
+        ...pr,
+        isDefault: pr.id === presetId ? nextDefault : false,
+      }));
+      await persistStylePresets(nextList);
+      showQuickToast(
+        nextDefault
+          ? `បានកំណត់ «${target.name}» ជា Preset លំនាំដើមសម្រាប់ទំព័រថ្មី!`
+          : 'បានដកការកំណត់ Preset លំនាំដើម។'
+      );
+    },
+    [persistStylePresets, showQuickToast, stylePresets]
+  );
+
+  const handleDeleteStylePreset = useCallback(
+    async (presetId: string) => {
+      const target = stylePresets.find((pr) => pr.id === presetId);
+      if (!target) return;
+      if (!window.confirm(`លុប Preset «${target.name}» មែនទេ?`)) return;
+      const nextList = stylePresets.filter((pr) => pr.id !== presetId);
+      await persistStylePresets(nextList);
+      if (selectedStylePresetId === presetId) {
+        setSelectedStylePresetId(null);
+        setStylePresetNameInput('');
+      }
+      showQuickToast(`បានលុប Preset «${target.name}»`);
+    },
+    [persistStylePresets, selectedStylePresetId, showQuickToast, stylePresets]
   );
 
   const handleDuplicateFloatingElement = useCallback(
@@ -1682,7 +2173,14 @@ export default function PrintDocEditor({
   // Page management handlers
   const handleAddPage = (template: PrintTemplateId, initialHtml?: string, customTitle?: string) => {
     const nextIdx = pages.length + 1;
-    const created = createDefaultPrintPage(template, nextIdx, initialHtml);
+    let created = createDefaultPrintPage(template, nextIdx, initialHtml);
+    const defaultPreset = stylePresets.find((pr) => pr.isDefault);
+    if (defaultPreset) {
+      created = {
+        ...applyStylePresetToPage(created, defaultPreset),
+        template,
+      };
+    }
     if (customTitle) created.title = customTitle;
     const nextPages = [...pages, created];
     onChange(nextPages);
@@ -2007,6 +2505,12 @@ export default function PrintDocEditor({
   const canUndo = Boolean(historyEntry && historyEntry.index > 0);
   const canRedo = Boolean(historyEntry && historyEntry.index < historyEntry.stack.length - 1);
 
+  const activePageIdx = Math.max(
+    0,
+    pages.findIndex((p) => p.id === activePage.id)
+  );
+  const totalPagesCount = Math.max(1, pages.length);
+
   const paperEditableBody = (
     <div
       style={{
@@ -2023,20 +2527,11 @@ export default function PrintDocEditor({
         overflow: 'hidden',
       }}
     >
-      {activePage.showHeader && activePage.headerText ? (
-        <div
-          style={{
-            fontSize: '0.78em',
-            color: '#64748b',
-            borderBottom: '0.5pt solid #cbd5e1',
-            paddingBottom: '1.5mm',
-            marginBottom: '2.5mm',
-            flexShrink: 0,
-          }}
-        >
-          {activePage.headerText}
-        </div>
-      ) : null}
+      <PrintPageHeaderBand
+        page={activePage}
+        pageNumber={activePageIdx + 1}
+        totalPages={totalPagesCount}
+      />
 
       <div
         style={{
@@ -2079,21 +2574,11 @@ export default function PrintDocEditor({
         />
       </div>
 
-      {activePage.showFooter && activePage.footerText ? (
-        <div
-          style={{
-            fontSize: '0.76em',
-            color: '#64748b',
-            borderTop: '0.5pt solid #cbd5e1',
-            paddingTop: '1.5mm',
-            marginTop: '2.5mm',
-            flexShrink: 0,
-            textAlign: 'center',
-          }}
-        >
-          {activePage.footerText}
-        </div>
-      ) : null}
+      <PrintPageFooterBand
+        page={activePage}
+        pageNumber={activePageIdx + 1}
+        totalPages={totalPagesCount}
+      />
     </div>
   );
 
@@ -2137,6 +2622,13 @@ export default function PrintDocEditor({
         accept="image/*"
         style={{ display: 'none' }}
         onChange={handleUploadImageFromFile}
+      />
+      <input
+        ref={hfFileInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={handleUploadHfImageFile}
       />
 
       {/* GOOGLE DOCS-STYLE COLLAPSIBLE MULTI-ROW TOOLBAR */}
@@ -2253,6 +2745,338 @@ export default function PrintDocEditor({
               ក្រដាស: {PRINT_TEMPLATE_MAP[activePage.template]?.shortLabel || 'A4'}
             </span>
           </button>
+
+          {/* SAVE & APPLY STYLE PRESET POPOVER */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() =>
+                setOpenPopover(openPopover === 'stylePresets' ? null : 'stylePresets')
+              }
+              style={
+                openPopover === 'stylePresets'
+                  ? {
+                      ...btnActive,
+                      background: '#4f46e5',
+                      color: '#ffffff',
+                      border: '1px solid #4338ca',
+                    }
+                  : {
+                      ...btnBase,
+                      background: '#eef2ff',
+                      color: '#3730a3',
+                      border: '1px solid #a5b4fc',
+                      fontWeight: 700,
+                    }
+              }
+              title="រក្សាទុក ឬជ្រើសប្រើ Preset ការកំណត់ទំព័រ (អក្សរ ទំហំ គម្លាត ជួរឈរ គែម Header/Footer លេខទំព័រ...)"
+            >
+              <AppIcon name="star" size={13} />
+              <span>Save Preset ({stylePresets.length})</span>
+              <AppIcon name="chevron-down" size={12} />
+            </button>
+
+            {openPopover === 'stylePresets' && (
+              <div
+                style={{
+                  ...popoverStyle,
+                  minWidth: '330px',
+                  width: 'min(370px, calc(100vw - 24px))',
+                  maxHeight: '76vh',
+                  overflowY: 'auto',
+                  background: '#ffffff',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: '0.45rem',
+                  }}
+                >
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>
+                    រក្សាទុកការកំណត់បច្ចុប្បន្នជា Preset
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOpenPopover(null)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#64748b',
+                      cursor: 'pointer',
+                      padding: '2px',
+                    }}
+                  >
+                    <AppIcon name="x" size={14} />
+                  </button>
+                </div>
+
+                {/* Live Summary of Current Page Settings */}
+                <div
+                  style={{
+                    padding: '0.4rem 0.55rem',
+                    borderRadius: '7px',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    fontSize: '0.7rem',
+                    color: '#475569',
+                    lineHeight: 1.5,
+                    marginBottom: '0.45rem',
+                  }}
+                >
+                  <strong style={{ color: '#1e293b' }}>ការកំណត់បច្ចុប្បន្ន៖ </strong>
+                  {PRINT_TEMPLATE_MAP[activePage.template]?.shortLabel || 'A4'}{' '}
+                  ({activePage.orientation === 'landscape' ? 'ផ្តេក' : 'បញ្ឈរ'}) ·{' '}
+                  {activePage.fontSizePt}pt · គម្លាត {activePage.lineHeight} ·{' '}
+                  {activePage.pageColumns} ជួរឈរ · គែម {activePage.marginTopMm}mm
+                  {activePage.borderStyle !== 'none' ? ` · ស៊ុម (${activePage.borderStyle})` : ''}
+                  {activePage.showHeader ? ' · Header' : ''}
+                  {activePage.showFooter ? ' · Footer' : ''}
+                  {activePage.showPageNumber ? ' · លេខទំព័រ' : ''}
+                </div>
+
+                <input
+                  type="text"
+                  value={stylePresetNameInput}
+                  onChange={(e) => setStylePresetNameInput(e.target.value)}
+                  placeholder="ឈ្មោះ Preset (ឧ. វិញ្ញាសា A4 2-ជួរឈរ)..."
+                  style={{
+                    width: '100%',
+                    padding: '0.38rem 0.55rem',
+                    borderRadius: '7px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '0.77rem',
+                    marginBottom: '0.4rem',
+                  }}
+                />
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.73rem',
+                    color: '#334155',
+                    fontWeight: 600,
+                    marginBottom: '0.5rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={presetIncludeHF}
+                    onChange={(e) => setPresetIncludeHF(e.target.checked)}
+                  />
+                  <span>រួមបញ្ចូល Header / Footer (រូបភាព/Textbox) & លេខទំព័រ</span>
+                </label>
+
+                <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.65rem' }}>
+                  <button
+                    type="button"
+                    disabled={stylePresetSaving}
+                    onClick={() => handleSaveStylePreset('new')}
+                    style={{
+                      flex: 1,
+                      padding: '0.4rem 0.55rem',
+                      borderRadius: '7px',
+                      border: 'none',
+                      background: '#4f46e5',
+                      color: '#ffffff',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + រក្សាទុកជា Preset ថ្មី
+                  </button>
+                  {selectedStylePresetId &&
+                    stylePresets.some((pr) => pr.id === selectedStylePresetId) && (
+                      <button
+                        type="button"
+                        disabled={stylePresetSaving}
+                        onClick={() => handleSaveStylePreset('update')}
+                        style={{
+                          padding: '0.4rem 0.6rem',
+                          borderRadius: '7px',
+                          border: '1px solid #4f46e5',
+                          background: '#eef2ff',
+                          color: '#3730a3',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                        title="កែប្រែ Preset ដែលកំពុងជ្រើសតាមការកំណត់បច្ចុប្បន្ន"
+                      >
+                        Update
+                      </button>
+                    )}
+                </div>
+
+                <div
+                  style={{
+                    borderTop: '1px solid #e2e8f0',
+                    paddingTop: '0.5rem',
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    color: '#0f172a',
+                    marginBottom: '0.38rem',
+                  }}
+                >
+                  Preset ដែលបានរក្សាទុក ({stylePresets.length})
+                </div>
+
+                {stylePresets.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '0.75rem',
+                      textAlign: 'center',
+                      fontSize: '0.73rem',
+                      color: '#64748b',
+                      background: '#f8fafc',
+                      borderRadius: '8px',
+                      border: '1px dashed #cbd5e1',
+                    }}
+                  >
+                    មិនទាន់មាន Preset នៅឡើយទេ។ រៀបចំទំព័រតាមចិត្ត ហើយចុច &ldquo;+ រក្សាទុកជា Preset ថ្មី&rdquo;។
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                    {stylePresets.map((preset) => {
+                      const isSel = selectedStylePresetId === preset.id;
+                      const hfCount = (preset.headerFooterFloatingItems || []).length;
+                      return (
+                        <div
+                          key={preset.id}
+                          style={{
+                            padding: '0.48rem 0.55rem',
+                            borderRadius: '8px',
+                            border: isSel ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
+                            background: isSel ? '#eef2ff' : '#f8fafc',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.32rem',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.3rem',
+                            }}
+                          >
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                fontSize: '0.77rem',
+                                color: '#0f172a',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={preset.name}
+                            >
+                              {preset.isDefault ? '★ ' : ''}
+                              {preset.name}
+                            </div>
+                            <div style={{ display: 'flex', gap: '3px', flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleDefaultStylePreset(preset.id)}
+                                style={{
+                                  padding: '2px 5px',
+                                  borderRadius: '5px',
+                                  border: '1px solid #cbd5e1',
+                                  background: preset.isDefault ? '#fef3c7' : '#ffffff',
+                                  color: preset.isDefault ? '#b45309' : '#64748b',
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                                title="កំណត់ជា Preset លំនាំដើមសម្រាប់ទំព័រថ្មី"
+                              >
+                                ★
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteStylePreset(preset.id)}
+                                style={{
+                                  padding: '2px 5px',
+                                  borderRadius: '5px',
+                                  border: '1px solid #fecaca',
+                                  background: '#fee2e2',
+                                  color: '#dc2626',
+                                  fontSize: '0.68rem',
+                                  cursor: 'pointer',
+                                }}
+                                title="លុប Preset"
+                              >
+                                <AppIcon name="trash" size={11} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: '0.68rem', color: '#475569', lineHeight: 1.4 }}>
+                            {PRINT_TEMPLATE_MAP[preset.template]?.shortLabel || 'A4'}{' '}
+                            ({preset.orientation === 'landscape' ? 'ផ្តេក' : 'បញ្ឈរ'}) ·{' '}
+                            {preset.fontSizePt}pt · បន្ទាត់ {preset.lineHeight} ·{' '}
+                            {preset.pageColumns}ជួរ · គែម {preset.marginTopMm}mm
+                            {preset.showHeader ? ' · Header' : ''}
+                            {preset.showFooter ? ' · Footer' : ''}
+                            {preset.showPageNumber ? ' · លេខទំព័រ' : ''}
+                            {hfCount > 0 ? ` · ${hfCount} រូប/Box` : ''}
+                          </div>
+
+                          <div style={{ display: 'flex', gap: '0.3rem' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyStylePreset(preset, 'current')}
+                              style={{
+                                flex: 1,
+                                padding: '0.26rem 0.45rem',
+                                borderRadius: '6px',
+                                border: '1px solid #4f46e5',
+                                background: '#ffffff',
+                                color: '#4338ca',
+                                fontSize: '0.71rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ប្រើទំព័រនេះ
+                            </button>
+                            {pages.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleApplyStylePreset(preset, 'all')}
+                                style={{
+                                  flex: 1,
+                                  padding: '0.26rem 0.45rem',
+                                  borderRadius: '6px',
+                                  border: 'none',
+                                  background: '#4f46e5',
+                                  color: '#ffffff',
+                                  fontSize: '0.71rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                ប្រើគ្រប់ទំព័រ ({pages.length})
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Right side quick actions: Paste Copied Element, Full-Screen, Print Preview & Quick Save */}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
@@ -2924,6 +3748,7 @@ export default function PrintDocEditor({
                   onChange={(e) => {
                     const val = Number(e.target.value);
                     setActiveParaGapPt(val);
+                    updateActivePage({ paragraphSpacingPt: val });
                     handleApplyBlockStyle({ marginBottom: `${val}pt` });
                   }}
                   style={{ width: '100%', marginBottom: '0.5rem' }}
@@ -3514,7 +4339,7 @@ export default function PrintDocEditor({
                 </div>
 
                 <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                  បន្ទាត់ខ័ណ្ឌ & បន្ទាត់សម្រាប់សិស្សសរសេរ
+                  បន្ទាត់ខ័ណ្ឌ & បន្ទាត់ផ្សេងៗ
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginBottom: '0.55rem' }}>
                   <button
@@ -3528,10 +4353,66 @@ export default function PrintDocEditor({
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<hr style="border: none; border-top: 2.5pt solid #1e3a8a; margin: 6pt 0;" /><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    បន្ទាត់ក្រាស់
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<hr style="border: none; border-top: 3pt double #334155; margin: 6pt 0;" /><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    បន្ទាត់ពីរជាន់
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleInsertSnippet('<hr style="border: none; border-top: 1.5px dashed #64748b; margin: 6pt 0;" /><p><br /></p>', true)}
                     style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
                   >
                     បន្ទាត់ដាច់ៗ
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<hr style="border: none; border-top: 1.5pt dotted #64748b; margin: 6pt 0;" /><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    បន្ទាត់ចំណុច
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<div style="height: 2pt; width: 100%; background: linear-gradient(90deg, transparent, #2563eb, transparent); margin: 7pt 0;"></div><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    បន្ទាត់រសាត់
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<div style="text-align: center; color: #475569; margin: 6pt 0; letter-spacing: 2px; font-size: 0.9em;">──────── ❖ ────────</div><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    បន្ទាត់ក្បាច់ ❖
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<div style="display: flex; align-items: center; gap: 6px; margin: 7pt 0; color: #64748b; font-size: 0.85em;"><span>✂</span><span style="flex: 1; border-top: 1pt dashed #64748b;"></span></div><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    បន្ទាត់កាត់ ✂
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertSnippet('<table data-table-style="borderless" style="width: 100%; margin: 10pt 0; border-collapse: collapse;"><tbody><tr><td style="width: 50%; text-align: center; padding: 4pt;">........................................<br /><strong>ហត្ថលេខាគ្រូ</strong></td><td style="width: 50%; text-align: center; padding: 4pt;">........................................<br /><strong>ហត្ថលេខាអាណាព្យាបាល</strong></td></tr></tbody></table><p><br /></p>', true)}
+                    style={{ padding: '0.25rem 0.45rem', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem', cursor: 'pointer' }}
+                  >
+                    ជួរហត្ថលេខា
                   </button>
                   <button
                     type="button"
@@ -3810,39 +4691,608 @@ export default function PrintDocEditor({
             )}
           </div>
 
-          {/* Header / Footer Popover */}
+          {/* Header / Footer / Page Number Popover */}
           <div style={{ position: 'relative' }}>
             <button
               type="button"
               onClick={() => setOpenPopover(openPopover === 'headerFooter' ? null : 'headerFooter')}
-              style={openPopover === 'headerFooter' || activePage.showHeader || activePage.showFooter ? btnActive : { ...btnBase, border: '1px solid #cbd5e1', background: '#ffffff' }}
+              style={
+                openPopover === 'headerFooter' ||
+                activePage.showHeader ||
+                activePage.showFooter ||
+                activePage.showPageNumber
+                  ? btnActive
+                  : { ...btnBase, border: '1px solid #cbd5e1', background: '#ffffff' }
+              }
+              title="កំណត់ក្បាលទំព័រ (Header), ជើងទំព័រ (Footer), រូបភាព/Textbox, បន្ទាត់ខ័ណ្ឌ និងលេខទំព័រ"
             >
-              ក្បាល/ជើង
+              <span>ក្បាល / ជើង / លេខទំព័រ</span>
+              <AppIcon name="chevron-down" size={12} />
             </button>
             {openPopover === 'headerFooter' && (
-              <div style={{ ...popoverStyle, minWidth: '260px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.3rem' }}>
-                  <input type="checkbox" checked={Boolean(activePage.showHeader)} onChange={(e) => updateActivePage({ showHeader: e.target.checked })} />
-                  បង្ហាញក្បាលទំព័រ (Header)
-                </label>
-                <input
-                  type="text"
-                  value={activePage.headerText || ''}
-                  onChange={(e) => updateActivePage({ headerText: e.target.value, showHeader: true })}
-                  placeholder={postTitle || 'ឧ. សាលាអន្តរជាតិប្រេនស្តម...'}
-                  style={{ width: '100%', padding: '0.3rem 0.45rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem', marginBottom: '0.55rem' }}
-                />
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.3rem' }}>
-                  <input type="checkbox" checked={Boolean(activePage.showFooter)} onChange={(e) => updateActivePage({ showFooter: e.target.checked })} />
-                  បង្ហាញជើងទំព័រ (Footer)
-                </label>
-                <input
-                  type="text"
-                  value={activePage.footerText || ''}
-                  onChange={(e) => updateActivePage({ footerText: e.target.value, showFooter: true })}
-                  placeholder={postCode ? `លេខកូដមេរៀន #${postCode}` : 'អត្ថបទជើងទំព័រ...'}
-                  style={{ width: '100%', padding: '0.3rem 0.45rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }}
-                />
+              <div
+                style={{
+                  ...popoverStyle,
+                  minWidth: '335px',
+                  width: 'min(370px, calc(100vw - 24px))',
+                  maxHeight: '76vh',
+                  overflowY: 'auto',
+                  background: '#ffffff',
+                }}
+              >
+                {/* 3 Tabs: Header | Footer | Page Number */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr 1fr',
+                    gap: '3px',
+                    padding: '3px',
+                    borderRadius: '8px',
+                    background: '#f1f5f9',
+                    marginBottom: '0.6rem',
+                  }}
+                >
+                  {(
+                    [
+                      { id: 'header', label: `ក្បាល${activePage.showHeader ? ' ✓' : ''}` },
+                      { id: 'footer', label: `ជើង${activePage.showFooter ? ' ✓' : ''}` },
+                      { id: 'pageNumber', label: `លេខទំព័រ${activePage.showPageNumber ? ' ✓' : ''}` },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setHfTab(t.id)}
+                      style={{
+                        padding: '0.32rem 0.35rem',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: hfTab === t.id ? '#4f46e5' : 'transparent',
+                        color: hfTab === t.id ? '#ffffff' : '#334155',
+                        fontSize: '0.73rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* TAB 1: HEADER */}
+                {hfTab === 'header' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activePage.showHeader)}
+                        onChange={(e) => updateActivePage({ showHeader: e.target.checked })}
+                      />
+                      <span>បង្ហាញក្បាលទំព័រ (Header)</span>
+                    </label>
+
+                    <div>
+                      <input
+                        type="text"
+                        value={activePage.headerText || ''}
+                        onChange={(e) => updateActivePage({ headerText: e.target.value, showHeader: true })}
+                        placeholder={postTitle || 'ឧ. សាលាអន្តរជាតិ... (អាចប្រើ {{page}}/{{total}})'}
+                        style={{ width: '100%', padding: '0.34rem 0.5rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.32rem', flexWrap: 'wrap' }}>
+                        {(['left', 'center', 'right'] as HeaderFooterAlign[]).map((al) => (
+                          <button
+                            key={al}
+                            type="button"
+                            onClick={() => updateActivePage({ headerAlign: al, showHeader: true })}
+                            style={{
+                              padding: '0.18rem 0.45rem',
+                              borderRadius: '5px',
+                              border: (activePage.headerAlign || 'left') === al ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                              background: (activePage.headerAlign || 'left') === al ? '#eef2ff' : '#fff',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {al === 'left' ? 'ឆ្វេង' : al === 'center' ? 'កណ្តាល' : 'ស្តាំ'}
+                          </button>
+                        ))}
+                        <input
+                          type="color"
+                          value={activePage.headerTextColor || '#64748b'}
+                          onChange={(e) => updateActivePage({ headerTextColor: e.target.value, showHeader: true })}
+                          title="ពណ៌អក្សរ Header"
+                          style={{ width: '24px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0, cursor: 'pointer' }}
+                        />
+                        <input
+                          type="number"
+                          min={6}
+                          max={24}
+                          step={0.5}
+                          value={activePage.headerFontSizePt || Math.max(7, Math.round((activePage.fontSizePt || 11) * 0.78))}
+                          onChange={(e) => updateActivePage({ headerFontSizePt: Math.max(6, Number(e.target.value) || 9), showHeader: true })}
+                          title="ទំហំអក្សរ Header (pt)"
+                          style={{ width: '48px', padding: '0.18rem 0.25rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
+                        />
+                        <span style={{ fontSize: '0.7rem', color: '#64748b' }}>pt</span>
+                      </div>
+                    </div>
+
+                    {/* Header Inline Logo / Banner Image */}
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.32rem', color: '#1e293b' }}>
+                        រូបភាពក្នុងជួរ Header (Logo / Banner)
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.3rem', marginBottom: '0.3rem' }}>
+                        <input
+                          type="text"
+                          value={activePage.headerImageUrl || ''}
+                          onChange={(e) => updateActivePage({ headerImageUrl: e.target.value, showHeader: true })}
+                          placeholder="URL រូបភាព Header..."
+                          style={{ flex: 1, minWidth: 0, padding: '0.26rem 0.4rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={isUploadingHfImage}
+                          onClick={() => {
+                            setHfUploadTarget('headerBand');
+                            hfFileInputRef.current?.click();
+                          }}
+                          style={{ padding: '0.24rem 0.48rem', borderRadius: '5px', border: '1px solid #4f46e5', background: '#eef2ff', color: '#3730a3', fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                        >
+                          {isUploadingHfImage ? '...' : 'Upload'}
+                        </button>
+                        {activePage.headerImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => updateActivePage({ headerImageUrl: '' })}
+                            style={{ padding: '0.24rem 0.35rem', borderRadius: '5px', border: 'none', background: '#fee2e2', color: '#dc2626', cursor: 'pointer' }}
+                            title="លុបរូប Header"
+                          >
+                            <AppIcon name="trash" size={11} />
+                          </button>
+                        )}
+                      </div>
+                      {activePage.headerImageUrl && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.7rem', flexWrap: 'wrap' }}>
+                          <span>កម្ពស់:</span>
+                          <input
+                            type="number"
+                            min={3}
+                            max={35}
+                            value={activePage.headerImageHeightMm || 8}
+                            onChange={(e) => updateActivePage({ headerImageHeightMm: Math.max(3, Number(e.target.value) || 8) })}
+                            style={{ width: '44px', padding: '0.16rem', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
+                          />
+                          <span>mm</span>
+                          {(['left', 'center', 'right'] as HeaderFooterAlign[]).map((pos) => (
+                            <button
+                              key={pos}
+                              type="button"
+                              onClick={() => updateActivePage({ headerImagePosition: pos })}
+                              style={{
+                                padding: '0.14rem 0.35rem',
+                                borderRadius: '4px',
+                                border: (activePage.headerImagePosition || 'left') === pos ? '1px solid #4f46e5' : '1px solid #cbd5e1',
+                                background: (activePage.headerImagePosition || 'left') === pos ? '#eef2ff' : '#fff',
+                                fontSize: '0.68rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {pos === 'left' ? 'ឆ្វេង' : pos === 'center' ? 'កណ្តាល' : 'ស្តាំ'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Header Divider Line */}
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.3rem', color: '#1e293b' }}>
+                        បន្ទាត់ខ័ណ្ឌក្រោម Header
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                        <select
+                          value={activePage.headerDividerStyle || 'solid'}
+                          onChange={(e) => updateActivePage({ headerDividerStyle: e.target.value as HeaderFooterDividerStyle, showHeader: true })}
+                          style={{ flex: 1, height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+                        >
+                          <option value="none">គ្មានបន្ទាត់</option>
+                          <option value="solid">បន្ទាត់ត្រង់</option>
+                          <option value="dashed">បន្ទាត់ដាច់ៗ</option>
+                          <option value="dotted">បន្ទាត់ចំណុច</option>
+                          <option value="double">បន្ទាត់ពីរជាន់</option>
+                          <option value="gradient">បន្ទាត់ពណ៌រសាត់</option>
+                        </select>
+                        <input
+                          type="color"
+                          value={activePage.headerDividerColor || '#cbd5e1'}
+                          onChange={(e) => updateActivePage({ headerDividerColor: e.target.value, showHeader: true })}
+                          style={{ width: '24px', height: '24px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0 }}
+                        />
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={5}
+                          step={0.25}
+                          value={activePage.headerDividerWidthPt || 0.75}
+                          onChange={(e) => updateActivePage({ headerDividerWidthPt: Math.max(0.5, Number(e.target.value) || 0.75), showHeader: true })}
+                          style={{ width: '48px', height: '24px', padding: '0 4px', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
+                        />
+                        <span style={{ fontSize: '0.7rem', color: '#64748b' }}>pt</span>
+                      </div>
+                    </div>
+
+                    {/* Draggable Floating Header Image / Textbox */}
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+                      <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#1d4ed8', marginBottom: '0.32rem' }}>
+                        ប្រើរូបភាព ឬ Textbox អូសផ្លាស់ទីជា Header (ដូចគ្នាគ្រប់ទំព័រ)
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          disabled={isUploadingHfImage}
+                          onClick={() => {
+                            setHfUploadTarget('headerFloat');
+                            hfFileInputRef.current?.click();
+                          }}
+                          style={{ flex: 1, padding: '0.3rem 0.45rem', borderRadius: '6px', border: '1px solid #3b82f6', background: '#ffffff', color: '#1d4ed8', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          + រូបភាព Header
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCreateHeaderFooterFloating('header', 'textbox')}
+                          style={{ flex: 1, padding: '0.3rem 0.45rem', borderRadius: '6px', border: 'none', background: '#2563eb', color: '#ffffff', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          + Textbox Header
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: FOOTER */}
+                {hfTab === 'footer' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activePage.showFooter)}
+                        onChange={(e) => updateActivePage({ showFooter: e.target.checked })}
+                      />
+                      <span>បង្ហាញជើងទំព័រ (Footer)</span>
+                    </label>
+
+                    <div>
+                      <input
+                        type="text"
+                        value={activePage.footerText || ''}
+                        onChange={(e) => updateActivePage({ footerText: e.target.value, showFooter: true })}
+                        placeholder={postCode ? `លេខកូដមេរៀន #${postCode} — ទំព័រ {{page}}/{{total}}` : 'អត្ថបទជើងទំព័រ...'}
+                        style={{ width: '100%', padding: '0.34rem 0.5rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.32rem', flexWrap: 'wrap' }}>
+                        {(['left', 'center', 'right'] as HeaderFooterAlign[]).map((al) => (
+                          <button
+                            key={al}
+                            type="button"
+                            onClick={() => updateActivePage({ footerAlign: al, showFooter: true })}
+                            style={{
+                              padding: '0.18rem 0.45rem',
+                              borderRadius: '5px',
+                              border: (activePage.footerAlign || 'center') === al ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                              background: (activePage.footerAlign || 'center') === al ? '#eef2ff' : '#fff',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {al === 'left' ? 'ឆ្វេង' : al === 'center' ? 'កណ្តាល' : 'ស្តាំ'}
+                          </button>
+                        ))}
+                        <input
+                          type="color"
+                          value={activePage.footerTextColor || '#64748b'}
+                          onChange={(e) => updateActivePage({ footerTextColor: e.target.value, showFooter: true })}
+                          title="ពណ៌អក្សរ Footer"
+                          style={{ width: '24px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0, cursor: 'pointer' }}
+                        />
+                        <input
+                          type="number"
+                          min={6}
+                          max={24}
+                          step={0.5}
+                          value={activePage.footerFontSizePt || Math.max(7, Math.round((activePage.fontSizePt || 11) * 0.76))}
+                          onChange={(e) => updateActivePage({ footerFontSizePt: Math.max(6, Number(e.target.value) || 9), showFooter: true })}
+                          title="ទំហំអក្សរ Footer (pt)"
+                          style={{ width: '48px', padding: '0.18rem 0.25rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
+                        />
+                        <span style={{ fontSize: '0.7rem', color: '#64748b' }}>pt</span>
+                      </div>
+                    </div>
+
+                    {/* Footer Inline Image */}
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.32rem', color: '#1e293b' }}>
+                        រូបភាពក្នុងជួរ Footer (Logo / Banner)
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.3rem', marginBottom: '0.3rem' }}>
+                        <input
+                          type="text"
+                          value={activePage.footerImageUrl || ''}
+                          onChange={(e) => updateActivePage({ footerImageUrl: e.target.value, showFooter: true })}
+                          placeholder="URL រូបភាព Footer..."
+                          style={{ flex: 1, minWidth: 0, padding: '0.26rem 0.4rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={isUploadingHfImage}
+                          onClick={() => {
+                            setHfUploadTarget('footerBand');
+                            hfFileInputRef.current?.click();
+                          }}
+                          style={{ padding: '0.24rem 0.48rem', borderRadius: '5px', border: '1px solid #4f46e5', background: '#eef2ff', color: '#3730a3', fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                        >
+                          {isUploadingHfImage ? '...' : 'Upload'}
+                        </button>
+                        {activePage.footerImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => updateActivePage({ footerImageUrl: '' })}
+                            style={{ padding: '0.24rem 0.35rem', borderRadius: '5px', border: 'none', background: '#fee2e2', color: '#dc2626', cursor: 'pointer' }}
+                            title="លុបរូប Footer"
+                          >
+                            <AppIcon name="trash" size={11} />
+                          </button>
+                        )}
+                      </div>
+                      {activePage.footerImageUrl && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.7rem', flexWrap: 'wrap' }}>
+                          <span>កម្ពស់:</span>
+                          <input
+                            type="number"
+                            min={3}
+                            max={30}
+                            value={activePage.footerImageHeightMm || 7}
+                            onChange={(e) => updateActivePage({ footerImageHeightMm: Math.max(3, Number(e.target.value) || 7) })}
+                            style={{ width: '44px', padding: '0.16rem', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
+                          />
+                          <span>mm</span>
+                          {(['left', 'center', 'right'] as HeaderFooterAlign[]).map((pos) => (
+                            <button
+                              key={pos}
+                              type="button"
+                              onClick={() => updateActivePage({ footerImagePosition: pos })}
+                              style={{
+                                padding: '0.14rem 0.35rem',
+                                borderRadius: '4px',
+                                border: (activePage.footerImagePosition || 'left') === pos ? '1px solid #4f46e5' : '1px solid #cbd5e1',
+                                background: (activePage.footerImagePosition || 'left') === pos ? '#eef2ff' : '#fff',
+                                fontSize: '0.68rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {pos === 'left' ? 'ឆ្វេង' : pos === 'center' ? 'កណ្តាល' : 'ស្តាំ'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Footer Divider Line */}
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.3rem', color: '#1e293b' }}>
+                        បន្ទាត់ខ័ណ្ឌលើ Footer
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                        <select
+                          value={activePage.footerDividerStyle || 'solid'}
+                          onChange={(e) => updateActivePage({ footerDividerStyle: e.target.value as HeaderFooterDividerStyle, showFooter: true })}
+                          style={{ flex: 1, height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+                        >
+                          <option value="none">គ្មានបន្ទាត់</option>
+                          <option value="solid">បន្ទាត់ត្រង់</option>
+                          <option value="dashed">បន្ទាត់ដាច់ៗ</option>
+                          <option value="dotted">បន្ទាត់ចំណុច</option>
+                          <option value="double">បន្ទាត់ពីរជាន់</option>
+                          <option value="gradient">បន្ទាត់ពណ៌រសាត់</option>
+                        </select>
+                        <input
+                          type="color"
+                          value={activePage.footerDividerColor || '#cbd5e1'}
+                          onChange={(e) => updateActivePage({ footerDividerColor: e.target.value, showFooter: true })}
+                          style={{ width: '24px', height: '24px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0 }}
+                        />
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={5}
+                          step={0.25}
+                          value={activePage.footerDividerWidthPt || 0.75}
+                          onChange={(e) => updateActivePage({ footerDividerWidthPt: Math.max(0.5, Number(e.target.value) || 0.75), showFooter: true })}
+                          style={{ width: '48px', height: '24px', padding: '0 4px', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
+                        />
+                        <span style={{ fontSize: '0.7rem', color: '#64748b' }}>pt</span>
+                      </div>
+                    </div>
+
+                    {/* Draggable Floating Footer Image / Textbox */}
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                      <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#047857', marginBottom: '0.32rem' }}>
+                        ប្រើរូបភាព ឬ Textbox អូសផ្លាស់ទីជា Footer (ដូចគ្នាគ្រប់ទំព័រ)
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          disabled={isUploadingHfImage}
+                          onClick={() => {
+                            setHfUploadTarget('footerFloat');
+                            hfFileInputRef.current?.click();
+                          }}
+                          style={{ flex: 1, padding: '0.3rem 0.45rem', borderRadius: '6px', border: '1px solid #10b981', background: '#ffffff', color: '#047857', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          + រូបភាព Footer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCreateHeaderFooterFloating('footer', 'textbox')}
+                          style={{ flex: 1, padding: '0.3rem 0.45rem', borderRadius: '6px', border: 'none', background: '#059669', color: '#ffffff', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          + Textbox Footer
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: PAGE NUMBERS */}
+                {hfTab === 'pageNumber' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activePage.showPageNumber)}
+                        onChange={(e) => updateActivePage({ showPageNumber: e.target.checked })}
+                      />
+                      <span>បង្ហាញលេខទំព័រស្វ័យប្រវត្តិ (Page Numbers)</span>
+                    </label>
+
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.28rem', color: '#334155' }}>
+                        ទីតាំងលេខទំព័រ
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.25rem' }}>
+                        {(
+                          [
+                            { id: 'header-left', label: 'លើ-ឆ្វេង' },
+                            { id: 'header-center', label: 'លើ-កណ្តាល' },
+                            { id: 'header-right', label: 'លើ-ស្តាំ' },
+                            { id: 'footer-left', label: 'ក្រោម-ឆ្វេង' },
+                            { id: 'footer-center', label: 'ក្រោម-កណ្តាល' },
+                            { id: 'footer-right', label: 'ក្រោម-ស្តាំ' },
+                          ] as { id: PageNumberPosition; label: string }[]
+                        ).map((pos) => {
+                          const active = (activePage.pageNumberPosition || 'footer-right') === pos.id;
+                          return (
+                            <button
+                              key={pos.id}
+                              type="button"
+                              onClick={() => updateActivePage({ pageNumberPosition: pos.id, showPageNumber: true })}
+                              style={{
+                                padding: '0.28rem 0.3rem',
+                                borderRadius: '6px',
+                                border: active ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                                background: active ? '#eef2ff' : '#ffffff',
+                                color: active ? '#3730a3' : '#334155',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {pos.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.25rem', color: '#334155' }}>
+                        ទម្រង់លេខទំព័រ
+                      </div>
+                      <select
+                        value={activePage.pageNumberFormat || 'kh_page_total'}
+                        onChange={(e) =>
+                          updateActivePage({
+                            pageNumberFormat: e.target.value as PageNumberFormat,
+                            showPageNumber: true,
+                          })
+                        }
+                        style={{ width: '100%', height: '28px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '0.74rem', padding: '0 0.4rem' }}
+                      >
+                        <option value="kh_page_total">ទំព័រ 1 / 5</option>
+                        <option value="kh_page">ទំព័រ 1</option>
+                        <option value="kh_digits_total">ទំព័រ ១ / ៥ (លេខខ្មែរ)</option>
+                        <option value="kh_digits">១ (លេខខ្មែរ)</option>
+                        <option value="number_total">1 / 5</option>
+                        <option value="number">1</option>
+                        <option value="dash_number">— 1 —</option>
+                        <option value="en_page_total">Page 1 of 5</option>
+                        <option value="en_page">Page 1</option>
+                      </select>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', fontSize: '0.72rem' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <span>ចាប់ផ្តើមពី:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={999}
+                          value={activePage.pageNumberStart ?? 1}
+                          onChange={(e) => updateActivePage({ pageNumberStart: Math.max(0, Number(e.target.value) || 0), showPageNumber: true })}
+                          style={{ width: '50px', padding: '0.18rem 0.28rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+                        />
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <span>ពណ៌:</span>
+                        <input
+                          type="color"
+                          value={activePage.pageNumberColor || '#475569'}
+                          onChange={(e) => updateActivePage({ pageNumberColor: e.target.value, showPageNumber: true })}
+                          style={{ width: '24px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0 }}
+                        />
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <span>ទំហំ:</span>
+                        <input
+                          type="number"
+                          min={6}
+                          max={24}
+                          step={0.5}
+                          value={activePage.pageNumberFontSizePt || Math.max(7, Math.round((activePage.fontSizePt || 11) * 0.8))}
+                          onChange={(e) => updateActivePage({ pageNumberFontSizePt: Math.max(6, Number(e.target.value) || 9), showPageNumber: true })}
+                          style={{ width: '46px', padding: '0.18rem 0.25rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+                        />
+                        <span>pt</span>
+                      </label>
+                    </div>
+
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.73rem', cursor: 'pointer', color: '#334155' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activePage.hidePageNumberOnFirst)}
+                        onChange={(e) => updateActivePage({ hidePageNumberOnFirst: e.target.checked })}
+                      />
+                      <span>លាក់លេខទំព័រនៅទំព័រទី ១ (ទំព័រគម្រប)</span>
+                    </label>
+                  </div>
+                )}
+
+                {/* Apply Header/Footer/Page Numbers to ALL Pages */}
+                {pages.length > 1 && (
+                  <div style={{ borderTop: '1px solid #e2e8f0', marginTop: '0.55rem', paddingTop: '0.5rem' }}>
+                    <button
+                      type="button"
+                      onClick={handleApplyHeaderFooterToAllPages}
+                      style={{
+                        width: '100%',
+                        padding: '0.36rem 0.5rem',
+                        borderRadius: '7px',
+                        border: 'none',
+                        background: '#0f172a',
+                        color: '#ffffff',
+                        fontSize: '0.73rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      អនុវត្ត Header / Footer & លេខទំព័រ លើគ្រប់ {pages.length} ទំព័រ
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -4026,6 +5476,7 @@ export default function PrintDocEditor({
         <FloatingElementInspectorBar
           element={selectedFloatingElement}
           onUpdate={(patch) => handleUpdateFloatingElement(selectedFloatingElement.id, patch)}
+          onSetRepeatRole={(role) => handleSetFloatingRepeatRole(selectedFloatingElement.id, role)}
           onBringForward={() => handleShiftFloatingZ(selectedFloatingElement.id, 1)}
           onSendBackward={() => handleShiftFloatingZ(selectedFloatingElement.id, -1)}
           onCopy={() => handleCopyFloatingElement(selectedFloatingElement)}
@@ -4783,6 +6234,9 @@ export default function PrintDocEditor({
                           flexDirection: 'column',
                           overflow: 'visible',
                           padding: hasFrame ? `${frameOuterGapMm}mm` : 0,
+                          ...(activePage.paragraphSpacingPt !== undefined
+                            ? ({ '--bsis-para-gap': `${activePage.paragraphSpacingPt}pt` } as React.CSSProperties)
+                            : {}),
                         }}
                       >
                         {hasFrame ? (
@@ -4833,7 +6287,11 @@ export default function PrintDocEditor({
                             pointerEvents: 'none',
                           }}
                         >
-                          <PrintDocPageRenderer page={pg} />
+                          <PrintDocPageRenderer
+                            page={pg}
+                            pageNumber={stackIdx + 1}
+                            totalPages={stackPages.length}
+                          />
                         </div>
                         {isDropTarget && (
                           <div
