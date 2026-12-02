@@ -10,6 +10,7 @@ export interface ParsedGoogleDocUrl {
   editEmbedUrl?: string;
   openUrl?: string;
   pdfExportUrl?: string;
+  htmlExportUrl?: string;
   error?: string;
 }
 
@@ -94,6 +95,7 @@ export function parseGoogleDocUrl(rawInput: string): ParsedGoogleDocUrl {
         normalizedUrl: openUrl,
         previewUrl: `${openUrl}?embedded=true`,
         openUrl,
+        htmlExportUrl: `${openUrl}?embedded=true`,
       };
     }
 
@@ -114,11 +116,11 @@ export function parseGoogleDocUrl(rawInput: string): ParsedGoogleDocUrl {
         docId,
         normalizedUrl: `https://docs.google.com/document/d/${docId}/edit${tabSuffix}`,
         previewUrl: `https://docs.google.com/document/d/${docId}/preview${tabSuffix}`,
-        editEmbedUrl: tabParam
-          ? `https://docs.google.com/document/d/${docId}/edit?tab=${encodeURIComponent(tabParam)}&rm=minimal`
-          : `https://docs.google.com/document/d/${docId}/edit?rm=minimal`,
+        // Keep full Google Docs UI (without rm=minimal) so Google's native Document Outline & link popups remain visible
+        editEmbedUrl: `https://docs.google.com/document/d/${docId}/edit${tabSuffix}`,
         openUrl: `https://docs.google.com/document/d/${docId}/edit${tabSuffix}${hashSuffix}`,
         pdfExportUrl: `https://docs.google.com/document/d/${docId}/export?format=pdf`,
+        htmlExportUrl: `https://docs.google.com/document/d/${docId}/export?format=html`,
       };
     }
 
