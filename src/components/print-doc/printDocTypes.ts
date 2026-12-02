@@ -6,6 +6,8 @@ export type PageBorderStyle = 'none' | 'solid' | 'double' | 'dashed' | 'rounded'
 export type FloatingElementKind = 'textbox' | 'callout' | 'image';
 export type FloatingStrokeStyle = 'none' | 'solid' | 'dashed' | 'dotted' | 'double';
 export type FloatingRepeatRole = 'none' | 'header' | 'footer';
+export type WatermarkType = 'text' | 'image';
+export type WatermarkLayout = 'single' | 'tile';
 export type HeaderFooterDividerStyle = 'none' | 'solid' | 'dashed' | 'dotted' | 'double' | 'gradient';
 export type HeaderFooterAlign = 'left' | 'center' | 'right';
 export type PageNumberPosition =
@@ -119,6 +121,17 @@ export interface LessonPrintPage {
   pageNumberColor?: string;
   pageNumberFontSizePt?: number;
   hidePageNumberOnFirst?: boolean;
+  // Watermark configuration
+  watermarkEnabled?: boolean;
+  watermarkType?: WatermarkType;
+  watermarkText?: string;
+  watermarkImageUrl?: string;
+  watermarkColor?: string;
+  watermarkOpacity?: number;
+  watermarkFontSizePt?: number;
+  watermarkImageWidthMm?: number;
+  watermarkRotationDeg?: number;
+  watermarkLayout?: WatermarkLayout;
   /** Freely draggable & resizable floating elements (images, callouts, textboxes) */
   floatingItems?: PrintFloatingElement[];
   /** Nested link to the root page ID when this page auto-continues from overflowing content */
@@ -720,6 +733,16 @@ export function createDefaultPrintPage(
     pageNumberStart: 1,
     pageNumberColor: '#475569',
     hidePageNumberOnFirst: false,
+    watermarkEnabled: false,
+    watermarkType: 'text',
+    watermarkText: 'CONFIDENTIAL',
+    watermarkImageUrl: '',
+    watermarkColor: '#64748b',
+    watermarkOpacity: 0.12,
+    watermarkFontSizePt: 42,
+    watermarkImageWidthMm: 75,
+    watermarkRotationDeg: -32,
+    watermarkLayout: 'single',
     floatingItems: [],
     autoFlow: true,
     updatedAt: Date.now(),
@@ -871,6 +894,27 @@ export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
       ? { pageNumberFontSizePt: Number(raw.pageNumberFontSizePt) }
       : {}),
     hidePageNumberOnFirst: Boolean(raw?.hidePageNumberOnFirst),
+    watermarkEnabled: Boolean(raw?.watermarkEnabled),
+    watermarkType: raw?.watermarkType === 'image' ? 'image' : 'text',
+    watermarkText: typeof raw?.watermarkText === 'string' ? raw.watermarkText : 'CONFIDENTIAL',
+    watermarkImageUrl: typeof raw?.watermarkImageUrl === 'string' ? raw.watermarkImageUrl : '',
+    watermarkColor:
+      typeof raw?.watermarkColor === 'string' && raw.watermarkColor ? raw.watermarkColor : '#64748b',
+    watermarkOpacity: Number.isFinite(Number(raw?.watermarkOpacity))
+      ? Math.max(0.02, Math.min(0.8, Number(raw.watermarkOpacity)))
+      : 0.12,
+    watermarkFontSizePt:
+      Number.isFinite(Number(raw?.watermarkFontSizePt)) && Number(raw.watermarkFontSizePt) > 0
+        ? Math.max(10, Math.min(180, Number(raw.watermarkFontSizePt)))
+        : 42,
+    watermarkImageWidthMm:
+      Number.isFinite(Number(raw?.watermarkImageWidthMm)) && Number(raw.watermarkImageWidthMm) > 0
+        ? Math.max(10, Math.min(260, Number(raw.watermarkImageWidthMm)))
+        : 75,
+    watermarkRotationDeg: Number.isFinite(Number(raw?.watermarkRotationDeg))
+      ? Math.max(-90, Math.min(90, Number(raw.watermarkRotationDeg)))
+      : -32,
+    watermarkLayout: raw?.watermarkLayout === 'tile' ? 'tile' : 'single',
     floatingItems: Array.isArray(raw?.floatingItems)
       ? raw.floatingItems.map((fi: any) => normalizeFloatingElement(fi))
       : [],
@@ -998,6 +1042,17 @@ export interface PrintDocStylePreset {
   pageNumberColor: string;
   pageNumberFontSizePt?: number;
   hidePageNumberOnFirst: boolean;
+  // Watermark
+  watermarkEnabled: boolean;
+  watermarkType: WatermarkType;
+  watermarkText: string;
+  watermarkImageUrl: string;
+  watermarkColor: string;
+  watermarkOpacity: number;
+  watermarkFontSizePt: number;
+  watermarkImageWidthMm: number;
+  watermarkRotationDeg: number;
+  watermarkLayout: WatermarkLayout;
   /** Floating Images / Textboxes pinned as Header or Footer elements */
   headerFooterFloatingItems?: PrintFloatingElement[];
   updatedAt: number;
@@ -1082,6 +1137,16 @@ export function extractStylePresetFromPage(
     pageNumberColor: norm.pageNumberColor || '#475569',
     ...(norm.pageNumberFontSizePt ? { pageNumberFontSizePt: norm.pageNumberFontSizePt } : {}),
     hidePageNumberOnFirst: Boolean(norm.hidePageNumberOnFirst),
+    watermarkEnabled: Boolean(norm.watermarkEnabled),
+    watermarkType: norm.watermarkType === 'image' ? 'image' : 'text',
+    watermarkText: norm.watermarkText ?? 'CONFIDENTIAL',
+    watermarkImageUrl: norm.watermarkImageUrl || '',
+    watermarkColor: norm.watermarkColor || '#64748b',
+    watermarkOpacity: norm.watermarkOpacity ?? 0.12,
+    watermarkFontSizePt: norm.watermarkFontSizePt ?? 42,
+    watermarkImageWidthMm: norm.watermarkImageWidthMm ?? 75,
+    watermarkRotationDeg: norm.watermarkRotationDeg ?? -32,
+    watermarkLayout: norm.watermarkLayout === 'tile' ? 'tile' : 'single',
     headerFooterFloatingItems: pinnedFloating,
     updatedAt: Date.now(),
   });
@@ -1151,6 +1216,16 @@ export function normalizePrintDocStylePreset(raw: any, index = 0): PrintDocStyle
     pageNumberColor: normPage.pageNumberColor || '#475569',
     ...(normPage.pageNumberFontSizePt ? { pageNumberFontSizePt: normPage.pageNumberFontSizePt } : {}),
     hidePageNumberOnFirst: Boolean(normPage.hidePageNumberOnFirst),
+    watermarkEnabled: Boolean(normPage.watermarkEnabled),
+    watermarkType: normPage.watermarkType === 'image' ? 'image' : 'text',
+    watermarkText: normPage.watermarkText ?? 'CONFIDENTIAL',
+    watermarkImageUrl: normPage.watermarkImageUrl || '',
+    watermarkColor: normPage.watermarkColor || '#64748b',
+    watermarkOpacity: normPage.watermarkOpacity ?? 0.12,
+    watermarkFontSizePt: normPage.watermarkFontSizePt ?? 42,
+    watermarkImageWidthMm: normPage.watermarkImageWidthMm ?? 75,
+    watermarkRotationDeg: normPage.watermarkRotationDeg ?? -32,
+    watermarkLayout: normPage.watermarkLayout === 'tile' ? 'tile' : 'single',
     headerFooterFloatingItems: pinnedFloating,
     updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
   });
@@ -1167,9 +1242,100 @@ export function serializePrintDocStylePresetsForDb(
   return stripUndefinedDeep(normalizePrintDocStylePresetsList(presets));
 }
 
+const PRESET_TYPOGRAPHY_CSS_PROPS = new Set([
+  'font-family',
+  'font-size',
+  'line-height',
+  'letter-spacing',
+  'color',
+  'mso-line-height-rule',
+]);
+
+/**
+ * Removes inline typography overrides (font-family, font-size, line-height,
+ * letter-spacing, color, legacy <font face/size/color>, and paragraph bottom margin
+ * overrides) inside existing body HTML so applying a PrintDocStylePreset immediately
+ * renders its font, size, line-height, paragraph spacing, and color cleanly while
+ * preserving bold, italic, underline, highlights, alignments, tables, callouts, and images.
+ */
+export function applyStylePresetTypographyToHtml(rawHtml: string): string {
+  if (!rawHtml) return rawHtml;
+  return rawHtml.replace(
+    /<(\/?)\s*([a-zA-Z0-9]+)([^>]*)>/g,
+    (full, slash: string, tagName: string, rawAttrs: string) => {
+      if (slash === '/' || !rawAttrs.trim()) return full;
+      const tag = tagName.toLowerCase();
+      const selfClosing = /\/\s*$/.test(rawAttrs);
+      const attrsBody = selfClosing ? rawAttrs.replace(/\/\s*$/, '') : rawAttrs;
+      const hasCalloutOrCols = /\bdata-(?:callout|columns|writing-lines)\b/i.test(attrsBody);
+      const stripParaBottomMargin =
+        tag === 'p' || tag === 'li' || (tag === 'div' && !hasCalloutOrCols);
+
+      let changed = false;
+      const rebuiltAttrs: string[] = [];
+      const attrRegex = /([a-zA-Z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+      let match: RegExpExecArray | null;
+      while ((match = attrRegex.exec(attrsBody)) !== null) {
+        const attrNameRaw = match[1];
+        const attrName = attrNameRaw.toLowerCase();
+        const hasVal = match[2] !== undefined || match[3] !== undefined || match[4] !== undefined;
+        const attrVal = match[2] ?? match[3] ?? match[4] ?? '';
+
+        if (tag === 'font' && (attrName === 'face' || attrName === 'size' || attrName === 'color')) {
+          changed = true;
+          continue;
+        }
+
+        if (attrName === 'style' && hasVal) {
+          const decls = attrVal.split(/;(?=(?:[^'"]|'[^']*'|"[^"]*")*$)/);
+          const keptDecls: string[] = [];
+          for (const rawDecl of decls) {
+            const decl = rawDecl.trim();
+            if (!decl) continue;
+            const colonIdx = decl.indexOf(':');
+            if (colonIdx === -1) {
+              keptDecls.push(decl);
+              continue;
+            }
+            const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+            if (PRESET_TYPOGRAPHY_CSS_PROPS.has(prop)) {
+              changed = true;
+              continue;
+            }
+            if (stripParaBottomMargin && prop === 'margin-bottom') {
+              changed = true;
+              continue;
+            }
+            keptDecls.push(decl);
+          }
+          if (keptDecls.length === 0) {
+            changed = true;
+            continue;
+          }
+          const nextStyle = keptDecls.join('; ');
+          if (nextStyle !== attrVal.trim()) changed = true;
+          rebuiltAttrs.push(`style="${nextStyle.replace(/"/g, '&quot;')}"`);
+          continue;
+        }
+
+        if (hasVal) {
+          rebuiltAttrs.push(`${attrNameRaw}="${attrVal.replace(/"/g, '&quot;')}"`);
+        } else {
+          rebuiltAttrs.push(attrNameRaw);
+        }
+      }
+
+      if (!changed) return full;
+      const attrStr = rebuiltAttrs.length > 0 ? ' ' + rebuiltAttrs.join(' ') : '';
+      return selfClosing ? `<${tagName}${attrStr} />` : `<${tagName}${attrStr}>`;
+    }
+  );
+}
+
 export function applyStylePresetToPage(
   page: LessonPrintPage,
-  preset: PrintDocStylePreset
+  preset: PrintDocStylePreset,
+  options?: { syncContentTypography?: boolean }
 ): LessonPrintPage {
   // Keep body floating elements intact, replace only pinned Header/Footer floating elements with preset's pinned ones
   const existingBodyFloating = (page.floatingItems || []).filter(
@@ -1181,8 +1347,20 @@ export function applyStylePresetToPage(
     repeatGroupId: fi.repeatGroupId || fi.id,
   }));
 
+  const syncTypography = options?.syncContentTypography !== false;
+  const nextHtml = syncTypography ? applyStylePresetTypographyToHtml(page.html) : page.html;
+
+  const {
+    paragraphSpacingPt: _oldPG,
+    headerFontSizePt: _oldHF,
+    footerFontSizePt: _oldFF,
+    pageNumberFontSizePt: _oldPNF,
+    ...basePage
+  } = page;
+
   return {
-    ...page,
+    ...basePage,
+    html: nextHtml,
     template: preset.template,
     orientation: preset.orientation,
     marginTopMm: preset.marginTopMm,
@@ -1209,7 +1387,7 @@ export function applyStylePresetToPage(
     headerText: preset.headerText,
     headerAlign: preset.headerAlign,
     headerTextColor: preset.headerTextColor,
-    headerFontSizePt: preset.headerFontSizePt,
+    ...(preset.headerFontSizePt !== undefined ? { headerFontSizePt: preset.headerFontSizePt } : {}),
     headerImageUrl: preset.headerImageUrl,
     headerImageHeightMm: preset.headerImageHeightMm,
     headerImagePosition: preset.headerImagePosition,
@@ -1220,7 +1398,7 @@ export function applyStylePresetToPage(
     footerText: preset.footerText,
     footerAlign: preset.footerAlign,
     footerTextColor: preset.footerTextColor,
-    footerFontSizePt: preset.footerFontSizePt,
+    ...(preset.footerFontSizePt !== undefined ? { footerFontSizePt: preset.footerFontSizePt } : {}),
     footerImageUrl: preset.footerImageUrl,
     footerImageHeightMm: preset.footerImageHeightMm,
     footerImagePosition: preset.footerImagePosition,
@@ -1232,8 +1410,20 @@ export function applyStylePresetToPage(
     pageNumberFormat: preset.pageNumberFormat,
     pageNumberStart: preset.pageNumberStart,
     pageNumberColor: preset.pageNumberColor,
-    pageNumberFontSizePt: preset.pageNumberFontSizePt,
+    ...(preset.pageNumberFontSizePt !== undefined
+      ? { pageNumberFontSizePt: preset.pageNumberFontSizePt }
+      : {}),
     hidePageNumberOnFirst: preset.hidePageNumberOnFirst,
+    watermarkEnabled: Boolean(preset.watermarkEnabled),
+    watermarkType: preset.watermarkType === 'image' ? 'image' : 'text',
+    watermarkText: preset.watermarkText ?? 'CONFIDENTIAL',
+    watermarkImageUrl: preset.watermarkImageUrl || '',
+    watermarkColor: preset.watermarkColor || '#64748b',
+    watermarkOpacity: preset.watermarkOpacity ?? 0.12,
+    watermarkFontSizePt: preset.watermarkFontSizePt ?? 42,
+    watermarkImageWidthMm: preset.watermarkImageWidthMm ?? 75,
+    watermarkRotationDeg: preset.watermarkRotationDeg ?? -32,
+    watermarkLayout: preset.watermarkLayout === 'tile' ? 'tile' : 'single',
     floatingItems: [...existingBodyFloating, ...presetPinnedFloating],
     updatedAt: Date.now(),
   };
@@ -1426,7 +1616,7 @@ const ALLOWED_DOC_TAGS = new Set([
 ]);
 
 const ALLOWED_DOC_ATTRS = new Set([
-  'style', 'class', 'colspan', 'rowspan', 'width', 'height', 'align', 'valign',
+  'style', 'class', 'colspan', 'rowspan', 'width', 'height', 'align', 'valign', 'start',
   'src', 'alt', 'href', 'target', 'rel', 'border', 'cellpadding', 'cellspacing',
   'data-columns', 'data-callout', 'data-table-style', 'data-writing-lines', 'data-checked',
 ]);

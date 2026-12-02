@@ -1434,3 +1434,241 @@ export function applyFormatBrushToSelection(
 
   return styledRange;
 }
+
+/**
+ * Total character length of all text nodes inside a print-doc content container.
+ */
+export function getContainerTextLength(root: HTMLElement): number {
+  let total = 0;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    total += (node as Text).data.length;
+    node = walker.nextNode();
+  }
+  return total;
+}
+
+/**
+ * Converts a DOM (node, offset) point inside `root` into a deterministic character index.
+ */
+export function pointToCharOffset(root: HTMLElement, targetNode: Node, targetOffset: number): number {
+  let count = 0;
+  let found = false;
+
+  const walk = (node: Node) => {
+    if (found) return;
+    if (node === targetNode && node.nodeType === Node.TEXT_NODE) {
+      count += Math.max(0, Math.min(targetOffset, (node as Text).data.length));
+      found = true;
+      return;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      count += (node as Text).data.length;
+      return;
+    }
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      if (node === targetNode && i === targetOffset) {
+        found = true;
+        return;
+      }
+      walk(children[i]);
+      if (found) return;
+    }
+    if (node === targetNode) {
+      found = true;
+    }
+  };
+
+  walk(root);
+  return count;
+}
+
+/**
+ * Resolves a character offset pair [startChar, endChar] inside `root` back into a DOM Range.
+ */
+export function charOffsetsToRange(
+  root: HTMLElement,
+  startChar: number,
+  endChar: number
+): Range | null {
+  const s = Math.max(0, startChar);
+  const e = Math.max(s, endChar);
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let acc = 0;
+  let startNode: Node | null = null;
+  let startOffset = 0;
+  let endNode: Node | null = null;
+  let endOffset = 0;
+  let lastTextNode: Text | null = null;
+
+  let curr = walker.nextNode() as Text | null;
+  while (curr) {
+    const len = curr.data.length;
+    lastTextNode = curr;
+    if (!startNode) {
+      if (acc + len > s || (s === e && acc + len >= s)) {
+        startNode = curr;
+        startOffset = Math.max(0, Math.min(len, s - acc));
+      }
+    }
+    if (startNode && !endNode) {
+      if (acc + len >= e) {
+        endNode = curr;
+        endOffset = Math.max(0, Math.min(len, e - acc));
+        break;
+      }
+    }
+    acc += len;
+    curr = walker.nextNode() as Text | null;
+  }
+
+  const range = document.createRange();
+  if (!lastTextNode) {
+    range.selectNodeContents(root);
+    if (s === e) range.collapse(true);
+    return range;
+  }
+
+  if (!startNode) {
+    startNode = lastTextNode;
+    startOffset = lastTextNode.data.length;
+  }
+  if (!endNode) {
+    endNode = lastTextNode;
+    endOffset = lastTextNode.data.length;
+  }
+
+  try {
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hit-tests a viewport (clientX, clientY) point against a page's content container
+ * and returns a character offset, clamping gracefully to top/bottom margins.
+ */
+export function getCaretOffsetFromClientPoint(
+  container: HTMLElement,
+  clientX: number,
+  clientY: number
+): number | null {
+  if (typeof document === 'undefined') return null;
+
+  let hitNode: Node | null = null;
+  let hitOffset = 0;
+
+  const docAny = document as any;
+  if (typeof docAny.caretPositionFromPoint === 'function') {
+    const pos = docAny.caretPositionFromPoint(clientX, clientY);
+    if (pos && pos.offsetNode) {
+      hitNode = pos.offsetNode;
+      hitOffset = pos.offset || 0;
+    }
+  } else if (typeof document.caretRangeFromPoint === 'function') {
+    const r = document.caretRangeFromPoint(clientX, clientY);
+    if (r) {
+      hitNode = r.startContainer;
+      hitOffset = r.startOffset;
+    }
+  }
+
+  if (hitNode && container.contains(hitNode)) {
+    return pointToCharOffset(container, hitNode, hitOffset);
+  }
+
+  const rect = container.getBoundingClientRect();
+  if (clientY <= rect.top + 8) return 0;
+  if (clientY >= rect.bottom - 8) return getContainerTextLength(container);
+  return clientY < rect.top + rect.height / 2 ? 0 : getContainerTextLength(container);
+}
+
+/**
+ * Extracts serialized HTML and plain text covered by a character range inside a container.
+ */
+export function extractHtmlAndTextInCharRange(
+  container: HTMLElement,
+  startChar: number,
+  endChar: number
+): { html: string; text: string } {
+  const range = charOffsetsToRange(container, startChar, endChar);
+  if (!range || range.collapsed) return { html: '', text: '' };
+  const text = range.toString();
+  const wrapper = document.createElement('div');
+  wrapper.appendChild(range.cloneContents());
+  wrapper
+    .querySelectorAll('[data-selected-img="true"], [data-active-cell="true"]')
+    .forEach((el) => {
+      el.removeAttribute('data-selected-img');
+      el.removeAttribute('data-active-cell');
+    });
+  return { html: wrapper.innerHTML, text };
+}
+
+/**
+ * Runs a DOM formatting/deletion mutation safely on an isolated editable clone attached
+ * alongside `sourceContainer` so inherited page typography is preserved without touching
+ * React-owned inactive page DOM trees.
+ */
+export function runDomMutationInSandbox(
+  sourceContainer: HTMLElement,
+  startChar: number,
+  endChar: number,
+  mutator: (sandboxRoot: HTMLElement, range: Range) => void
+): string {
+  const sandbox = document.createElement('div');
+  sandbox.className = sourceContainer.className || 'bsis-print-doc-content';
+  const colAttr = sourceContainer.getAttribute('data-page-columns');
+  if (colAttr) sandbox.setAttribute('data-page-columns', colAttr);
+  sandbox.contentEditable = 'true';
+  sandbox.style.position = 'absolute';
+  sandbox.style.left = '0px';
+  sandbox.style.top = '0px';
+  sandbox.style.width = `${Math.max(120, sourceContainer.clientWidth || 500)}px`;
+  sandbox.style.opacity = '0';
+  sandbox.style.zIndex = '-1';
+  sandbox.style.pointerEvents = 'none';
+  sandbox.innerHTML = sourceContainer.innerHTML;
+
+  const hostParent = sourceContainer.parentElement || document.body;
+  hostParent.appendChild(sandbox);
+
+  try {
+    const range = charOffsetsToRange(sandbox, startChar, endChar);
+    if (range) {
+      mutator(sandbox, range);
+    }
+    sandbox
+      .querySelectorAll('[data-selected-img="true"], [data-active-cell="true"]')
+      .forEach((el) => {
+        el.removeAttribute('data-selected-img');
+        el.removeAttribute('data-active-cell');
+      });
+    return sandbox.innerHTML;
+  } finally {
+    sandbox.remove();
+  }
+}
+
+/**
+ * Deletes the character slice [startChar, endChar] from a container's HTML using the sandbox.
+ */
+export function deleteCharRangeInContainer(
+  sourceContainer: HTMLElement,
+  startChar: number,
+  endChar: number
+): string {
+  return runDomMutationInSandbox(sourceContainer, startChar, endChar, (sandbox, range) => {
+    range.deleteContents();
+    // Clean completely emptied text nodes/blocks cleanly
+    if (!sandbox.textContent?.trim() && !sandbox.querySelector('img, table, hr')) {
+      sandbox.innerHTML = '<p><br /></p>';
+    }
+  });
+}

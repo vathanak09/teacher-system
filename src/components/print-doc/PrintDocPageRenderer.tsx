@@ -51,6 +51,10 @@ export const PRINT_DOC_CONTENT_CSS = `
   user-select: text;
   -webkit-touch-callout: default;
 }
+::highlight(bsis-cross-sel) {
+  background-color: rgba(59, 130, 246, 0.28);
+  color: inherit;
+}
 .bsis-print-doc-content p {
   margin: 0 0 var(--bsis-para-gap, 0.45em) 0;
 }
@@ -61,25 +65,25 @@ export const PRINT_DOC_CONTENT_CSS = `
   font-size: 1.9em;
   font-weight: 800;
   margin: 0 0 0.45em 0;
-  line-height: 1.3;
+  line-height: inherit;
 }
 .bsis-print-doc-content h2 {
   font-size: 1.45em;
   font-weight: 700;
   margin: 0 0 0.4em 0;
-  line-height: 1.35;
+  line-height: inherit;
 }
 .bsis-print-doc-content h3 {
   font-size: 1.2em;
   font-weight: 700;
   margin: 0 0 0.35em 0;
-  line-height: 1.35;
+  line-height: inherit;
 }
 .bsis-print-doc-content h4 {
   font-size: 1.05em;
   font-weight: 700;
   margin: 0 0 0.3em 0;
-  line-height: 1.35;
+  line-height: inherit;
 }
 .bsis-print-doc-content blockquote {
   margin: 0.5em 0;
@@ -636,6 +640,122 @@ export function PrintPageFooterBand({
   );
 }
 
+export function PrintPageWatermarkLayer({
+  page,
+  pageNumber = 1,
+  totalPages = 1,
+}: {
+  page: LessonPrintPage;
+  pageNumber?: number;
+  totalPages?: number;
+}) {
+  if (!page.watermarkEnabled) return null;
+  const isImage = page.watermarkType === 'image';
+  const imgUrl = (page.watermarkImageUrl || '').trim();
+  const startNum = page.pageNumberStart ?? 1;
+  const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
+  const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const resolvedText = !isImage
+    ? resolveHeaderFooterTokens(page.watermarkText || '', displayPageNum, displayTotal).trim()
+    : '';
+
+  if (isImage && !imgUrl) return null;
+  if (!isImage && !resolvedText) return null;
+
+  const opacity = Number.isFinite(Number(page.watermarkOpacity))
+    ? Math.max(0.02, Math.min(0.8, Number(page.watermarkOpacity)))
+    : 0.12;
+  const deg = Number.isFinite(Number(page.watermarkRotationDeg))
+    ? Math.max(-90, Math.min(90, Number(page.watermarkRotationDeg)))
+    : -32;
+  const fontSizePt = Number.isFinite(Number(page.watermarkFontSizePt))
+    ? Math.max(10, Math.min(180, Number(page.watermarkFontSizePt)))
+    : 42;
+  const imageWidthMm = Number.isFinite(Number(page.watermarkImageWidthMm))
+    ? Math.max(10, Math.min(260, Number(page.watermarkImageWidthMm)))
+    : 75;
+  const color = page.watermarkColor || '#64748b';
+  const isTile = page.watermarkLayout === 'tile';
+
+  const renderMark = (scale = 1, key?: number) => {
+    if (isImage) {
+      return (
+        <img
+          key={key}
+          src={imgUrl}
+          alt="Watermark"
+          draggable={false}
+          style={{
+            width: `${(imageWidthMm * scale).toFixed(1)}mm`,
+            height: 'auto',
+            maxWidth: isTile ? '92%' : '86%',
+            maxHeight: isTile ? '92%' : '86%',
+            objectFit: 'contain',
+            opacity,
+            transform: `rotate(${deg}deg)`,
+            userSelect: 'none',
+            pointerEvents: 'none',
+            display: 'block',
+          }}
+        />
+      );
+    }
+    return (
+      <div
+        key={key}
+        style={{
+          color,
+          opacity,
+          fontSize: `${Math.max(9, fontSizePt * scale).toFixed(1)}pt`,
+          fontWeight: 800,
+          letterSpacing: '0.06em',
+          lineHeight: 1.15,
+          textAlign: 'center',
+          whiteSpace: 'pre-wrap',
+          maxWidth: isTile ? '96%' : '90%',
+          transform: `rotate(${deg}deg)`,
+          userSelect: 'none',
+          pointerEvents: 'none',
+          wordBreak: 'break-word',
+        }}
+      >
+        {resolvedText}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      aria-hidden="true"
+      className="bsis-print-doc-watermark"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        overflow: 'hidden',
+        pointerEvents: 'none',
+        userSelect: 'none',
+        zIndex: 0,
+        display: isTile ? 'grid' : 'flex',
+        ...(isTile
+          ? {
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gridTemplateRows: 'repeat(4, 1fr)',
+              alignItems: 'center',
+              justifyItems: 'center',
+              padding: '8mm 4mm',
+              gap: '4mm',
+            }
+          : {
+              alignItems: 'center',
+              justifyContent: 'center',
+            }),
+      }}
+    >
+      {isTile ? Array.from({ length: 12 }).map((_, idx) => renderMark(0.54, idx)) : renderMark(1)}
+    </div>
+  );
+}
+
 export interface PrintDocPageRendererProps {
   page: LessonPrintPage;
   /** Optional 1-based page number & total pages for automatic Page Numbering and {{page}}/{{total}} tokens */
@@ -698,6 +818,8 @@ export default function PrintDocPageRenderer({
         paddingBottom: `${innerPadBottom}mm`,
         paddingLeft: `${innerPadLeft}mm`,
         overflow: 'hidden',
+        position: 'relative',
+        zIndex: 1,
       }}
     >
       <PrintPageHeaderBand page={page} pageNumber={pageNumber} totalPages={totalPages} />
@@ -713,6 +835,7 @@ export default function PrintDocPageRenderer({
       >
         <div
           className="bsis-print-doc-content"
+          data-page-content-id={page.id}
           data-page-columns={page.pageColumns || 1}
           style={{
             position: 'absolute',
@@ -757,6 +880,8 @@ export default function PrintDocPageRenderer({
         ...style,
       }}
     >
+      <PrintPageWatermarkLayer page={page} pageNumber={pageNumber} totalPages={totalPages} />
+
       {hasFrame ? (
         <div
           style={{
@@ -766,6 +891,8 @@ export default function PrintDocPageRenderer({
             flexDirection: 'column',
             width: '100%',
             height: '100%',
+            position: 'relative',
+            zIndex: 1,
             ...outerFrameStyle,
           }}
         >

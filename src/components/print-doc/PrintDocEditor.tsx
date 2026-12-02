@@ -23,7 +23,10 @@ import {
   PrintOrientation,
   PrintTemplateId,
   STARTER_TEMPLATES,
+  WatermarkLayout,
+  WatermarkType,
   applyStylePresetToPage,
+  applyStylePresetTypographyToHtml,
   createContinuationPrintPage,
   createDefaultPrintPage,
   createFloatingElement,
@@ -53,6 +56,7 @@ import PrintDocPageRenderer, {
   PRINT_DOC_CONTENT_CSS,
   PrintPageFooterBand,
   PrintPageHeaderBand,
+  PrintPageWatermarkLayer,
   getPageContentColumnsStyle,
   getPageInnerBorderProps,
 } from './PrintDocPageRenderer';
@@ -90,22 +94,52 @@ import {
   buildTableHtml,
   buildWritingLinesHtml,
   captureFormatBrushFromSelection,
+  charOffsetsToRange,
   clearInlineFormattingOnSelection,
+  deleteCharRangeInContainer,
   deleteTableColumn,
   deleteTableRow,
   equalizeTableColumns,
+  extractHtmlAndTextInCharRange,
   getActiveRange,
   getActiveTableContext,
+  getCaretOffsetFromClientPoint,
+  getContainerTextLength,
   insertHtmlAtCaret,
   isRangeValidInRoot,
   mergeTableCellDown,
   mergeTableCellRight,
+  pointToCharOffset,
   restoreRange,
+  runDomMutationInSandbox,
   splitTableCell,
   toggleInlineFormatOnSelection,
   toggleListOnSelection,
   toggleTableHeaderRow,
 } from './printDocDomCommands';
+
+interface CrossPagePoint {
+  pageId: string;
+  charOffset: number;
+}
+
+interface CrossPageSlice {
+  pageId: string;
+  pageIndex: number;
+  startChar: number;
+  endChar: number;
+  text: string;
+}
+
+interface CrossPageSelectionState {
+  anchor: CrossPagePoint;
+  focus: CrossPagePoint;
+  slices: CrossPageSlice[];
+  previewText: string;
+  totalChars: number;
+  startPageNumber: number;
+  endPageNumber: number;
+}
 
 export interface PrintDocEditorProps {
   pages: LessonPrintPage[];
@@ -132,6 +166,7 @@ type OpenPopover =
   | 'margins'
   | 'border'
   | 'headerFooter'
+  | 'watermark'
   | 'stylePresets'
   | 'starter'
   | 'fontSize';
@@ -281,12 +316,13 @@ export default function PrintDocEditor({
   const [selectedStylePresetId, setSelectedStylePresetId] = useState<string | null>(null);
   const [stylePresetNameInput, setStylePresetNameInput] = useState<string>('');
   const [presetIncludeHF, setPresetIncludeHF] = useState<boolean>(true);
+  const [presetSyncContentTypography, setPresetSyncContentTypography] = useState<boolean>(true);
   const [stylePresetSaving, setStylePresetSaving] = useState<boolean>(false);
 
   // Header / Footer / Page Number popover UI state
   const [hfTab, setHfTab] = useState<'header' | 'footer' | 'pageNumber'>('header');
   const [hfUploadTarget, setHfUploadTarget] = useState<
-    'headerBand' | 'footerBand' | 'headerFloat' | 'footerFloat' | null
+    'headerBand' | 'footerBand' | 'headerFloat' | 'footerFloat' | 'watermarkImage' | null
   >(null);
   const [isUploadingHfImage, setIsUploadingHfImage] = useState<boolean>(false);
   const hfFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -297,6 +333,7 @@ export default function PrintDocEditor({
   const [calloutInsertAsFloating, setCalloutInsertAsFloating] = useState<boolean>(true);
   const [autoFlowToast, setAutoFlowToast] = useState<string | null>(null);
   const [selectedTextPreview, setSelectedTextPreview] = useState<string>('');
+  const [crossPageSelection, setCrossPageSelection] = useState<CrossPageSelectionState | null>(null);
 
   // Full-screen edit mode, cross-page floating drag/copy-paste, and MS Word Format Brush
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
@@ -329,6 +366,14 @@ export default function PrintDocEditor({
   const pageCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const focusEndOnPageIdRef = useRef<string | null>(null);
   const pullBackOnPageIdRef = useRef<string | null>(null);
+  const pendingCaretOffsetRef = useRef<{
+    pageId: string;
+    startChar: number;
+    endChar?: number;
+  } | null>(null);
+  const crossPageSelectionRef = useRef<CrossPageSelectionState | null>(null);
+  const crossDragCleanupRef = useRef<(() => void) | null>(null);
+  const crossAutoScrollTimerRef = useRef<number | null>(null);
 
   // Undo / Redo history per pageId
   const historyRef = useRef<Record<string, { stack: string[]; index: number }>>({});
@@ -575,6 +620,16 @@ export default function PrintDocEditor({
         'pageNumberColor',
         'pageNumberFontSizePt',
         'hidePageNumberOnFirst',
+        'watermarkEnabled',
+        'watermarkType',
+        'watermarkText',
+        'watermarkImageUrl',
+        'watermarkColor',
+        'watermarkOpacity',
+        'watermarkFontSizePt',
+        'watermarkImageWidthMm',
+        'watermarkRotationDeg',
+        'watermarkLayout',
         'autoFlow',
       ];
       const sharedPatch: Partial<LessonPrintPage> = {};
@@ -804,14 +859,31 @@ export default function PrintDocEditor({
       setActiveFontFamily(activePage.fontFamily || "'Kantumruy Pro', 'Battambang', 'Inter', sans-serif");
       setActiveLineHeight(activePage.lineHeight || 1.5);
       setActiveLetterSpacingPx(activePage.letterSpacingPx || 0);
+      setActiveTextColor(activePage.textColor || '#0f172a');
+      setActiveParaGapPt(activePage.paragraphSpacingPt ?? 4);
+      clearRememberedSelection();
+      setOpenPopover(null);
       if (!historyRef.current[activePage.id]) {
         historyRef.current[activePage.id] = {
           stack: [activePage.html || '<p><br /></p>'],
           index: 0,
         };
       }
-      // If we just auto-flowed onto this nested continuation page (or backed into previous page), focus caret at its end smoothly
-      if (focusEndOnPageIdRef.current === activePage.id) {
+      if (pendingCaretOffsetRef.current?.pageId === activePage.id) {
+        const pending = pendingCaretOffsetRef.current;
+        pendingCaretOffsetRef.current = null;
+        window.requestAnimationFrame(() => {
+          const el = editorRef.current;
+          if (!el) return;
+          el.focus({ preventScroll: true });
+          const r = charOffsetsToRange(el, pending.startChar, pending.endChar ?? pending.startChar);
+          if (r) {
+            restoreRange(r);
+            rememberRange(r, r.collapsed);
+          }
+          syncSelectionContext();
+        });
+      } else if (focusEndOnPageIdRef.current === activePage.id) {
         focusEndOnPageIdRef.current = null;
         window.requestAnimationFrame(() => {
           const el = editorRef.current;
@@ -839,14 +911,14 @@ export default function PrintDocEditor({
   }, [activePage, scheduleOverflowCheck, isFullScreen]);
 
   const commitEditorHtml = useCallback(
-    (recordHistory = true) => {
+    (recordHistory = true, extraPagePatch?: Partial<LessonPrintPage>) => {
       if (!editorRef.current || !activePage) return;
       const cleanHtml = stripEditorMarkers(editorRef.current.innerHTML);
       if (recordHistory) {
         pushHistorySnapshot(activePage.id, cleanHtml);
       }
-      if (cleanHtml !== activePage.html) {
-        updateActivePage({ html: cleanHtml });
+      if (cleanHtml !== activePage.html || (extraPagePatch && Object.keys(extraPagePatch).length > 0)) {
+        updateActivePage({ ...(extraPagePatch || {}), html: cleanHtml });
       }
       if (activePage.autoFlow !== false) {
         scheduleOverflowCheck(220);
@@ -957,6 +1029,625 @@ export default function PrintDocEditor({
     }
   }, []);
 
+  const findPageContentElement = useCallback((pageId: string): HTMLElement | null => {
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return null;
+    const candidates = wrap.querySelectorAll<HTMLElement>('[data-page-content-id]');
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].getAttribute('data-page-content-id') === pageId) {
+        return candidates[i];
+      }
+    }
+    return null;
+  }, []);
+
+  const syncCrossPageCssHighlight = useCallback(
+    (selState: CrossPageSelectionState | null) => {
+      if (typeof window === 'undefined' || typeof CSS === 'undefined') return;
+      const cssAny = CSS as any;
+      const HighlightCtor = (window as any).Highlight;
+      if (!cssAny?.highlights) return;
+      if (!selState || !HighlightCtor) {
+        try {
+          cssAny.highlights.delete('bsis-cross-sel');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const ranges: Range[] = [];
+      for (const slice of selState.slices) {
+        if (slice.endChar <= slice.startChar) continue;
+        const container = findPageContentElement(slice.pageId);
+        if (!container) continue;
+        const r = charOffsetsToRange(container, slice.startChar, slice.endChar);
+        if (r && !r.collapsed) {
+          ranges.push(r);
+        }
+      }
+      if (ranges.length === 0) {
+        try {
+          cssAny.highlights.delete('bsis-cross-sel');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      try {
+        cssAny.highlights.set('bsis-cross-sel', new HighlightCtor(...ranges));
+      } catch {
+        // ignore browsers with partial Highlight API
+      }
+    },
+    [findPageContentElement]
+  );
+
+  const clearCrossPageSelection = useCallback(() => {
+    crossPageSelectionRef.current = null;
+    setCrossPageSelection(null);
+    syncCrossPageCssHighlight(null);
+  }, [syncCrossPageCssHighlight]);
+
+  const buildCrossPageSelection = useCallback(
+    (anchor: CrossPagePoint, focus: CrossPagePoint): CrossPageSelectionState | null => {
+      const currPages = pagesRef.current;
+      const aIdx = currPages.findIndex((p) => p.id === anchor.pageId);
+      const fIdx = currPages.findIndex((p) => p.id === focus.pageId);
+      if (aIdx === -1 || fIdx === -1 || aIdx === fIdx) return null;
+
+      const forward = aIdx < fIdx || (aIdx === fIdx && anchor.charOffset <= focus.charOffset);
+      const startPt = forward ? anchor : focus;
+      const endPt = forward ? focus : anchor;
+      const startIdx = forward ? aIdx : fIdx;
+      const endIdx = forward ? fIdx : aIdx;
+
+      const slices: CrossPageSlice[] = [];
+      let totalChars = 0;
+      const previewParts: string[] = [];
+
+      for (let i = startIdx; i <= endIdx; i++) {
+        const pg = currPages[i];
+        const container = findPageContentElement(pg.id);
+        const totalLen = container ? getContainerTextLength(container) : 0;
+        const startChar = i === startIdx ? Math.max(0, Math.min(startPt.charOffset, totalLen)) : 0;
+        const endChar = i === endIdx ? Math.max(0, Math.min(endPt.charOffset, totalLen)) : totalLen;
+        let text = '';
+        if (container && endChar > startChar) {
+          text = charOffsetsToRange(container, startChar, endChar)?.toString() || '';
+        }
+        slices.push({
+          pageId: pg.id,
+          pageIndex: i,
+          startChar,
+          endChar,
+          text,
+        });
+        totalChars += text.length;
+        if (text.trim()) previewParts.push(text.trim());
+      }
+
+      if (totalChars === 0 && endIdx === startIdx) return null;
+      const joinedPreview = previewParts.join(' ').replace(/\s+/g, ' ').trim();
+      return {
+        anchor,
+        focus,
+        slices,
+        previewText:
+          joinedPreview.length > 26 ? `${joinedPreview.slice(0, 26)}…` : joinedPreview,
+        totalChars,
+        startPageNumber: startIdx + 1,
+        endPageNumber: endIdx + 1,
+      };
+    },
+    [findPageContentElement]
+  );
+
+  // Re-apply CSS custom highlights after page edits/renders and cleanup on unmount
+  useEffect(() => {
+    syncCrossPageCssHighlight(crossPageSelection);
+  }, [crossPageSelection, pages, syncCrossPageCssHighlight]);
+
+  const applyMutatorAcrossCrossSelection = useCallback(
+    (
+      mutator: (sandboxRoot: HTMLElement, range: Range) => void,
+      options?: { keepSelection?: boolean }
+    ): boolean => {
+      const cross = crossPageSelectionRef.current;
+      if (!cross || cross.slices.length === 0) return false;
+
+      const updatedHtmlByPageId = new Map<string, string>();
+      for (const slice of cross.slices) {
+        const container = findPageContentElement(slice.pageId);
+        if (!container) continue;
+        const nextHtml = runDomMutationInSandbox(
+          container,
+          slice.startChar,
+          slice.endChar,
+          (sandbox, range) => mutator(sandbox, range)
+        );
+        updatedHtmlByPageId.set(slice.pageId, nextHtml);
+      }
+      if (updatedHtmlByPageId.size === 0) return false;
+
+      const currPages = pagesRef.current;
+      const now = Date.now();
+      const nextPages = currPages.map((p) => {
+        const updatedHtml = updatedHtmlByPageId.get(p.id);
+        if (updatedHtml === undefined) return p;
+        return { ...p, html: updatedHtml, updatedAt: now };
+      });
+
+      if (activePage && updatedHtmlByPageId.has(activePage.id)) {
+        const activeHtml = updatedHtmlByPageId.get(activePage.id)!;
+        if (editorRef.current) {
+          editorRef.current.innerHTML = activeHtml || '<p><br /></p>';
+          lastLoadedPageKeyRef.current = activePage.id;
+        }
+        pushHistorySnapshot(activePage.id, activeHtml);
+      }
+
+      pagesRef.current = nextPages;
+      onChange(nextPages);
+
+      const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+      if (sel) {
+        try {
+          sel.removeAllRanges();
+        } catch {
+          // ignore
+        }
+      }
+      if (!options?.keepSelection) {
+        clearCrossPageSelection();
+      }
+      return true;
+    },
+    [activePage, clearCrossPageSelection, findPageContentElement, onChange, pushHistorySnapshot]
+  );
+
+  const buildCrossClipboardPayload = useCallback(() => {
+    const cross = crossPageSelectionRef.current;
+    if (!cross) return null;
+    const htmlParts: string[] = [];
+    const textParts: string[] = [];
+    for (const slice of cross.slices) {
+      if (slice.endChar <= slice.startChar) continue;
+      const container = findPageContentElement(slice.pageId);
+      if (!container) continue;
+      const extracted = extractHtmlAndTextInCharRange(container, slice.startChar, slice.endChar);
+      if (extracted.html) htmlParts.push(extracted.html);
+      if (extracted.text) textParts.push(extracted.text);
+    }
+    return {
+      html: htmlParts.join('\n'),
+      text: textParts.join('\n\n'),
+    };
+  }, [findPageContentElement]);
+
+  const handleCopyCrossPageSelection = useCallback(async () => {
+    const payload = buildCrossClipboardPayload();
+    if (!payload || (!payload.text && !payload.html)) return;
+    try {
+      const ClipboardItemCtor = (window as any).ClipboardItem;
+      if (navigator.clipboard?.write && ClipboardItemCtor && payload.html) {
+        await navigator.clipboard.write([
+          new ClipboardItemCtor({
+            'text/html': new Blob([payload.html], { type: 'text/html' }),
+            'text/plain': new Blob([payload.text], { type: 'text/plain' }),
+          }),
+        ]);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(payload.text);
+      }
+      showQuickToast('បានចម្លងអត្ថបទឆ្លងទំព័ររួចរាល់!');
+    } catch {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(payload.text).catch(() => {});
+        showQuickToast('បានចម្លងអត្ថបទឆ្លងទំព័ររួចរាល់!');
+      }
+    }
+  }, [buildCrossClipboardPayload, showQuickToast]);
+
+  const handleDeleteCrossPageSelection = useCallback(
+    async (isCut = false) => {
+      const cross = crossPageSelectionRef.current;
+      if (!cross || cross.slices.length === 0) return;
+      if (isCut) {
+        await handleCopyCrossPageSelection();
+      }
+      const firstSlice = cross.slices[0];
+      const updatedHtmlByPageId = new Map<string, string>();
+      for (const slice of cross.slices) {
+        const container = findPageContentElement(slice.pageId);
+        if (!container) continue;
+        const nextHtml = deleteCharRangeInContainer(container, slice.startChar, slice.endChar);
+        updatedHtmlByPageId.set(slice.pageId, nextHtml);
+      }
+      if (updatedHtmlByPageId.size === 0) return;
+
+      const currPages = pagesRef.current;
+      const now = Date.now();
+      const nextPages = currPages.map((p) => {
+        const updatedHtml = updatedHtmlByPageId.get(p.id);
+        return updatedHtml !== undefined ? { ...p, html: updatedHtml, updatedAt: now } : p;
+      });
+
+      if (activePage && updatedHtmlByPageId.has(activePage.id) && editorRef.current) {
+        const activeHtml = updatedHtmlByPageId.get(activePage.id)!;
+        editorRef.current.innerHTML = activeHtml || '<p><br /></p>';
+        pushHistorySnapshot(activePage.id, activeHtml);
+      }
+
+      clearCrossPageSelection();
+      pagesRef.current = nextPages;
+      onChange(nextPages);
+
+      pendingCaretOffsetRef.current = {
+        pageId: firstSlice.pageId,
+        startChar: firstSlice.startChar,
+        endChar: firstSlice.startChar,
+      };
+      if (activePage?.id === firstSlice.pageId) {
+        window.requestAnimationFrame(() => {
+          const el = editorRef.current;
+          if (!el) return;
+          pendingCaretOffsetRef.current = null;
+          el.focus({ preventScroll: true });
+          const r = charOffsetsToRange(el, firstSlice.startChar, firstSlice.startChar);
+          if (r) {
+            restoreRange(r);
+            rememberRange(r, true);
+          }
+          scheduleOverflowCheck(120, true);
+        });
+      } else {
+        setActivePageId(firstSlice.pageId);
+        window.setTimeout(() => scheduleOverflowCheck(160, true), 60);
+      }
+      showQuickToast(isCut ? 'បានកាត់អត្ថបទឆ្លងទំព័ររួចរាល់!' : 'បានលុបអត្ថបទឆ្លងទំព័ររួចរាល់!');
+    },
+    [
+      activePage?.id,
+      clearCrossPageSelection,
+      findPageContentElement,
+      handleCopyCrossPageSelection,
+      onChange,
+      pushHistorySnapshot,
+      rememberRange,
+      scheduleOverflowCheck,
+      showQuickToast,
+    ]
+  );
+
+  // Keyboard shortcuts (Ctrl+C, Ctrl+X, Backspace, Delete, Escape) + native Copy when cross-page selection is active
+  useEffect(() => {
+    if (!crossPageSelection) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleCopyCrossPageSelection();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        handleDeleteCrossPageSelection(true);
+        return;
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        handleDeleteCrossPageSelection(false);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        clearCrossPageSelection();
+      }
+    };
+    const onCopy = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const payload = buildCrossClipboardPayload();
+      if (!payload || (!payload.text && !payload.html)) return;
+      e.preventDefault();
+      if (payload.html) e.clipboardData?.setData('text/html', payload.html);
+      e.clipboardData?.setData('text/plain', payload.text);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('copy', onCopy);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('copy', onCopy);
+    };
+  }, [
+    buildCrossClipboardPayload,
+    clearCrossPageSelection,
+    crossPageSelection,
+    handleCopyCrossPageSelection,
+    handleDeleteCrossPageSelection,
+  ]);
+
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || isDraggingFloating) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl?.closest('[data-floating-element-id]') ||
+        targetEl?.closest('button, input, select, textarea, a') ||
+        targetEl?.tagName === 'IMG'
+      ) {
+        return;
+      }
+
+      const dropCard = targetEl?.closest<HTMLElement>('[data-print-drop-page-id]');
+      if (!dropCard) {
+        if (crossPageSelectionRef.current) clearCrossPageSelection();
+        return;
+      }
+
+      const startPageId = dropCard.getAttribute('data-print-drop-page-id');
+      if (!startPageId) return;
+      const startContentEl = findPageContentElement(startPageId);
+      if (!startContentEl) return;
+
+      const startOffset =
+        getCaretOffsetFromClientPoint(startContentEl, e.clientX, e.clientY) ?? 0;
+
+      // Shift+Click extends from current caret or existing cross-page anchor
+      if (e.shiftKey) {
+        let anchor: CrossPagePoint | null = crossPageSelectionRef.current?.anchor || null;
+        if (!anchor && activePage && editorRef.current) {
+          const activeRange = getActiveRange(editorRef.current, savedRangeRef.current);
+          const off = activeRange
+            ? pointToCharOffset(
+                editorRef.current,
+                activeRange.startContainer,
+                activeRange.startOffset
+              )
+            : 0;
+          anchor = { pageId: activePage.id, charOffset: off };
+        }
+        if (anchor && anchor.pageId !== startPageId) {
+          e.preventDefault();
+          const nextCross = buildCrossPageSelection(anchor, {
+            pageId: startPageId,
+            charOffset: startOffset,
+          });
+          if (nextCross) {
+            crossPageSelectionRef.current = nextCross;
+            setCrossPageSelection(nextCross);
+            clearRememberedSelection();
+          }
+          return;
+        }
+      }
+
+      if (crossPageSelectionRef.current) {
+        clearCrossPageSelection();
+      }
+
+      // Clean up any leftover drag session
+      if (crossDragCleanupRef.current) {
+        crossDragCleanupRef.current();
+        crossDragCleanupRef.current = null;
+      }
+
+      const isInactiveStart = startPageId !== activePage?.id;
+      if (isInactiveStart) {
+        // Prevent browser's non-editable grey block flash while dragging/clicking an inactive page
+        e.preventDefault();
+      }
+
+      const anchor: CrossPagePoint = { pageId: startPageId, charOffset: startOffset };
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let isCross = false;
+      let lastX = e.clientX;
+      let lastY = e.clientY;
+
+      const resolvePointAtViewport = (cx: number, cy: number): CrossPagePoint | null => {
+        const currPages = pagesRef.current;
+        if (currPages.length === 0) return null;
+        const wrap = canvasWrapRef.current;
+        if (!wrap) return null;
+
+        const aIdx = currPages.findIndex((p) => p.id === anchor.pageId);
+        const cards = currPages.map((pg, idx) => {
+          const card = wrap.querySelector<HTMLElement>(`[data-print-drop-page-id="${pg.id}"]`);
+          const rect = card ? card.getBoundingClientRect() : null;
+          return { pg, idx, rect };
+        });
+
+        for (const item of cards) {
+          if (item.rect && cy >= item.rect.top && cy <= item.rect.bottom) {
+            const contentEl = findPageContentElement(item.pg.id);
+            const off = contentEl
+              ? (getCaretOffsetFromClientPoint(contentEl, cx, cy) ?? 0)
+              : 0;
+            return { pageId: item.pg.id, charOffset: off };
+          }
+        }
+
+        // Above first card or below last card or inside gap between pages
+        const validCards = cards.filter((c) => c.rect !== null) as {
+          pg: LessonPrintPage;
+          idx: number;
+          rect: DOMRect;
+        }[];
+        if (validCards.length === 0) return null;
+        if (cy < validCards[0].rect.top) {
+          return { pageId: validCards[0].pg.id, charOffset: 0 };
+        }
+        const lastCard = validCards[validCards.length - 1];
+        if (cy > lastCard.rect.bottom) {
+          const lastEl = findPageContentElement(lastCard.pg.id);
+          return {
+            pageId: lastCard.pg.id,
+            charOffset: lastEl ? getContainerTextLength(lastEl) : 0,
+          };
+        }
+
+        for (let i = 0; i < validCards.length - 1; i++) {
+          const curr = validCards[i];
+          const next = validCards[i + 1];
+          if (cy > curr.rect.bottom && cy < next.rect.top) {
+            if (aIdx <= curr.idx) {
+              const el = findPageContentElement(curr.pg.id);
+              return { pageId: curr.pg.id, charOffset: el ? getContainerTextLength(el) : 0 };
+            }
+            return { pageId: next.pg.id, charOffset: 0 };
+          }
+        }
+        return null;
+      };
+
+      const applyPointUpdate = (cx: number, cy: number) => {
+        const pt = resolvePointAtViewport(cx, cy);
+        if (!pt) return;
+        if (pt.pageId !== anchor.pageId) {
+          isCross = true;
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0) {
+            try {
+              sel.removeAllRanges();
+            } catch {
+              // ignore
+            }
+          }
+          const nextCross = buildCrossPageSelection(anchor, pt);
+          if (nextCross) {
+            crossPageSelectionRef.current = nextCross;
+            setCrossPageSelection(nextCross);
+          }
+        } else {
+          if (isCross) {
+            isCross = false;
+            clearCrossPageSelection();
+          }
+          // Single inactive-page drag live highlight preview before pointerup activates it
+          if (isInactiveStart && Math.hypot(cx - startX, cy - startY) >= 5) {
+            const container = findPageContentElement(startPageId);
+            const cssAny = typeof CSS !== 'undefined' ? (CSS as any) : null;
+            const HighlightCtor = (window as any).Highlight;
+            if (container && cssAny?.highlights && HighlightCtor) {
+              const r = charOffsetsToRange(
+                container,
+                Math.min(anchor.charOffset, pt.charOffset),
+                Math.max(anchor.charOffset, pt.charOffset)
+              );
+              if (r && !r.collapsed) {
+                try {
+                  cssAny.highlights.set('bsis-cross-sel', new HighlightCtor(r));
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+        }
+      };
+
+      const startAutoScroll = () => {
+        if (crossAutoScrollTimerRef.current) return;
+        crossAutoScrollTimerRef.current = window.setInterval(() => {
+          const wrap = canvasWrapRef.current;
+          if (!wrap) return;
+          const wrapRect = wrap.getBoundingClientRect();
+          let delta = 0;
+          if (lastY < wrapRect.top + 48) {
+            delta = -Math.min(26, Math.max(8, Math.round((wrapRect.top + 48 - lastY) * 0.5)));
+          } else if (lastY > wrapRect.bottom - 48) {
+            delta = Math.min(26, Math.max(8, Math.round((lastY - (wrapRect.bottom - 48)) * 0.5)));
+          }
+          if (delta !== 0) {
+            wrap.scrollTop += delta;
+            applyPointUpdate(lastX, lastY);
+          }
+        }, 45);
+      };
+
+      const stopAutoScroll = () => {
+        if (crossAutoScrollTimerRef.current) {
+          window.clearInterval(crossAutoScrollTimerRef.current);
+          crossAutoScrollTimerRef.current = null;
+        }
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        const wrap = canvasWrapRef.current;
+        if (wrap) {
+          const wrapRect = wrap.getBoundingClientRect();
+          if (
+            (isCross || isInactiveStart || Math.hypot(lastX - startX, lastY - startY) > 6) &&
+            (lastY < wrapRect.top + 48 || lastY > wrapRect.bottom - 48)
+          ) {
+            startAutoScroll();
+          } else {
+            stopAutoScroll();
+          }
+        }
+        applyPointUpdate(ev.clientX, ev.clientY);
+      };
+
+      const onPointerUp = (ev: PointerEvent) => {
+        cleanup();
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (isCross && crossPageSelectionRef.current) {
+          clearRememberedSelection();
+          return;
+        }
+        if (isInactiveStart) {
+          syncCrossPageCssHighlight(null);
+          const finalPt = resolvePointAtViewport(ev.clientX, ev.clientY);
+          const endOff =
+            finalPt && finalPt.pageId === startPageId ? finalPt.charOffset : startOffset;
+          if (dist < 5) {
+            pendingCaretOffsetRef.current = {
+              pageId: startPageId,
+              startChar: startOffset,
+              endChar: startOffset,
+            };
+          } else {
+            pendingCaretOffsetRef.current = {
+              pageId: startPageId,
+              startChar: Math.min(startOffset, endOff),
+              endChar: Math.max(startOffset, endOff),
+            };
+          }
+          setSelectedFloatingId(null);
+          setActivePageId(startPageId);
+        }
+      };
+
+      const cleanup = () => {
+        stopAutoScroll();
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        crossDragCleanupRef.current = null;
+      };
+
+      crossDragCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    },
+    [
+      activePage,
+      buildCrossPageSelection,
+      clearCrossPageSelection,
+      clearRememberedSelection,
+      findPageContentElement,
+      isDraggingFloating,
+      syncCrossPageCssHighlight,
+    ]
+  );
+
   const syncSelectionContext = useCallback(() => {
     const root = editorRef.current;
     if (!root) return;
@@ -982,7 +1673,7 @@ export default function PrintDocEditor({
       setInTableInfo(null);
     }
 
-    // Detect computed font size at caret
+    // Detect computed typography at caret (font size, font family, line height, letter spacing, color)
     const anchor = r?.startContainer;
     const el =
       anchor?.nodeType === Node.ELEMENT_NODE
@@ -992,10 +1683,27 @@ export default function PrintDocEditor({
       const cs = window.getComputedStyle(el);
       const px = parseFloat(cs.fontSize);
       if (Number.isFinite(px) && px > 0) {
-        setActiveFontSizePt(Math.round((px * 72) / 96 * 2) / 2);
+        setActiveFontSizePt(Math.round(((px * 72) / 96) * 2) / 2);
+        const lhPx = parseFloat(cs.lineHeight);
+        if (Number.isFinite(lhPx) && lhPx > 0) {
+          const ratio = Math.round((lhPx / px) * 20) / 20;
+          if (ratio >= 0.7 && ratio <= 4) setActiveLineHeight(ratio);
+        }
+      }
+      const lsPx = parseFloat(cs.letterSpacing);
+      if (Number.isFinite(lsPx)) {
+        setActiveLetterSpacingPx(Math.round(lsPx * 4) / 4);
       }
     }
   }, [getPreferredSavedRange, rememberRange]);
+
+  const isWholeEditorSelected = useCallback((root: HTMLElement | null, range: Range | null): boolean => {
+    if (!root || !range || range.collapsed) return false;
+    const totalLen = (root.innerText || root.textContent || '').replace(/\s+/g, '').length;
+    if (totalLen === 0) return true;
+    const selLen = range.toString().replace(/\s+/g, '').length;
+    return selLen >= Math.max(1, totalLen * 0.85);
+  }, []);
 
   const handleEditorClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1217,84 +1925,144 @@ export default function PrintDocEditor({
   // Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super)
   const handleToggleInlineFormat = useCallback(
     (format: InlineToggleFormat) => {
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => toggleInlineFormatOnSelection(sandbox, range, format),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
       const root = editorRef.current;
       if (!root) return;
       const nextRange = toggleInlineFormatOnSelection(root, getPreferredSavedRange(), format);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleClearFormatting = useCallback(() => {
+    if (
+      applyMutatorAcrossCrossSelection(
+        (sandbox, range) => clearInlineFormattingOnSelection(sandbox, range),
+        { keepSelection: true }
+      )
+    ) {
+      return;
+    }
     const root = editorRef.current;
     if (!root) return;
     const nextRange = clearInlineFormattingOnSelection(root, getPreferredSavedRange());
     if (nextRange) rememberRange(nextRange, false);
     commitEditorHtml(true);
-  }, [commitEditorHtml, getPreferredSavedRange, rememberRange]);
+  }, [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]);
 
   const handleApplyAlignment = useCallback(
     (align: 'left' | 'center' | 'right' | 'justify') => {
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyAlignmentToSelection(sandbox, range, align),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
       const root = editorRef.current;
       if (!root) return;
       const nextRange = applyAlignmentToSelection(root, getPreferredSavedRange(), align);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleApplyIndent = useCallback(
     (direction: 'indent' | 'outdent') => {
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyIndentToSelection(sandbox, range, direction),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
       const root = editorRef.current;
       if (!root) return;
       const nextRange = applyIndentToSelection(root, getPreferredSavedRange(), direction);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleToggleList = useCallback(
     (listType: 'ul' | 'ol') => {
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => toggleListOnSelection(sandbox, range, listType),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
       const root = editorRef.current;
       if (!root) return;
       const nextRange = toggleListOnSelection(root, getPreferredSavedRange(), listType);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleApplyInlineStyle = useCallback(
     (
       styles: Parameters<typeof applyInlineStyleToSelection>[2],
-      closeAfter = false
+      closeAfter = false,
+      extraPagePatch?: Partial<LessonPrintPage>
     ) => {
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyInlineStyleToSelection(sandbox, range, styles),
+          { keepSelection: true }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
       const root = editorRef.current;
       if (!root) return;
       const nextRange = applyInlineStyleToSelection(root, getPreferredSavedRange(), styles);
       if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true);
+      commitEditorHtml(true, extraPagePatch);
       if (closeAfter) setOpenPopover(null);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleApplyBlockStyle = useCallback(
     (
       styles: Parameters<typeof applyBlockStyleToSelection>[2],
-      closeAfter = false
+      closeAfter = false,
+      extraPagePatch?: Partial<LessonPrintPage>
     ) => {
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyBlockStyleToSelection(sandbox, range, styles),
+          { keepSelection: true }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
       const root = editorRef.current;
       if (!root) return;
       const nextRange = applyBlockStyleToSelection(root, getPreferredSavedRange(), styles);
       if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true);
+      commitEditorHtml(true, extraPagePatch);
       if (closeAfter) setOpenPopover(null);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
   );
 
   const handleInsertSnippet = useCallback(
@@ -1628,14 +2396,43 @@ export default function PrintDocEditor({
         handleCreateHeaderFooterFloating('header', 'image', url);
       } else if (target === 'footerFloat') {
         handleCreateHeaderFooterFloating('footer', 'image', url);
+      } else if (target === 'watermarkImage') {
+        updateActivePage({ watermarkImageUrl: url, watermarkEnabled: true, watermarkType: 'image' });
+        showQuickToast('បានបញ្ចូលរូបភាព Watermark រួចរាល់!');
       }
     } catch (err) {
       console.error('Upload header/footer image failed:', err);
-      alert('បរាជ័យក្នុងការបញ្ចូលរូបភាព Header/Footer។ សូមសាកល្បងម្តងទៀត!');
+      alert('បរាជ័យក្នុងការបញ្ចូលរូបភាព។ សូមសាកល្បងម្តងទៀត!');
     } finally {
       setIsUploadingHfImage(false);
     }
   };
+
+  const handleApplyWatermarkToAllPages = useCallback(() => {
+    if (!activePage) return;
+    const now = Date.now();
+    const nextPages = pagesRef.current.map((p) =>
+      p.id === activePage.id
+        ? p
+        : {
+            ...p,
+            watermarkEnabled: Boolean(activePage.watermarkEnabled),
+            watermarkType: activePage.watermarkType || 'text',
+            watermarkText: activePage.watermarkText ?? 'CONFIDENTIAL',
+            watermarkImageUrl: activePage.watermarkImageUrl || '',
+            watermarkColor: activePage.watermarkColor || '#64748b',
+            watermarkOpacity: activePage.watermarkOpacity ?? 0.12,
+            watermarkFontSizePt: activePage.watermarkFontSizePt ?? 42,
+            watermarkImageWidthMm: activePage.watermarkImageWidthMm ?? 75,
+            watermarkRotationDeg: activePage.watermarkRotationDeg ?? -32,
+            watermarkLayout: activePage.watermarkLayout || 'single',
+            updatedAt: now,
+          }
+    );
+    pagesRef.current = nextPages;
+    onChange(nextPages);
+    showQuickToast(`បានអនុវត្ត Watermark លើគ្រប់ ${nextPages.length} ទំព័ររួចរាល់!`);
+  }, [activePage, onChange, showQuickToast]);
 
   // --- Reusable Style Presets (Save / Apply / Default / Delete) ---
   const persistStylePresets = useCallback(async (nextList: PrintDocStylePreset[]) => {
@@ -1706,21 +2503,31 @@ export default function PrintDocEditor({
     (preset: PrintDocStylePreset, scope: 'current' | 'all') => {
       if (!activePage) return;
       const rootId = activePage.parentPageId || activePage.id;
+      const syncOptions = { syncContentTypography: presetSyncContentTypography };
       const nextPages = pagesRef.current.map((p) => {
         const shouldApply =
           scope === 'all' || p.id === activePage.id || p.id === rootId || p.parentPageId === rootId;
-        return shouldApply ? applyStylePresetToPage(p, preset) : p;
+        return shouldApply ? applyStylePresetToPage(p, preset, syncOptions) : p;
       });
+      const updatedActive = nextPages.find((p) => p.id === activePage.id);
+      if (updatedActive) {
+        if (editorRef.current) {
+          editorRef.current.innerHTML = updatedActive.html || '<p><br /></p>';
+          lastLoadedPageKeyRef.current = updatedActive.id;
+        }
+        pushHistorySnapshot(updatedActive.id, updatedActive.html || '<p><br /></p>');
+      }
       pagesRef.current = nextPages;
       onChange(nextPages);
+      savedRangeRef.current = null;
+      lastExpandedRangeRef.current = null;
+      setSelectedTextPreview('');
       setActiveFontFamily(preset.fontFamily);
       setActiveFontSizePt(preset.fontSizePt);
       setActiveLineHeight(preset.lineHeight);
       setActiveLetterSpacingPx(preset.letterSpacingPx);
       setActiveTextColor(preset.textColor);
-      if (preset.paragraphSpacingPt !== undefined) {
-        setActiveParaGapPt(preset.paragraphSpacingPt);
-      }
+      setActiveParaGapPt(preset.paragraphSpacingPt ?? 4);
       setSelectedStylePresetId(preset.id);
       setStylePresetNameInput(preset.name);
       setOpenPopover(null);
@@ -1730,7 +2537,7 @@ export default function PrintDocEditor({
           : `បានអនុវត្ត Preset «${preset.name}» លើទំព័រនេះ!`
       );
     },
-    [activePage, onChange, showQuickToast]
+    [activePage, onChange, presetSyncContentTypography, pushHistorySnapshot, showQuickToast]
   );
 
   const handleToggleDefaultStylePreset = useCallback(
@@ -2525,6 +3332,8 @@ export default function PrintDocEditor({
         paddingBottom: `${innerPadBottom}mm`,
         paddingLeft: `${innerPadLeft}mm`,
         overflow: 'hidden',
+        position: 'relative',
+        zIndex: 1,
       }}
     >
       <PrintPageHeaderBand
@@ -2547,6 +3356,7 @@ export default function PrintDocEditor({
           contentEditable
           suppressContentEditableWarning
           className="bsis-print-doc-content"
+          data-page-content-id={activePage.id}
           data-page-columns={activePage.pageColumns || 1}
           onInput={handleEditorInput}
           onKeyUp={syncSelectionContext}
@@ -2609,7 +3419,8 @@ export default function PrintDocEditor({
               overflow: 'visible',
               background: '#f8fafc',
               color: '#0f172a',
-              minHeight: '640px',
+              height: isCompactViewport ? 'calc(100dvh - 84px)' : 'calc(100dvh - 96px)',
+              minHeight: '500px',
             }
       }
     >
@@ -2648,7 +3459,8 @@ export default function PrintDocEditor({
           display: 'flex',
           flexDirection: 'column',
           gap: '0.35rem',
-          position: 'relative',
+          position: 'sticky',
+          top: 0,
           zIndex: 40,
           flexShrink: 0,
         }}
@@ -2664,7 +3476,82 @@ export default function PrintDocEditor({
             borderBottom: showTextRow || showFormatRow || showPageSetupRow ? '1px solid #e2e8f0' : 'none',
           }}
         >
-          {selectedTextPreview && (
+          {crossPageSelection && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.28rem',
+                height: '28px',
+                padding: '0 0.45rem',
+                borderRadius: '6px',
+                background: '#dbeafe',
+                border: '1px solid #3b82f6',
+                color: '#1e3a8a',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+              }}
+              title="អាចចុច Format (Bold, Color, Size, Line Height...), Copy (Ctrl+C), ឬ Delete (Backspace) ឆ្លងទំព័របាន"
+            >
+              <span>
+                ឆ្លងទំព័រ {crossPageSelection.startPageNumber}→{crossPageSelection.endPageNumber}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCrossPageSelection}
+                style={{
+                  border: '1px solid #93c5fd',
+                  background: '#ffffff',
+                  color: '#1d4ed8',
+                  borderRadius: '4px',
+                  padding: '0 4px',
+                  height: '18px',
+                  fontSize: '0.66rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title="ចម្លង (Ctrl+C)"
+              >
+                ចម្លង
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteCrossPageSelection(false)}
+                style={{
+                  border: '1px solid #fca5a5',
+                  background: '#fee2e2',
+                  color: '#b91c1c',
+                  borderRadius: '4px',
+                  padding: '0 4px',
+                  height: '18px',
+                  fontSize: '0.66rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title="លុប (Delete)"
+              >
+                លុប
+              </button>
+              <button
+                type="button"
+                onClick={clearCrossPageSelection}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#1e40af',
+                  cursor: 'pointer',
+                  fontSize: '0.82rem',
+                  lineHeight: 1,
+                  padding: 0,
+                  fontWeight: 800,
+                }}
+                title="បោះបង់ការជ្រើស"
+              >
+                ×
+              </button>
+            </span>
+          )}
+          {selectedTextPreview && !crossPageSelection && (
             <span
               style={{
                 display: 'inline-flex',
@@ -2829,12 +3716,14 @@ export default function PrintDocEditor({
                   <strong style={{ color: '#1e293b' }}>ការកំណត់បច្ចុប្បន្ន៖ </strong>
                   {PRINT_TEMPLATE_MAP[activePage.template]?.shortLabel || 'A4'}{' '}
                   ({activePage.orientation === 'landscape' ? 'ផ្តេក' : 'បញ្ឈរ'}) ·{' '}
-                  {activePage.fontSizePt}pt · គម្លាត {activePage.lineHeight} ·{' '}
+                  {activePage.fontSizePt}pt · គម្លាតបន្ទាត់ {activePage.lineHeight} ·{' '}
+                  {activePage.letterSpacingPx ? `អក្សរ ${activePage.letterSpacingPx}px · ` : ''}
                   {activePage.pageColumns} ជួរឈរ · គែម {activePage.marginTopMm}mm
                   {activePage.borderStyle !== 'none' ? ` · ស៊ុម (${activePage.borderStyle})` : ''}
                   {activePage.showHeader ? ' · Header' : ''}
                   {activePage.showFooter ? ' · Footer' : ''}
                   {activePage.showPageNumber ? ' · លេខទំព័រ' : ''}
+                  {activePage.watermarkEnabled ? ' · Watermark' : ''}
                 </div>
 
                 <input
@@ -2923,11 +3812,32 @@ export default function PrintDocEditor({
                     fontSize: '0.75rem',
                     fontWeight: 800,
                     color: '#0f172a',
-                    marginBottom: '0.38rem',
+                    marginBottom: '0.32rem',
                   }}
                 >
                   Preset ដែលបានរក្សាទុក ({stylePresets.length})
                 </div>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.71rem',
+                    color: '#475569',
+                    fontWeight: 600,
+                    marginBottom: '0.42rem',
+                    cursor: 'pointer',
+                  }}
+                  title="ដកទម្រង់ Font / ទំហំ / គម្លាតបន្ទាត់ចាស់ក្នុងអត្ថបទចេញ ដើម្បីឱ្យបង្ហាញដូច Preset ១០០%"
+                >
+                  <input
+                    type="checkbox"
+                    checked={presetSyncContentTypography}
+                    onChange={(e) => setPresetSyncContentTypography(e.target.checked)}
+                  />
+                  <span>ប្តូរទម្រង់អក្សរ/គម្លាតបន្ទាត់ក្នុងអត្ថបទតាម Preset</span>
+                </label>
 
                 {stylePresets.length === 0 ? (
                   <div
@@ -3028,6 +3938,7 @@ export default function PrintDocEditor({
                             {preset.showHeader ? ' · Header' : ''}
                             {preset.showFooter ? ' · Footer' : ''}
                             {preset.showPageNumber ? ' · លេខទំព័រ' : ''}
+                            {preset.watermarkEnabled ? ' · Watermark' : ''}
                             {hfCount > 0 ? ` · ${hfCount} រូប/Box` : ''}
                           </div>
 
@@ -3298,7 +4209,13 @@ export default function PrintDocEditor({
             defaultValue="p"
             onChange={(e) => {
               const val = e.target.value as any;
-              if (editorRef.current) {
+              if (
+                !applyMutatorAcrossCrossSelection(
+                  (sandbox, range) => applyHeadingFormat(sandbox, range, val),
+                  { keepSelection: true }
+                ) &&
+                editorRef.current
+              ) {
                 const nextRange = applyHeadingFormat(editorRef.current, getPreferredSavedRange(), val);
                 if (nextRange) rememberRange(nextRange, false);
                 commitEditorHtml(true);
@@ -3333,15 +4250,16 @@ export default function PrintDocEditor({
             value={activeFontFamily}
             onChange={(e) => {
               const val = e.target.value;
+              const r = getPreferredSavedRange();
+              const whole = isWholeEditorSelected(editorRef.current, r);
               if (val === '__custom__') {
                 const name = window.prompt('វាយឈ្មោះពុម្ពអក្សរក្នុងកុំព្យូទ័រ (ឧ. Khmer OS Muol Light ឬ Tacteing):', customFontInput);
                 if (name && name.trim()) {
                   const cssVal = formatLocalFontFamilyCss(name.trim());
                   setCustomFontInput(name.trim());
                   setActiveFontFamily(cssVal);
-                  const r = getPreferredSavedRange();
                   if (r && !r.collapsed) {
-                    handleApplyInlineStyle({ fontFamily: cssVal });
+                    handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
                   } else {
                     updateActivePage({ fontFamily: cssVal });
                   }
@@ -3349,9 +4267,8 @@ export default function PrintDocEditor({
                 return;
               }
               setActiveFontFamily(val);
-              const r = getPreferredSavedRange();
               if (r && !r.collapsed) {
-                handleApplyInlineStyle({ fontFamily: val });
+                handleApplyInlineStyle({ fontFamily: val }, false, whole ? { fontFamily: val } : undefined);
               } else {
                 updateActivePage({ fontFamily: val });
               }
@@ -3401,7 +4318,13 @@ export default function PrintDocEditor({
               onClick={() => {
                 const next = Math.max(6, Number((activeFontSizePt - 1).toFixed(1)));
                 setActiveFontSizePt(next);
-                handleApplyInlineStyle({ fontSize: `${next}pt` });
+                const r = getPreferredSavedRange();
+                const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+                handleApplyInlineStyle(
+                  { fontSize: `${next}pt` },
+                  false,
+                  syncPage ? { fontSizePt: next } : undefined
+                );
               }}
               style={{
                 ...fontStepperBtnBase,
@@ -3441,7 +4364,13 @@ export default function PrintDocEditor({
               onClick={() => {
                 const next = Math.min(96, Number((activeFontSizePt + 1).toFixed(1)));
                 setActiveFontSizePt(next);
-                handleApplyInlineStyle({ fontSize: `${next}pt` });
+                const r = getPreferredSavedRange();
+                const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+                handleApplyInlineStyle(
+                  { fontSize: `${next}pt` },
+                  false,
+                  syncPage ? { fontSizePt: next } : undefined
+                );
               }}
               style={{
                 ...fontStepperBtnBase,
@@ -3471,7 +4400,13 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveFontSizePt(sz);
-                        handleApplyInlineStyle({ fontSize: `${sz}pt` }, true);
+                        const r = getPreferredSavedRange();
+                        const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+                        handleApplyInlineStyle(
+                          { fontSize: `${sz}pt` },
+                          true,
+                          syncPage ? { fontSizePt: sz } : undefined
+                        );
                       }}
                       style={{
                         padding: '0.25rem',
@@ -3549,7 +4484,13 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveTextColor(hex);
-                        handleApplyInlineStyle({ color: hex }, true);
+                        const r = getPreferredSavedRange();
+                        const whole = isWholeEditorSelected(editorRef.current, r);
+                        handleApplyInlineStyle(
+                          { color: hex },
+                          true,
+                          whole ? { textColor: hex } : undefined
+                        );
                       }}
                       style={{
                         width: '26px',
@@ -3569,8 +4510,15 @@ export default function PrintDocEditor({
                     type="color"
                     value={activeTextColor}
                     onChange={(e) => {
-                      setActiveTextColor(e.target.value);
-                      handleApplyInlineStyle({ color: e.target.value }, false);
+                      const val = e.target.value;
+                      setActiveTextColor(val);
+                      const r = getPreferredSavedRange();
+                      const whole = isWholeEditorSelected(editorRef.current, r);
+                      handleApplyInlineStyle(
+                        { color: val },
+                        false,
+                        whole ? { textColor: val } : undefined
+                      );
                     }}
                     style={{ width: '32px', height: '24px', border: 'none', cursor: 'pointer' }}
                   />
@@ -3704,7 +4652,13 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveLineHeight(lh);
-                        handleApplyBlockStyle({ lineHeight: String(lh) });
+                        const r = getPreferredSavedRange();
+                        const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+                        handleApplyBlockStyle(
+                          { lineHeight: String(lh) },
+                          false,
+                          syncPage ? { lineHeight: lh } : undefined
+                        );
                       }}
                       style={{
                         padding: '0.25rem 0.5rem',
@@ -3730,7 +4684,13 @@ export default function PrintDocEditor({
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setActiveLineHeight(val);
-                      handleApplyBlockStyle({ lineHeight: String(val) });
+                      const r = getPreferredSavedRange();
+                      const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+                      handleApplyBlockStyle(
+                        { lineHeight: String(val) },
+                        false,
+                        syncPage ? { lineHeight: val } : undefined
+                      );
                     }}
                     style={{ flex: 1 }}
                   />
@@ -3748,8 +4708,7 @@ export default function PrintDocEditor({
                   onChange={(e) => {
                     const val = Number(e.target.value);
                     setActiveParaGapPt(val);
-                    updateActivePage({ paragraphSpacingPt: val });
-                    handleApplyBlockStyle({ marginBottom: `${val}pt` });
+                    handleApplyBlockStyle({ marginBottom: `${val}pt` }, false, { paragraphSpacingPt: val });
                   }}
                   style={{ width: '100%', marginBottom: '0.5rem' }}
                 />
@@ -3803,10 +4762,19 @@ export default function PrintDocEditor({
                       onClick={() => {
                         setActiveLetterSpacingPx(sp);
                         const r = getPreferredSavedRange();
+                        const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
                         if (r && !r.collapsed) {
-                          handleApplyInlineStyle({ letterSpacing: `${sp}px` });
+                          handleApplyInlineStyle(
+                            { letterSpacing: `${sp}px` },
+                            false,
+                            syncPage ? { letterSpacingPx: sp } : undefined
+                          );
                         } else {
-                          handleApplyBlockStyle({ letterSpacing: `${sp}px` });
+                          handleApplyBlockStyle(
+                            { letterSpacing: `${sp}px` },
+                            false,
+                            syncPage ? { letterSpacingPx: sp } : undefined
+                          );
                         }
                       }}
                       style={{
@@ -3834,10 +4802,19 @@ export default function PrintDocEditor({
                       const val = Number(e.target.value);
                       setActiveLetterSpacingPx(val);
                       const r = getPreferredSavedRange();
+                      const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
                       if (r && !r.collapsed) {
-                        handleApplyInlineStyle({ letterSpacing: `${val}px` });
+                        handleApplyInlineStyle(
+                          { letterSpacing: `${val}px` },
+                          false,
+                          syncPage ? { letterSpacingPx: val } : undefined
+                        );
                       } else {
-                        handleApplyBlockStyle({ letterSpacing: `${val}px` });
+                        handleApplyBlockStyle(
+                          { letterSpacing: `${val}px` },
+                          false,
+                          syncPage ? { letterSpacingPx: val } : undefined
+                        );
                       }
                     }}
                     style={{ flex: 1 }}
@@ -5297,6 +6274,375 @@ export default function PrintDocEditor({
             )}
           </div>
 
+          {/* Watermark Popover (Text or Image, Centered or Tiled) */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setOpenPopover(openPopover === 'watermark' ? null : 'watermark')}
+              style={
+                openPopover === 'watermark' || activePage.watermarkEnabled
+                  ? btnActive
+                  : btnBase
+              }
+              title="Watermark ផ្ទៃខាងក្រោយទំព័រ (អក្សរ ឬ រូបភាព/ឡូហ្គោ)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+              </svg>
+              <span>Watermark</span>
+            </button>
+
+            {openPopover === 'watermark' && (
+              <div
+                style={{
+                  ...popoverStyle,
+                  minWidth: '305px',
+                  width: 'min(340px, calc(100vw - 24px))',
+                  maxHeight: '76vh',
+                  overflowY: 'auto',
+                  background: '#ffffff',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: '0.45rem',
+                  }}
+                >
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>
+                    កំណត់ Watermark ទំព័រ
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOpenPopover(null)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#64748b',
+                      cursor: 'pointer',
+                      padding: '2px',
+                    }}
+                  >
+                    <AppIcon name="x" size={14} />
+                  </button>
+                </div>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                    padding: '0.35rem 0.5rem',
+                    borderRadius: '7px',
+                    background: activePage.watermarkEnabled ? '#eef2ff' : '#f8fafc',
+                    border: activePage.watermarkEnabled ? '1px solid #818cf8' : '1px solid #e2e8f0',
+                    marginBottom: '0.5rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activePage.watermarkEnabled)}
+                    onChange={(e) => updateActivePage({ watermarkEnabled: e.target.checked })}
+                  />
+                  <span>បើកប្រើ Watermark លើទំព័រ</span>
+                </label>
+
+                {/* Type & Layout Selectors */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', marginBottom: '0.45rem' }}>
+                  <div>
+                    <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#475569', marginBottom: '0.2rem' }}>
+                      ប្រភេទ Watermark
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.22rem' }}>
+                      {(
+                        [
+                          { id: 'text', label: 'អក្សរ' },
+                          { id: 'image', label: 'រូបភាព' },
+                        ] as { id: WatermarkType; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateActivePage({ watermarkType: opt.id, watermarkEnabled: true })}
+                          style={{
+                            flex: 1,
+                            padding: '0.26rem 0.35rem',
+                            borderRadius: '6px',
+                            border: (activePage.watermarkType || 'text') === opt.id ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                            background: (activePage.watermarkType || 'text') === opt.id ? '#eef2ff' : '#ffffff',
+                            color: (activePage.watermarkType || 'text') === opt.id ? '#3730a3' : '#334155',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#475569', marginBottom: '0.2rem' }}>
+                      របៀបតម្រៀប
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.22rem' }}>
+                      {(
+                        [
+                          { id: 'single', label: 'កណ្តាល ១' },
+                          { id: 'tile', label: 'តម្រៀបពេញ' },
+                        ] as { id: WatermarkLayout; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateActivePage({ watermarkLayout: opt.id, watermarkEnabled: true })}
+                          style={{
+                            flex: 1,
+                            padding: '0.26rem 0.35rem',
+                            borderRadius: '6px',
+                            border: (activePage.watermarkLayout || 'single') === opt.id ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                            background: (activePage.watermarkLayout || 'single') === opt.id ? '#eef2ff' : '#ffffff',
+                            color: (activePage.watermarkLayout || 'single') === opt.id ? '#3730a3' : '#334155',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {(activePage.watermarkType || 'text') === 'text' ? (
+                  <div style={{ marginBottom: '0.5rem' }}>
+                    <div style={{ fontSize: '0.69rem', fontWeight: 700, color: '#475569', marginBottom: '0.2rem' }}>
+                      អត្ថបទ Watermark (គាំទ្រ {`{page}`} / {`{total}`})
+                    </div>
+                    <input
+                      type="text"
+                      value={activePage.watermarkText ?? 'CONFIDENTIAL'}
+                      onChange={(e) => updateActivePage({ watermarkText: e.target.value, watermarkEnabled: true })}
+                      placeholder="CONFIDENTIAL / សម្ងាត់ / គំរូ..."
+                      style={{
+                        width: '100%',
+                        padding: '0.34rem 0.5rem',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.76rem',
+                        marginBottom: '0.35rem',
+                      }}
+                    />
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.22rem', marginBottom: '0.45rem' }}>
+                      {['CONFIDENTIAL', 'DRAFT', 'SAMPLE', 'សម្ងាត់', 'ហាមថតចម្លង'].map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          onClick={() => updateActivePage({ watermarkText: sample, watermarkEnabled: true })}
+                          style={{
+                            padding: '0.16rem 0.42rem',
+                            borderRadius: '999px',
+                            border: '1px solid #cbd5e1',
+                            background: activePage.watermarkText === sample ? '#eef2ff' : '#f8fafc',
+                            color: '#334155',
+                            fontSize: '0.68rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {sample}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.71rem', fontWeight: 600 }}>
+                        <span>ពណ៌:</span>
+                        <input
+                          type="color"
+                          value={activePage.watermarkColor || '#64748b'}
+                          onChange={(e) => updateActivePage({ watermarkColor: e.target.value, watermarkEnabled: true })}
+                          style={{ width: '26px', height: '22px', border: '1px solid #cbd5e1', borderRadius: '4px', padding: 0 }}
+                        />
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.71rem', fontWeight: 600 }}>
+                        <span>ទំហំ:</span>
+                        <input
+                          type="number"
+                          min={10}
+                          max={160}
+                          value={activePage.watermarkFontSizePt ?? 42}
+                          onChange={(e) =>
+                            updateActivePage({
+                              watermarkFontSizePt: Math.max(10, Math.min(160, Number(e.target.value) || 42)),
+                              watermarkEnabled: true,
+                            })
+                          }
+                          style={{ width: '50px', padding: '0.18rem 0.28rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
+                        />
+                        <span>pt</span>
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: '0.5rem' }}>
+                    <div style={{ display: 'flex', gap: '0.3rem', marginBottom: '0.35rem' }}>
+                      <button
+                        type="button"
+                        disabled={isUploadingHfImage}
+                        onClick={() => {
+                          setHfUploadTarget('watermarkImage');
+                          hfFileInputRef.current?.click();
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: '0.32rem 0.5rem',
+                          borderRadius: '6px',
+                          border: '1px solid #4f46e5',
+                          background: '#eef2ff',
+                          color: '#3730a3',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {isUploadingHfImage && hfUploadTarget === 'watermarkImage'
+                          ? 'កំពុង Upload...'
+                          : 'ជ្រើសរូបភាព / ឡូហ្គោ'}
+                      </button>
+                      {activePage.watermarkImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => updateActivePage({ watermarkImageUrl: '' })}
+                          style={{
+                            padding: '0.32rem 0.5rem',
+                            borderRadius: '6px',
+                            border: '1px solid #fecaca',
+                            background: '#fee2e2',
+                            color: '#dc2626',
+                            fontSize: '0.71rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          លុបរូប
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={activePage.watermarkImageUrl || ''}
+                      onChange={(e) =>
+                        updateActivePage({ watermarkImageUrl: e.target.value, watermarkType: 'image', watermarkEnabled: true })
+                      }
+                      placeholder="ឬដាក់ URL រូបភាព Watermark..."
+                      style={{
+                        width: '100%',
+                        padding: '0.3rem 0.45rem',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.72rem',
+                        marginBottom: '0.4rem',
+                      }}
+                    />
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#475569', marginBottom: '0.18rem' }}>
+                      ទទឹងរូបភាព ({activePage.watermarkImageWidthMm ?? 75} mm)
+                    </div>
+                    <input
+                      type="range"
+                      min={15}
+                      max={200}
+                      step={5}
+                      value={activePage.watermarkImageWidthMm ?? 75}
+                      onChange={(e) =>
+                        updateActivePage({ watermarkImageWidthMm: Number(e.target.value), watermarkEnabled: true })
+                      }
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                )}
+
+                {/* Opacity & Rotation */}
+                <div style={{ marginBottom: '0.45rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', fontWeight: 700, color: '#475569' }}>
+                    <span>ភាពច្បាស់ (Opacity)</span>
+                    <span>{Math.round((activePage.watermarkOpacity ?? 0.12) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.03}
+                    max={0.65}
+                    step={0.01}
+                    value={activePage.watermarkOpacity ?? 0.12}
+                    onChange={(e) => updateActivePage({ watermarkOpacity: Number(e.target.value) })}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                <div style={{ marginBottom: '0.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.7rem', fontWeight: 700, color: '#475569', marginBottom: '0.15rem' }}>
+                    <span>មុំបង្វិល ({activePage.watermarkRotationDeg ?? -32}°)</span>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      {[-32, 0, 32].map((deg) => (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() => updateActivePage({ watermarkRotationDeg: deg })}
+                          style={{
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            border: '1px solid #cbd5e1',
+                            background: (activePage.watermarkRotationDeg ?? -32) === deg ? '#eef2ff' : '#ffffff',
+                            fontSize: '0.67rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {deg}°
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={-90}
+                    max={90}
+                    step={1}
+                    value={activePage.watermarkRotationDeg ?? -32}
+                    onChange={(e) => updateActivePage({ watermarkRotationDeg: Number(e.target.value) })}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                {pages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleApplyWatermarkToAllPages}
+                    style={{
+                      width: '100%',
+                      padding: '0.36rem 0.5rem',
+                      borderRadius: '7px',
+                      border: 'none',
+                      background: '#0f172a',
+                      color: '#ffffff',
+                      fontSize: '0.73rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    អនុវត្ត Watermark លើគ្រប់ {pages.length} ទំព័រ
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* A4 Tiling Info Pill & Zoom */}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <span
@@ -5750,8 +7096,8 @@ export default function PrintDocEditor({
           display: 'flex',
           flexDirection: isCompactViewport ? 'column' : 'row',
           flex: 1,
-          minHeight: isFullScreen ? 0 : isCompactViewport ? '420px' : '520px',
-          overflow: isFullScreen ? 'hidden' : 'visible',
+          minHeight: 0,
+          overflow: 'hidden',
           borderRadius: isFullScreen ? 0 : '0 0 12px 12px',
         }}
       >
@@ -5761,8 +7107,8 @@ export default function PrintDocEditor({
           style={{
             width: isCompactViewport ? '100%' : '256px',
             minWidth: isCompactViewport ? 0 : '240px',
-            maxHeight: isCompactViewport ? '300px' : 'none',
-            height: isFullScreen && !isCompactViewport ? '100%' : 'auto',
+            maxHeight: isCompactViewport ? '240px' : 'none',
+            height: isCompactViewport ? 'auto' : '100%',
             flexShrink: 0,
             background: '#ffffff',
             borderRight: isCompactViewport ? 'none' : '1px solid #cbd5e1',
@@ -5770,7 +7116,7 @@ export default function PrintDocEditor({
             borderRadius: isFullScreen || isCompactViewport ? 0 : '0 0 0 12px',
             display: 'flex',
             flexDirection: 'column',
-            overflow: isFullScreen ? 'hidden' : 'visible',
+            overflow: 'hidden',
           }}
         >
           <div
@@ -6079,6 +7425,7 @@ export default function PrintDocEditor({
         {/* CENTER GOOGLE DOCS CONTINUOUS MULTI-PAGE PAPER CANVAS */}
         <div
           ref={canvasWrapRef}
+          onPointerDown={handleCanvasPointerDown}
           style={{
             flex: 1,
             minHeight: 0,
@@ -6179,18 +7526,10 @@ export default function PrintDocEditor({
                     </div>
                   )}
 
-                  {/* Scaled Paper Wrapper so scrollbars reflect zoomed dimensions & cross-page drop hit-testing */}
+                  {/* Scaled Paper Wrapper so scrollbars reflect zoomed dimensions & cross-page drop/selection hit-testing */}
                   <div
                     data-print-drop-page-id={pg.id}
-                    onClick={
-                      !isCurrent
-                        ? () => {
-                            focusEndOnPageIdRef.current = pg.id;
-                            setActivePageId(pg.id);
-                          }
-                        : undefined
-                    }
-                    title={!isCurrent ? 'ចុចដើម្បីកែសម្រួលទំព័រនេះ ឬអូសប្រអប់មកទម្លាក់ទីនេះ' : undefined}
+                    title={!isCurrent ? 'ចុច ឬអូសដើម្បីកែ និង Select អត្ថបទឆ្លងទំព័រ' : undefined}
                     style={{
                       width: `${pgDims.widthPx * effectiveZoom}px`,
                       height: `${pgDims.heightPx * effectiveZoom}px`,
@@ -6239,6 +7578,11 @@ export default function PrintDocEditor({
                             : {}),
                         }}
                       >
+                        <PrintPageWatermarkLayer
+                          page={activePage}
+                          pageNumber={activePageIdx + 1}
+                          totalPages={totalPagesCount}
+                        />
                         {hasFrame ? (
                           <div
                             style={{
@@ -6248,6 +7592,8 @@ export default function PrintDocEditor({
                               flexDirection: 'column',
                               width: '100%',
                               height: '100%',
+                              position: 'relative',
+                              zIndex: 1,
                               ...outerFrameStyle,
                             }}
                           >
@@ -6284,7 +7630,7 @@ export default function PrintDocEditor({
                             boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
                             borderRadius: '2px',
                             overflow: 'hidden',
-                            pointerEvents: 'none',
+                            pointerEvents: 'auto',
                           }}
                         >
                           <PrintDocPageRenderer
