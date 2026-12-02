@@ -177,6 +177,32 @@ export function realignNextPaymentDateOnEnrollChange(
   return toISODateString(alignDateToAnniversaryDay(prevNextObj, nextEnrollObj));
 }
 
+/**
+ * Builds the `nextPaymentDate` and `billingStartDate` patch fields when a student's
+ * `enrollDate` changes, keeping stored billing dates synced to the new anniversary day.
+ */
+export function buildEnrollDateBillingPatch(
+  student: any,
+  nextEnrollDate: string | null | undefined
+): Record<string, string> {
+  if (!student || !nextEnrollDate) return {};
+  if (nextEnrollDate === (student.enrollDate || '')) return {};
+  const patch: Record<string, string> = {};
+  const realignedNext = realignNextPaymentDateOnEnrollChange(
+    student.nextPaymentDate,
+    nextEnrollDate,
+    student.enrollDate
+  );
+  if (realignedNext) patch.nextPaymentDate = realignedNext;
+  const realignedBillingStart = realignNextPaymentDateOnEnrollChange(
+    student.billingStartDate,
+    nextEnrollDate,
+    student.enrollDate
+  );
+  if (realignedBillingStart) patch.billingStartDate = realignedBillingStart;
+  return patch;
+}
+
 export function addMonthsWithAnniversary(
   baseDateStr: string,
   monthsToAdd: number,
@@ -291,6 +317,8 @@ export function computeStudentBillingInfo(
   const enrollDateObj = parseLocalDate(student.enrollDate);
   const enrollDateStr = enrollDateObj ? toISODateString(enrollDateObj) : '';
   const billingStartObj = parseLocalDate(student.billingStartDate);
+  // Monthly billing anniversary day always tracks the student's current enrollDate (falling back to billingStartDate only if enrollDate is empty)
+  const anniversaryAnchorObj = enrollDateObj || billingStartObj;
   const baselineAnchorObj = billingStartObj || enrollDateObj;
 
   const rawDueDateObj =
@@ -299,12 +327,12 @@ export function computeStudentBillingInfo(
     baselineAnchorObj;
 
   let dueDateObj = rawDueDateObj;
-  if (rawDueDateObj && baselineAnchorObj) {
-    const alignedDueObj = alignDateToAnniversaryDay(rawDueDateObj, baselineAnchorObj);
-    // If no receipt has been recorded yet and enrollDate was moved past rawDueDate, use the new baseline anchor
+  if (rawDueDateObj && anniversaryAnchorObj) {
+    const alignedDueObj = alignDateToAnniversaryDay(rawDueDateObj, anniversaryAnchorObj);
+    // If no receipt has been recorded yet and enrollDate moved forward past alignedDueObj, advance to enrollDate
     dueDateObj =
-      !lastPayment && alignedDueObj.getTime() < baselineAnchorObj.getTime()
-        ? baselineAnchorObj
+      !lastPayment && alignedDueObj.getTime() < anniversaryAnchorObj.getTime()
+        ? anniversaryAnchorObj
         : alignedDueObj;
   }
   const dueDateStr = dueDateObj ? toISODateString(dueDateObj) : '';
@@ -333,7 +361,7 @@ export function computeStudentBillingInfo(
   const diffDays = Math.round((today.getTime() - dueDateObj.getTime()) / (1000 * 60 * 60 * 24));
 
   if (diffDays > 0) {
-    const monthsDue = countElapsedBillingMonths(dueDateObj, today, baselineAnchorObj);
+    const monthsDue = countElapsedBillingMonths(dueDateObj, today, anniversaryAnchorObj);
     return {
       student,
       classCode,

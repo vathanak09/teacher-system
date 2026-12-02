@@ -51,6 +51,7 @@ import {
   getStudentClassInfo,
   normalizePaymentRiels,
   parseLocalDate,
+  realignNextPaymentDateOnEnrollChange,
   resolveStudentCourseName,
   resolveTeacherShortCode,
   resolveUpcomingDaysSetting,
@@ -1294,7 +1295,7 @@ export default function PaymentsPage() {
     const startFrom = billing.dueDateStr || billing.enrollDateStr || todayStr;
     const defaultMonths = monthsOverride ?? Math.max(1, billing.monthsDue || 1);
     const unitFee = feeToRiels(student.fee);
-    const anchorDate = student.billingStartDate || student.enrollDate || startFrom;
+    const anchorDate = student.enrollDate || student.billingStartDate || startFrom;
     const nextUntil = addMonthsWithAnniversary(
       startFrom,
       defaultMonths,
@@ -1371,7 +1372,7 @@ export default function PaymentsPage() {
     }
 
     if (nextFrom) {
-      const anchorDate = student?.billingStartDate || student?.enrollDate || nextFrom;
+      const anchorDate = student?.enrollDate || student?.billingStartDate || nextFrom;
       setPayValidUntil(
         addMonthsWithAnniversary(nextFrom, m, anchorDate)
       );
@@ -1501,12 +1502,15 @@ export default function PaymentsPage() {
             const db = parseLocalDate(b.paymentDate)?.getTime() || 0;
             return db - da;
           });
-        const fallbackNext =
+        const rawFallback =
           remaining.length > 0
             ? remaining[0].validUntil || ''
             : student.billingStartDate || student.enrollDate || '';
+        const realignedFallback = student.enrollDate
+          ? realignNextPaymentDateOnEnrollChange(rawFallback, student.enrollDate) || rawFallback
+          : rawFallback;
         await studentService.update(student.id, {
-          nextPaymentDate: fallbackNext,
+          nextPaymentDate: realignedFallback,
         });
       }
       showToast('បានលុបវិក្កយបត្រដោយជោគជ័យ!');

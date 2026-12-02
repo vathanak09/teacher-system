@@ -8,8 +8,8 @@ import { useRouter } from 'next/navigation';
 import { settingsService, studentService, classService, paymentService } from '@/services/db';
 import {
   alignDateToAnniversaryDay,
+  buildEnrollDateBillingPatch,
   parseLocalDate,
-  realignNextPaymentDateOnEnrollChange,
   toISODateString,
 } from '@/utils/paymentBilling';
 
@@ -190,15 +190,10 @@ export default function StudentsPage() {
             onCancel={() => setEditingCell(null)}
             onSave={async (val) => {
               try {
-                const patch: Record<string, any> = { [field]: val };
-                if (field === 'enrollDate' && student.nextPaymentDate && val !== student.enrollDate) {
-                  const realigned = realignNextPaymentDateOnEnrollChange(
-                    student.nextPaymentDate,
-                    val,
-                    student.enrollDate
-                  );
-                  if (realigned) patch.nextPaymentDate = realigned;
-                }
+                const patch: Record<string, any> = {
+                  [field]: val,
+                  ...(field === 'enrollDate' ? buildEnrollDateBillingPatch(student, val) : {}),
+                };
                 await studentService.update(student.id, patch);
                 setEditingCell(null);
               } catch (error) {
@@ -633,16 +628,7 @@ export default function StudentsPage() {
       : (initialStudentClassId ? '' : studentTeacherField);
 
     const existingStudent = studentEditId ? students.find((s) => s.id === studentEditId) : null;
-    const realignedNextPayment =
-      existingStudent &&
-      studentEnrollDateField !== (existingStudent.enrollDate || '') &&
-      existingStudent.nextPaymentDate
-        ? realignNextPaymentDateOnEnrollChange(
-            existingStudent.nextPaymentDate,
-            studentEnrollDateField,
-            existingStudent.enrollDate
-          )
-        : undefined;
+    const billingDatePatch = buildEnrollDateBillingPatch(existingStudent, studentEnrollDateField);
 
     const studentData = {
       studentId: studentIdField,
@@ -652,7 +638,7 @@ export default function StudentsPage() {
       level: studentLevelField,
       shift: studentShiftField,
       enrollDate: studentEnrollDateField,
-      ...(realignedNextPayment ? { nextPaymentDate: realignedNextPayment } : {}),
+      ...billingDatePatch,
       fee: studentFeeField.trim() !== '' && !isNaN(Number(studentFeeField)) ? Number(studentFeeField) : 0,
       className: resolvedClassName,
       teacherName: resolvedTeacherName,
