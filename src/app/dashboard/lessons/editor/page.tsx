@@ -8,20 +8,29 @@ import AdvancedEditor, { AdvancedEditorTab } from '@/components/AdvancedEditor';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
 import {
+  GoogleDocDisplayMode,
   LessonPrintPage,
   LessonPrintPreset,
+  PostGoogleDocAttachment,
   PostPdfAttachment,
   buildPdfViewProxyUrl,
   createDefaultPrintPage,
+  generatePostGoogleDocId,
   generatePostPdfId,
+  isGoogleDocUrl,
+  normalizePostGoogleDocs,
   normalizePostPdfFiles,
   normalizePrintPagesList,
   normalizePrintPresetsList,
+  parseGoogleDocUrl,
+  resolveGoogleDocAttachmentUrls,
+  serializePostGoogleDocsForDb,
   serializePostPdfFilesForDb,
   serializePrintPagesForDb,
   serializePrintPresetsForDb,
   stripUndefinedDeep,
 } from '@/components/print-doc/printDocTypes';
+import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 
 type PostCategory = 'lessons' | 'methodologies';
 
@@ -90,6 +99,11 @@ function LessonEditorPageInner() {
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [pdfUrlInput, setPdfUrlInput] = useState('');
   const [pdfNameInput, setPdfNameInput] = useState('');
+  const [googleDocs, setGoogleDocs] = useState<PostGoogleDocAttachment[]>([]);
+  const [googleDocUrlInput, setGoogleDocUrlInput] = useState('');
+  const [googleDocNameInput, setGoogleDocNameInput] = useState('');
+  const [googleDocModeInput, setGoogleDocModeInput] = useState<GoogleDocDisplayMode>('preview');
+  const [previewGoogleDocId, setPreviewGoogleDocId] = useState<string | null>(null);
   const [coverPhotoField, setCoverPhotoField] = useState('');
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [isUploadSuccess, setIsUploadSuccess] = useState(false);
@@ -98,6 +112,7 @@ function LessonEditorPageInner() {
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [showMetaSection, setShowMetaSection] = useState<boolean>(!isEditMode);
   const [showCoverSection, setShowCoverSection] = useState<boolean>(false);
+  const [showGoogleDocsSection, setShowGoogleDocsSection] = useState<boolean>(false);
   const [showPdfSection, setShowPdfSection] = useState<boolean>(false);
   const [showTagsSection, setShowTagsSection] = useState<boolean>(false);
 
@@ -184,6 +199,9 @@ function LessonEditorPageInner() {
         const normalizedPdfs = normalizePostPdfFiles(found.pdfFiles);
         setPdfFiles(normalizedPdfs);
         if (normalizedPdfs.length > 0) setShowPdfSection(true);
+        const normalizedGoogleDocs = normalizePostGoogleDocs(found.googleDocs);
+        setGoogleDocs(normalizedGoogleDocs);
+        if (normalizedGoogleDocs.length > 0) setShowGoogleDocsSection(true);
         setCoverPhotoField(found.coverPhoto || '');
 
         // Handle 1-click formatted text import from "View as Text" -> Print Page
@@ -257,6 +275,35 @@ function LessonEditorPageInner() {
   const handleAddPdfByUrl = () => {
     const trimmedUrl = pdfUrlInput.trim();
     if (!trimmedUrl) return;
+    // Smart redirect: if user pasted a Google Docs link into the PDF Link field, attach it to Google Docs automatically
+    if (isGoogleDocUrl(trimmedUrl)) {
+      const parsedDoc = parseGoogleDocUrl(trimmedUrl);
+      if (parsedDoc.isValid && parsedDoc.normalizedUrl) {
+        const cleanDocName =
+          pdfNameInput.trim() ||
+          (googleDocs.length === 0 && title.trim()
+            ? title.trim()
+            : `ឯកសារ Google Doc ${googleDocs.length + 1}`);
+        setGoogleDocs((prev) => [
+          ...prev,
+          {
+            id: generatePostGoogleDocId(),
+            name: cleanDocName,
+            url: parsedDoc.normalizedUrl!,
+            ...(parsedDoc.docId ? { docId: parsedDoc.docId } : {}),
+            ...(parsedDoc.sourceType ? { sourceType: parsedDoc.sourceType } : {}),
+            displayMode: 'preview',
+            addedAt: Date.now(),
+          },
+        ]);
+        setShowGoogleDocsSection(true);
+        setPdfUrlInput('');
+        setPdfNameInput('');
+        setStatusNotice('បានស្គាល់ Link Google Docs — បានបន្ថែមចូលផ្នែក Google Docs ដោយស្វ័យប្រវត្តិ!');
+        window.setTimeout(() => setStatusNotice(null), 3200);
+        return;
+      }
+    }
     if (!/^https?:\/\//i.test(trimmedUrl)) {
       alert('សូមបញ្ចូល Link URL ដែលត្រឹមត្រូវ (ចាប់ផ្តើមដោយ https://)');
       return;
@@ -273,6 +320,54 @@ function LessonEditorPageInner() {
     ]);
     setPdfUrlInput('');
     setPdfNameInput('');
+  };
+
+  const handleAddGoogleDoc = () => {
+    const trimmedUrl = googleDocUrlInput.trim();
+    if (!trimmedUrl) {
+      alert('សូមបិទភ្ជាប់ Link របស់ Google Docs ជាមុនសិន!');
+      return;
+    }
+    const parsed = parseGoogleDocUrl(trimmedUrl);
+    if (!parsed.isValid || !parsed.normalizedUrl) {
+      alert(
+        parsed.error ||
+          'Link មិនត្រឹមត្រូវទេ។ សូមបញ្ចូល Link របស់ Google Docs (ឧ. https://docs.google.com/document/d/...)'
+      );
+      return;
+    }
+
+    const alreadyExists = googleDocs.some(
+      (item) =>
+        (parsed.docId && item.docId === parsed.docId) || item.url === parsed.normalizedUrl
+    );
+    if (alreadyExists) {
+      alert('Link Google Doc នេះមានក្នុងបញ្ជីរួចហើយ!');
+      return;
+    }
+
+    const cleanName =
+      googleDocNameInput.trim() ||
+      (googleDocs.length === 0 && title.trim()
+        ? title.trim()
+        : `ឯកសារ Google Doc ${googleDocs.length + 1}`);
+
+    const newItem: PostGoogleDocAttachment = {
+      id: generatePostGoogleDocId(),
+      name: cleanName,
+      url: parsed.normalizedUrl,
+      ...(parsed.docId ? { docId: parsed.docId } : {}),
+      ...(parsed.sourceType ? { sourceType: parsed.sourceType } : {}),
+      displayMode: parsed.editEmbedUrl ? googleDocModeInput : 'preview',
+      addedAt: Date.now(),
+    };
+
+    setGoogleDocs((prev) => [...prev, newItem]);
+    setGoogleDocUrlInput('');
+    setGoogleDocNameInput('');
+    setShowGoogleDocsSection(true);
+    setStatusNotice('បានភ្ជាប់ឯកសារ Google Doc រួចរាល់!');
+    window.setTimeout(() => setStatusNotice(null), 2600);
   };
 
   const handleCoverUpload = async (file: File) => {
@@ -326,6 +421,48 @@ function LessonEditorPageInner() {
       return alert('សូមបញ្ចូលលេខកូដ (ID)!');
     }
 
+    // If the user pasted a Google Doc URL in the input box and clicked Save/Publish directly,
+    // validate and include it automatically so it is never lost.
+    let finalGoogleDocs = [...googleDocs];
+    const pendingGdocUrl = googleDocUrlInput.trim();
+    if (pendingGdocUrl) {
+      const parsedPending = parseGoogleDocUrl(pendingGdocUrl);
+      if (!parsedPending.isValid || !parsedPending.normalizedUrl) {
+        setFocusMode(false);
+        setShowGoogleDocsSection(true);
+        return alert(
+          parsedPending.error ||
+            'Link Google Docs ដែលបានបញ្ចូលមិនត្រឹមត្រូវទេ។ សូមពិនិត្យឡើងវិញ ឬលុបចោលជាមុនសិន!'
+        );
+      }
+      const alreadyExists = finalGoogleDocs.some(
+        (item) =>
+          (parsedPending.docId && item.docId === parsedPending.docId) ||
+          item.url === parsedPending.normalizedUrl
+      );
+      if (!alreadyExists) {
+        finalGoogleDocs = [
+          ...finalGoogleDocs,
+          {
+            id: generatePostGoogleDocId(),
+            name:
+              googleDocNameInput.trim() ||
+              (finalGoogleDocs.length === 0 && title.trim()
+                ? title.trim()
+                : `ឯកសារ Google Doc ${finalGoogleDocs.length + 1}`),
+            url: parsedPending.normalizedUrl,
+            ...(parsedPending.docId ? { docId: parsedPending.docId } : {}),
+            ...(parsedPending.sourceType ? { sourceType: parsedPending.sourceType } : {}),
+            displayMode: parsedPending.editEmbedUrl ? googleDocModeInput : 'preview',
+            addedAt: Date.now(),
+          },
+        ];
+        setGoogleDocs(finalGoogleDocs);
+        setGoogleDocUrlInput('');
+        setGoogleDocNameInput('');
+      }
+    }
+
     setIsSaving(true);
     try {
       const [res1, res2] = await Promise.all([
@@ -360,6 +497,7 @@ function LessonEditorPageInner() {
         printPages: serializePrintPagesForDb(printPages),
         printPresets: serializePrintPresetsForDb(printPresets),
         pdfFiles: serializePostPdfFilesForDb(pdfFiles),
+        googleDocs: serializePostGoogleDocsForDb(finalGoogleDocs),
       });
 
       if (editingIdParam) {
@@ -387,11 +525,13 @@ function LessonEditorPageInner() {
     }
   };
 
-  const anyOptionExpanded = showMetaSection || showCoverSection || showPdfSection || showTagsSection;
+  const anyOptionExpanded =
+    showMetaSection || showCoverSection || showGoogleDocsSection || showPdfSection || showTagsSection;
   const toggleAllOptions = () => {
     const next = !anyOptionExpanded;
     setShowMetaSection(next);
     setShowCoverSection(next);
+    setShowGoogleDocsSection(next);
     setShowPdfSection(next);
     setShowTagsSection(next);
   };
@@ -671,6 +811,46 @@ function LessonEditorPageInner() {
 
             <button
               type="button"
+              onClick={() => setShowGoogleDocsSection((v) => !v)}
+              style={{
+                ...pillBtnStyle(showGoogleDocsSection || googleDocs.length > 0),
+                border:
+                  showGoogleDocsSection || googleDocs.length > 0
+                    ? '1.5px solid #1a73e8'
+                    : '1px solid var(--border-color)',
+                background:
+                  showGoogleDocsSection || googleDocs.length > 0
+                    ? 'rgba(26, 115, 232, 0.12)'
+                    : 'var(--main-bg)',
+                color:
+                  showGoogleDocsSection || googleDocs.length > 0
+                    ? '#1a73e8'
+                    : 'var(--text-primary)',
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"
+                  fill={showGoogleDocsSection || googleDocs.length > 0 ? '#1a73e8' : '#3b82f6'}
+                />
+                <path d="M14 2v6h6" fill="#93c5fd" />
+                <rect x="7.5" y="11" width="9" height="1.6" rx="0.8" fill="#ffffff" />
+                <rect x="7.5" y="14.2" width="9" height="1.6" rx="0.8" fill="#ffffff" />
+                <rect x="7.5" y="17.4" width="6" height="1.6" rx="0.8" fill="#ffffff" />
+              </svg>
+              <span>Google Docs ({googleDocs.length})</span>
+              <AppIcon
+                name="chevron-down"
+                size={13}
+                style={{
+                  transform: showGoogleDocsSection ? 'rotate(180deg)' : 'none',
+                  transition: 'transform 0.15s',
+                }}
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowPdfSection((v) => !v)}
               style={pillBtnStyle(showPdfSection || pdfFiles.length > 0)}
             >
@@ -857,6 +1037,417 @@ function LessonEditorPageInner() {
                   ខ្នាតល្អបំផុត 16:9 ។ អាចទាញរូបទម្លាក់ ឬ Paste (Ctrl+V) ផ្ទាល់បាន។
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* OPTION 2.4: Google Docs Attachments (Link & Inline Google Doc Viewer) */}
+          {showGoogleDocsSection && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.7rem',
+                background: 'var(--bg-secondary)',
+                padding: '0.85rem',
+                borderRadius: '10px',
+                border: '1px solid rgba(26, 115, 232, 0.35)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    fontWeight: 700,
+                    fontSize: '0.86rem',
+                    color: '#1a73e8',
+                  }}
+                >
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"
+                      fill="#1a73e8"
+                    />
+                    <path d="M14 2v6h6" fill="#8ab4f8" />
+                    <rect x="7.5" y="11" width="9" height="1.6" rx="0.8" fill="#ffffff" />
+                    <rect x="7.5" y="14.2" width="9" height="1.6" rx="0.8" fill="#ffffff" />
+                    <rect x="7.5" y="17.4" width="6" height="1.6" rx="0.8" fill="#ffffff" />
+                  </svg>
+                  <span>ឯកសារ Google Docs ភ្ជាប់ក្នុងអត្ថបទ ({googleDocs.length})</span>
+                </div>
+
+                {/* Default display mode for newly added Google Doc */}
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.75rem',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <span>របៀបបើកលំនាំដើម៖</span>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      borderRadius: '7px',
+                      overflow: 'hidden',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--main-bg)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setGoogleDocModeInput('preview')}
+                      style={{
+                        padding: '0.26rem 0.55rem',
+                        border: 'none',
+                        background: googleDocModeInput === 'preview' ? '#1a73e8' : 'transparent',
+                        color: googleDocModeInput === 'preview' ? '#ffffff' : 'var(--text-secondary)',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      មើលស្អាត (Preview)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGoogleDocModeInput('edit')}
+                      style={{
+                        padding: '0.26rem 0.55rem',
+                        border: 'none',
+                        borderLeft: '1px solid var(--border-color)',
+                        background: googleDocModeInput === 'edit' ? '#1a73e8' : 'transparent',
+                        color: googleDocModeInput === 'edit' ? '#ffffff' : 'var(--text-secondary)',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ទម្រង់ Google Docs
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Paste Google Doc Link Form */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={googleDocNameInput}
+                  onChange={(e) => setGoogleDocNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddGoogleDoc();
+                    }
+                  }}
+                  placeholder="ឈ្មោះឯកសារ Google Doc (ស្រេចចិត្ត)..."
+                  style={{
+                    flex: '1 1 170px',
+                    padding: '0.45rem 0.65rem',
+                    background: 'var(--main-bg)',
+                    fontSize: '0.82rem',
+                  }}
+                />
+                <input
+                  type="text"
+                  className="input-field"
+                  value={googleDocUrlInput}
+                  onChange={(e) => setGoogleDocUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddGoogleDoc();
+                    }
+                  }}
+                  placeholder="បិទភ្ជាប់ Link Google Docs (https://docs.google.com/document/d/...)"
+                  style={{
+                    flex: '2 1 260px',
+                    padding: '0.45rem 0.65rem',
+                    background: 'var(--main-bg)',
+                    fontSize: '0.82rem',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddGoogleDoc}
+                  className="btn"
+                  style={{
+                    padding: '0.45rem 0.85rem',
+                    background: '#1a73e8',
+                    color: '#ffffff',
+                    border: 'none',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.3rem',
+                  }}
+                >
+                  <AppIcon name="plus" size={14} />
+                  <span>បន្ថែម Google Doc</span>
+                </button>
+              </div>
+
+              {/* Live URL Validation Feedback */}
+              {googleDocUrlInput.trim() && (() => {
+                const check = parseGoogleDocUrl(googleDocUrlInput);
+                return (
+                  <div
+                    style={{
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      padding: '0.35rem 0.6rem',
+                      borderRadius: '7px',
+                      background: check.isValid
+                        ? 'rgba(16, 185, 129, 0.12)'
+                        : 'rgba(239, 68, 68, 0.1)',
+                      color: check.isValid ? '#047857' : '#dc2626',
+                      border: `1px solid ${
+                        check.isValid ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.25)'
+                      }`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <AppIcon name={check.isValid ? 'check-circle' : 'alert-triangle'} size={14} />
+                    <span>
+                      {check.isValid
+                        ? `បានស្គាល់ Link ត្រឹមត្រូវ (${
+                            check.sourceType === 'google-doc-published'
+                              ? 'Published Google Doc'
+                              : check.sourceType === 'google-drive-file'
+                              ? 'Google Drive'
+                              : 'Google Docs'
+                          }) — ចុច "បន្ថែម Google Doc" ឬចុចរក្សាទុកផ្ទាល់បាន។`
+                        : check.error}
+                    </span>
+                  </div>
+                );
+              })()}
+
+              {/* Attached Google Docs List */}
+              {googleDocs.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  {googleDocs.map((gdoc, idx) => {
+                    const resolved = resolveGoogleDocAttachmentUrls(gdoc);
+                    const isPreviewing = previewGoogleDocId === gdoc.id;
+                    return (
+                      <div
+                        key={gdoc.id}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.5rem',
+                          padding: '0.5rem 0.65rem',
+                          borderRadius: '8px',
+                          background: 'var(--main-bg)',
+                          border: '1px solid var(--border-color)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                          }}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path
+                              d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"
+                              fill="#1a73e8"
+                            />
+                            <path d="M14 2v6h6" fill="#8ab4f8" />
+                            <rect x="7.5" y="11" width="9" height="1.6" rx="0.8" fill="#ffffff" />
+                            <rect x="7.5" y="14.2" width="9" height="1.6" rx="0.8" fill="#ffffff" />
+                            <rect x="7.5" y="17.4" width="6" height="1.6" rx="0.8" fill="#ffffff" />
+                          </svg>
+
+                          <input
+                            type="text"
+                            value={gdoc.name}
+                            onChange={(e) =>
+                              setGoogleDocs((prev) =>
+                                prev.map((item) =>
+                                  item.id === gdoc.id ? { ...item, name: e.target.value } : item
+                                )
+                              )
+                            }
+                            style={{
+                              flex: '1 1 180px',
+                              minWidth: 0,
+                              border: '1px solid var(--border-color)',
+                              borderRadius: '6px',
+                              padding: '0.26rem 0.48rem',
+                              background: 'transparent',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.82rem',
+                              fontWeight: 600,
+                            }}
+                          />
+
+                          {resolved.editEmbedUrl && (
+                            <div
+                              style={{
+                                display: 'inline-flex',
+                                borderRadius: '6px',
+                                overflow: 'hidden',
+                                border: '1px solid var(--border-color)',
+                              }}
+                              title="កំណត់របៀបបង្ហាញលំនាំដើមពេលបើកអត្ថបទ"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGoogleDocs((prev) =>
+                                    prev.map((item) =>
+                                      item.id === gdoc.id
+                                        ? { ...item, displayMode: 'preview' }
+                                        : item
+                                    )
+                                  )
+                                }
+                                style={{
+                                  padding: '0.22rem 0.48rem',
+                                  border: 'none',
+                                  background:
+                                    gdoc.displayMode !== 'edit' ? '#1a73e8' : 'var(--bg-secondary)',
+                                  color:
+                                    gdoc.displayMode !== 'edit' ? '#ffffff' : 'var(--text-secondary)',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                មើលស្អាត
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGoogleDocs((prev) =>
+                                    prev.map((item) =>
+                                      item.id === gdoc.id
+                                        ? { ...item, displayMode: 'edit' }
+                                        : item
+                                    )
+                                  )
+                                }
+                                style={{
+                                  padding: '0.22rem 0.48rem',
+                                  border: 'none',
+                                  borderLeft: '1px solid var(--border-color)',
+                                  background:
+                                    gdoc.displayMode === 'edit' ? '#1a73e8' : 'var(--bg-secondary)',
+                                  color:
+                                    gdoc.displayMode === 'edit' ? '#ffffff' : 'var(--text-secondary)',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Google Docs
+                              </button>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewGoogleDocId((cur) => (cur === gdoc.id ? null : gdoc.id))
+                            }
+                            style={{
+                              padding: '0.28rem 0.55rem',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: isPreviewing
+                                ? '#1a73e8'
+                                : 'rgba(26, 115, 232, 0.12)',
+                              color: isPreviewing ? '#ffffff' : '#1a73e8',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.25rem',
+                            }}
+                          >
+                            <AppIcon name="eye" size={13} />
+                            <span>{isPreviewing ? 'បិទមើលសាកល្បង' : 'មើលសាកល្បង'}</span>
+                          </button>
+
+                          <a
+                            href={resolved.openUrl || gdoc.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              padding: '0.28rem 0.55rem',
+                              borderRadius: '6px',
+                              background: 'rgba(79, 70, 229, 0.12)',
+                              color: '#4338ca',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              textDecoration: 'none',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.25rem',
+                            }}
+                            title="បើកឯកសារក្នុង Google Docs"
+                          >
+                            <AppIcon name="external-link" size={13} />
+                            <span>បើក</span>
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGoogleDocs((prev) => prev.filter((_, i) => i !== idx));
+                              if (previewGoogleDocId === gdoc.id) setPreviewGoogleDocId(null);
+                            }}
+                            style={{
+                              padding: '0.28rem 0.45rem',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: 'rgba(239, 68, 68, 0.12)',
+                              color: '#dc2626',
+                              cursor: 'pointer',
+                            }}
+                            title="លុបឯកសារ Google Doc នេះ"
+                          >
+                            <AppIcon name="trash" size={13} />
+                          </button>
+                        </div>
+
+                        {isPreviewing && (
+                          <div style={{ marginTop: '0.2rem' }}>
+                            <PostGoogleDocViewer googleDocs={[gdoc]} compact />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  បិទភ្ជាប់ Link របស់ Google Docs នៅទីនេះ (គាំទ្រទាំង Link ចែករំលែក <code>/edit</code>, <code>/view</code>, <code>/preview</code> និង Publish to web <code>/pub</code>)។
+                  ពេលបើក Post ឯកសារនឹងបង្ហាញជា Google Doc ផ្ទាល់។
+                  <strong> សំខាន់៖</strong> សូមបើកសិទ្ធិ Share ក្នុង Google Docs ឱ្យទៅជា <strong>&ldquo;Anyone with the link&rdquo;</strong> ដើម្បីឱ្យគ្រូ និងអ្នកអានបើកមើលបានភ្លាមៗ។
+                </div>
+              )}
             </div>
           )}
 

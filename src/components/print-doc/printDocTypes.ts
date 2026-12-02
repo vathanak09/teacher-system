@@ -847,6 +847,22 @@ export function hasSavedPdfFiles(post: any): boolean {
   return Array.isArray(post?.pdfFiles) && post.pdfFiles.length > 0;
 }
 
+export {
+  generatePostGoogleDocId,
+  parseGoogleDocUrl,
+  isGoogleDocUrl,
+  resolveGoogleDocAttachmentUrls,
+  normalizePostGoogleDocs,
+  serializePostGoogleDocsForDb,
+  hasSavedGoogleDocs,
+} from '@/utils/googleDocs';
+export type {
+  GoogleDocDisplayMode,
+  GoogleDocSourceType,
+  ParsedGoogleDocUrl,
+  PostGoogleDocAttachment,
+} from '@/utils/googleDocs';
+
 export function buildPdfViewProxyUrl(pdf: PostPdfAttachment, download = false): string {
   const qs = new URLSearchParams({
     url: pdf.url,

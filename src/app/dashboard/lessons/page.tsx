@@ -10,7 +10,7 @@ import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import { hasSavedGoogleDocs, hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 type PostCategory = 'lessons' | 'methodologies';
@@ -388,6 +388,31 @@ export default function LessonsAndMethodologiesPage() {
                       </td>
                       <td style={{ padding: '1rem', fontSize: '0.95rem', color: 'var(--text-primary)', borderBottom: '1px solid var(--border-color)', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                          {hasSavedGoogleDocs(post) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openReadModal(post);
+                              }}
+                              className="btn"
+                              style={{
+                                padding: '0.32rem 0.55rem',
+                                background: 'rgba(26, 115, 232, 0.12)',
+                                color: '#1a73e8',
+                                border: '1px solid rgba(26, 115, 232, 0.3)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.26rem',
+                                fontSize: '0.78rem',
+                                fontWeight: 700,
+                              }}
+                              title={`បើកមើលឯកសារ Google Docs (${post.googleDocs.length})`}
+                            >
+                              <AppIcon name="file-text" size={14} />
+                              <span>Doc ({post.googleDocs.length})</span>
+                            </button>
+                          )}
                           {hasSavedPdfFiles(post) && (
                             <button
                               type="button"
@@ -558,6 +583,31 @@ export default function LessonsAndMethodologiesPage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {hasSavedGoogleDocs(post) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openReadModal(post);
+                            }}
+                            className="btn"
+                            style={{
+                              padding: '0.36rem 0.65rem',
+                              background: 'rgba(26, 115, 232, 0.12)',
+                              color: '#1a73e8',
+                              border: '1px solid rgba(26, 115, 232, 0.3)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              fontSize: '0.8rem',
+                              fontWeight: 700,
+                            }}
+                            title={`បើកមើលឯកសារ Google Docs (${post.googleDocs.length})`}
+                          >
+                            <AppIcon name="file-text" size={15} />
+                            <span>Doc ({post.googleDocs.length})</span>
+                          </button>
+                        )}
                         {hasSavedPdfFiles(post) && (
                           <button
                             type="button"
