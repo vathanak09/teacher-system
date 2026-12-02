@@ -33,6 +33,11 @@ import {
 import AdminOverviewView from '@/components/dashboard/AdminOverviewView';
 import TeacherDashboardView from '@/components/dashboard/TeacherDashboardView';
 import ExamNoticePopupModal from '@/components/dashboard/ExamNoticePopupModal';
+import {
+  DEFAULT_UPCOMING_PAYMENT_DAYS,
+  resolveUpcomingDaysSetting,
+  UPCOMING_PAYMENT_DAYS_STORAGE_KEY,
+} from '@/utils/paymentBilling';
 
 export default function DashboardPage() {
   const [role, setRole] = useState('');
@@ -70,7 +75,19 @@ export default function DashboardPage() {
   const [students, setStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
-  const [upcomingDays, setUpcomingDays] = useState<number>(5);
+  const [upcomingDays, setUpcomingDays] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return resolveUpcomingDaysSetting(
+          undefined,
+          window.localStorage.getItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY)
+        );
+      } catch {
+        // ignore
+      }
+    }
+    return DEFAULT_UPCOMING_PAYMENT_DAYS;
+  });
   const [attendanceDocs, setAttendanceDocs] = useState<any[]>([]);
   const [monthScores, setMonthScores] = useState<any[]>([]);
   const [teachingRecords, setTeachingRecords] = useState<any[]>([]);
@@ -148,9 +165,13 @@ export default function DashboardPage() {
       unsubs.push(paymentService.subscribeAll(setPayments));
       unsubs.push(
         settingsService.subscribeOne('paymentSyncSettings', (docData) => {
-          if (docData?.upcomingDays !== undefined) {
-            setUpcomingDays(Math.max(1, Number(docData.upcomingDays) || 5));
+          let localUpcomingRaw: string | null = null;
+          try {
+            localUpcomingRaw = window.localStorage.getItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY);
+          } catch {
+            localUpcomingRaw = null;
           }
+          setUpcomingDays(resolveUpcomingDaysSetting(docData, localUpcomingRaw));
         })
       );
       unsubs.push(

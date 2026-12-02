@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { classService, settingsService, studentService } from '@/services/db';
 import { convertDriveImageLink } from '@/utils/driveLink';
+import { realignNextPaymentDateOnEnrollChange } from '@/utils/paymentBilling';
 import CustomDatePicker from './CustomDatePicker';
 import CustomSelectDropdown from './CustomSelectDropdown';
 import ImageUploadBox from './ImageUploadBox';
@@ -263,6 +264,15 @@ export default function StudentQuickEditModal({
           ? ''
           : studentTeacherField;
 
+      const realignedNextPayment =
+        studentEnrollDateField !== (student.enrollDate || '')
+          ? realignNextPaymentDateOnEnrollChange(
+              student.nextPaymentDate,
+              studentEnrollDateField,
+              student.enrollDate
+            )
+          : undefined;
+
       const studentData = {
         studentId: studentIdField,
         fullName: studentFullNameField,
@@ -271,6 +281,7 @@ export default function StudentQuickEditModal({
         level: studentLevelField,
         shift: studentShiftField,
         enrollDate: studentEnrollDateField,
+        ...(realignedNextPayment ? { nextPaymentDate: realignedNextPayment } : {}),
         fee:
           studentFeeField.trim() !== '' && !Number.isNaN(Number(studentFeeField))
             ? Number(studentFeeField)

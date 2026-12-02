@@ -44,7 +44,7 @@ export default function AdminOverviewView({
   enrichedClasses,
   teacherReports,
   payments,
-  upcomingDays = 5,
+  upcomingDays = 3,
   scoreMonth,
   onScoreMonthChange,
   hiddenTeacherIds = [],

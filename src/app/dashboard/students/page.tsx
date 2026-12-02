@@ -6,6 +6,12 @@ import CustomDatePicker from '@/components/CustomDatePicker';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { settingsService, studentService, classService, paymentService } from '@/services/db';
+import {
+  alignDateToAnniversaryDay,
+  parseLocalDate,
+  realignNextPaymentDateOnEnrollChange,
+  toISODateString,
+} from '@/utils/paymentBilling';
 
 import ImageUploadBox from '@/components/ImageUploadBox';
 import { formatDateToDMY } from '@/utils/dateFormatter';
@@ -184,7 +190,16 @@ export default function StudentsPage() {
             onCancel={() => setEditingCell(null)}
             onSave={async (val) => {
               try {
-                await studentService.update(student.id, { [field]: val });
+                const patch: Record<string, any> = { [field]: val };
+                if (field === 'enrollDate' && student.nextPaymentDate && val !== student.enrollDate) {
+                  const realigned = realignNextPaymentDateOnEnrollChange(
+                    student.nextPaymentDate,
+                    val,
+                    student.enrollDate
+                  );
+                  if (realigned) patch.nextPaymentDate = realigned;
+                }
+                await studentService.update(student.id, patch);
                 setEditingCell(null);
               } catch (error) {
                 console.error('Error updating date cell', error);
@@ -436,7 +451,14 @@ export default function StudentsPage() {
     const sClasses = classesData.filter(c => c.studentIds && c.studentIds.includes(s.id));
     const sPayments = payments.filter(p => p.studentId === s.id).sort((a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime());
     const lastPayment = sPayments.length > 0 ? sPayments[0] : null;
-    const nextDate = s.nextPaymentDate || (lastPayment ? lastPayment.validUntil : null) || s.enrollDate;
+    const rawNextObj =
+      parseLocalDate(s.nextPaymentDate) ||
+      parseLocalDate(lastPayment ? lastPayment.validUntil : null) ||
+      parseLocalDate(s.enrollDate);
+    const enrollObj = parseLocalDate(s.enrollDate);
+    const alignedNextObj =
+      rawNextObj && enrollObj ? alignDateToAnniversaryDay(rawNextObj, enrollObj) : rawNextObj;
+    const nextDate = alignedNextObj ? toISODateString(alignedNextObj) : null;
     const hasPaid = sPayments.length > 0;
     const statusInfo = getStatusInfo(nextDate, hasPaid);
     if (sClasses.length > 0) {
@@ -610,6 +632,18 @@ export default function StudentsPage() {
       ? (selectedClass.teacherName || '')
       : (initialStudentClassId ? '' : studentTeacherField);
 
+    const existingStudent = studentEditId ? students.find((s) => s.id === studentEditId) : null;
+    const realignedNextPayment =
+      existingStudent &&
+      studentEnrollDateField !== (existingStudent.enrollDate || '') &&
+      existingStudent.nextPaymentDate
+        ? realignNextPaymentDateOnEnrollChange(
+            existingStudent.nextPaymentDate,
+            studentEnrollDateField,
+            existingStudent.enrollDate
+          )
+        : undefined;
+
     const studentData = {
       studentId: studentIdField,
       fullName: studentFullNameField,
@@ -618,6 +652,7 @@ export default function StudentsPage() {
       level: studentLevelField,
       shift: studentShiftField,
       enrollDate: studentEnrollDateField,
+      ...(realignedNextPayment ? { nextPaymentDate: realignedNextPayment } : {}),
       fee: studentFeeField.trim() !== '' && !isNaN(Number(studentFeeField)) ? Number(studentFeeField) : 0,
       className: resolvedClassName,
       teacherName: resolvedTeacherName,

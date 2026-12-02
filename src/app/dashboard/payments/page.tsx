@@ -42,6 +42,7 @@ import {
   DEFAULT_RECEIPT_CASHIER,
   DEFAULT_RECEIPT_HEADER_DRIVE_URL,
   DEFAULT_RECEIPT_PHONE,
+  DEFAULT_UPCOMING_PAYMENT_DAYS,
   feeToRiels,
   formatDMYSlash,
   formatKhmerValidityPeriod,
@@ -52,8 +53,10 @@ import {
   parseLocalDate,
   resolveStudentCourseName,
   resolveTeacherShortCode,
+  resolveUpcomingDaysSetting,
   StudentBillingInfo,
   toISODateString,
+  UPCOMING_PAYMENT_DAYS_STORAGE_KEY,
 } from '@/utils/paymentBilling';
 
 type ActiveTab = 'due_overdue' | 'print_queue' | 'printed_archive' | 'all_students';
@@ -108,7 +111,7 @@ export default function PaymentsPage() {
     googleSheetUrl: '',
     dueSheetName: 'សិស្សដល់ថ្ងៃនិងលើសថ្ងៃ',
     paidSheetName: 'សិស្សបង់រួច',
-    upcomingDays: 5,
+    upcomingDays: DEFAULT_UPCOMING_PAYMENT_DAYS,
     schoolPhone: DEFAULT_RECEIPT_PHONE,
     schoolAddress: DEFAULT_RECEIPT_ADDRESS,
     cashierName: DEFAULT_RECEIPT_CASHIER,
@@ -139,7 +142,34 @@ export default function PaymentsPage() {
     toISODateString(new Date(Date.now() + 7 * 86400000))
   );
   const [selectedDueDates, setSelectedDueDates] = useState<string[]>([]);
-  const [customUpcomingDays, setCustomUpcomingDays] = useState<number>(5);
+  const [customUpcomingDays, setCustomUpcomingDays] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return resolveUpcomingDaysSetting(
+          undefined,
+          window.localStorage.getItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY)
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return DEFAULT_UPCOMING_PAYMENT_DAYS;
+  });
+  const [customUpcomingDaysInput, setCustomUpcomingDaysInput] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return String(
+          resolveUpcomingDaysSetting(
+            undefined,
+            window.localStorage.getItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY)
+          )
+        );
+      } catch {
+        // ignore
+      }
+    }
+    return String(DEFAULT_UPCOMING_PAYMENT_DAYS);
+  });
   const [editingPrintCountId, setEditingPrintCountId] = useState<string | null>(null);
   const [editingPrintCountVal, setEditingPrintCountVal] = useState<string>('0');
   const [isBatchPrintCountOpen, setIsBatchPrintCountOpen] = useState<boolean>(false);
@@ -364,8 +394,15 @@ export default function PaymentsPage() {
     const unsubPayments = paymentService.subscribeAll(setPayments);
     const unsubPaymentSettings = settingsService.subscribeOne('paymentSyncSettings', (docData) => {
       if (docData) {
-        const savedUpcoming = Number(docData.upcomingDays ?? 5);
-        setCustomUpcomingDays(Math.max(1, savedUpcoming));
+        let localUpcomingRaw: string | null = null;
+        try {
+          localUpcomingRaw = window.localStorage.getItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY);
+        } catch {
+          localUpcomingRaw = null;
+        }
+        const savedUpcoming = resolveUpcomingDaysSetting(docData, localUpcomingRaw);
+        setCustomUpcomingDays(savedUpcoming);
+        setCustomUpcomingDaysInput(String(savedUpcoming));
         const savedPenalty = Number(
           docData.noticePenaltyPercent ?? DEFAULT_PENALTY_PERCENT_PER_DAY
         );
@@ -425,9 +462,9 @@ export default function PaymentsPage() {
 
   const billingList = useMemo(() => {
     return activeStudents.map((student) =>
-      computeStudentBillingInfo(student, payments, classesData)
+      computeStudentBillingInfo(student, payments, classesData, undefined, customUpcomingDays)
     );
-  }, [activeStudents, payments, classesData]);
+  }, [activeStudents, payments, classesData, customUpcomingDays]);
 
   // Unique class options for multi-select filter dropdown
   const classFilterOptions = useMemo(() => {
@@ -532,7 +569,10 @@ export default function PaymentsPage() {
 
   // Due & Overdue List (គិតតាមថ្ងៃខួបចូលរៀន + ចន្លោះថ្ងៃ + ជ្រើសថ្ងៃជាក់លាក់ + ជិតដល់ថ្ងៃ)
   const dueOverdueList = useMemo(() => {
-    const upcomingLimit = Math.max(1, Number(customUpcomingDays || syncSettings.upcomingDays || 5));
+    const upcomingLimit = Math.max(
+      1,
+      Number(customUpcomingDays || syncSettings.upcomingDays || DEFAULT_UPCOMING_PAYMENT_DAYS)
+    );
     return billingList
       .filter((b) => {
         if (!matchesSearchAndClass(b.student, b.classCode, b.roomAndTeacher)) return false;
@@ -992,6 +1032,25 @@ export default function PaymentsPage() {
     setEditingStudentModal({ student: latest, roomAndTeacher });
   };
 
+  const handleTableUpcomingDaysChange = (raw: string) => {
+    setCustomUpcomingDaysInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const parsed = parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const clamped = Math.min(365, Math.max(1, parsed));
+    setCustomUpcomingDays(clamped);
+    setSyncSettings((s) => ({ ...s, upcomingDays: clamped }));
+    try {
+      window.localStorage.setItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+    void settingsService
+      .add({ upcomingDays: clamped, upcomingDaysExplicit: true }, 'paymentSyncSettings')
+      .catch((err) => console.warn('Failed persisting upcomingDays setting:', err));
+  };
+
   const handleTablePenaltyPercentChange = (raw: string) => {
     const parsed = Number(raw);
     if (Number.isNaN(parsed) || parsed < 0 || parsed > 100) return;
@@ -1185,7 +1244,10 @@ export default function PaymentsPage() {
     const totalDueAmount = dueAndOverdueList.reduce((sum, b) => sum + b.amountDue, 0);
     const paidValidCount = billingList.filter((b) => b.statusKey === 'paid').length;
     const upcomingCount = billingList.filter(
-      (b) => b.statusKey === 'paid' && b.daysRemaining <= Number(syncSettings.upcomingDays || 5)
+      (b) =>
+        b.statusKey === 'paid' &&
+        b.daysRemaining <=
+          Math.max(1, Number(syncSettings.upcomingDays || DEFAULT_UPCOMING_PAYMENT_DAYS))
     ).length;
 
     const currentYM = toISODateString(new Date()).slice(0, 7);
@@ -1530,11 +1592,27 @@ export default function PaymentsPage() {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedUpcoming = Math.max(
+      1,
+      Math.min(365, Math.round(Number(syncSettings.upcomingDays) || DEFAULT_UPCOMING_PAYMENT_DAYS))
+    );
     try {
       await settingsService.add(
-        { ...syncSettings, id: 'paymentSyncSettings' },
+        {
+          ...syncSettings,
+          upcomingDays: resolvedUpcoming,
+          upcomingDaysExplicit: true,
+          id: 'paymentSyncSettings',
+        },
         'paymentSyncSettings'
       );
+      setCustomUpcomingDays(resolvedUpcoming);
+      setCustomUpcomingDaysInput(String(resolvedUpcoming));
+      try {
+        window.localStorage.setItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY, String(resolvedUpcoming));
+      } catch {
+        // ignore
+      }
       setIsSyncSettingsOpen(false);
       showToast('បានរក្សាទុកការកំណត់ដោយជោគជ័យ!');
     } catch (error) {
@@ -1956,11 +2034,9 @@ export default function PaymentsPage() {
                     type="number"
                     min={1}
                     max={365}
-                    value={customUpcomingDays}
-                    onChange={(e) => {
-                      const val = Math.max(1, Math.min(365, parseInt(e.target.value, 10) || 1));
-                      setCustomUpcomingDays(val);
-                    }}
+                    value={customUpcomingDaysInput}
+                    onChange={(e) => handleTableUpcomingDaysChange(e.target.value)}
+                    onBlur={() => setCustomUpcomingDaysInput(String(customUpcomingDays))}
                     style={{
                       width: '62px',
                       padding: '0.22rem 0.4rem',
@@ -2442,16 +2518,27 @@ export default function PaymentsPage() {
                       <td>{item.student.shift || '-'}</td>
                       <td>{item.student.level || '-'}</td>
                       <td style={{ textAlign: 'center', fontWeight: 700 }}>
-                        {item.monthsDue} ខែ
+                        {item.dueDateStr ? Math.max(1, item.monthsDue || 1) : 0} ខែ
                       </td>
                       <td style={{ fontWeight: 600 }}>{formatDMYSlash(item.dueDateStr) || '-'}</td>
-                      <td className="no-clip-cell" style={{ fontWeight: 700, color: '#ef4444' }}>
+                      <td
+                        className="no-clip-cell"
+                        style={{
+                          fontWeight: 700,
+                          color: item.statusKey === 'paid' ? '#2563eb' : '#ef4444',
+                        }}
+                      >
                         {(() => {
-                          const baseAmt = Math.max(Number(item.amountDue || 0), Number(item.monthlyFee || 0));
+                          const baseAmt =
+                            item.amountDue > 0
+                              ? Number(item.amountDue)
+                              : item.dueDateStr
+                                ? Number(item.monthlyFee || 0)
+                                : 0;
                           const penAmt = calculateNoticePenalty(baseAmt, item.overdueDays, activePenaltyPercent);
                           return (
                             <div>
-                              <div>{formatRiels(item.amountDue)}</div>
+                              <div>{formatRiels(baseAmt)}</div>
                               {penAmt > 0 && (
                                 <div style={{ fontSize: '0.74rem', color: '#1d4ed8', fontWeight: 700, marginTop: '0.1rem' }}>
                                   សរុប៖ {formatRiels(baseAmt + penAmt)}
@@ -4183,7 +4270,8 @@ export default function PaymentsPage() {
                     onChange={(e) =>
                       setSyncSettings((s) => ({
                         ...s,
-                        upcomingDays: parseInt(e.target.value, 10) || 5,
+                        upcomingDays:
+                          parseInt(e.target.value, 10) || DEFAULT_UPCOMING_PAYMENT_DAYS,
                       }))
                     }
                     style={{

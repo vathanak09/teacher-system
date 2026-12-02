@@ -132,6 +132,8 @@ export type PrintDocPayload =
         dueDateStr: string;
         monthsDue: number;
         overdueDays: number;
+        daysRemaining?: number;
+        statusKey?: string;
         amountDue: number;
       };
     };
@@ -918,7 +920,11 @@ export default function PaymentPrintModal({
                 ចំនួនថ្ងៃដែលលើស
               </td>
               <td style={{ padding: '0.6rem 0.85rem', border: '1px solid #cbd5e1', fontWeight: 600 }}>
-                {overdueDays > 0 ? `${overdueDays} ថ្ងៃ` : 'ដល់ថ្ងៃបង់ប្រាក់ថ្ងៃនេះ (0 ថ្ងៃ)'}
+                {overdueDays > 0
+                  ? `${overdueDays} ថ្ងៃ`
+                  : billing.statusKey === 'paid' && Number(billing.daysRemaining || 0) > 0
+                    ? `ជិតដល់ថ្ងៃ (នៅសល់ ${billing.daysRemaining} ថ្ងៃ)`
+                    : 'ដល់ថ្ងៃបង់ប្រាក់ថ្ងៃនេះ (0 ថ្ងៃ)'}
               </td>
             </tr>
             <tr>
@@ -926,7 +932,7 @@ export default function PaymentPrintModal({
                 ចំនួនខែដែលត្រូវបង់ ឬលើស
               </td>
               <td style={{ padding: '0.6rem 0.85rem', border: '1px solid #cbd5e1', fontWeight: 600 }}>
-                {monthsDue} ខែ {monthlyFee > 0 ? `(${formatRiels(monthlyFee)}/ខែ)` : ''}
+                {dueDateStr ? Math.max(1, monthsDue || 1) : 0} ខែ {monthlyFee > 0 ? `(${formatRiels(monthlyFee)}/ខែ)` : ''}
               </td>
             </tr>
             <tr style={{ background: '#fef2f2' }}>
@@ -934,7 +940,7 @@ export default function PaymentPrintModal({
                 ចំនួនប្រាក់ត្រូវបង់សរុប
               </td>
               <td style={{ padding: '0.75rem 0.85rem', border: '1px solid #cbd5e1', fontWeight: 800, fontSize: '1.08rem', color: '#dc2626' }}>
-                {formatRiels(amountDue)}
+                {formatRiels(amountDue > 0 ? amountDue : dueDateStr ? monthlyFee : 0)}
               </td>
             </tr>
           </tbody>

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_UPCOMING_PAYMENT_DAYS,
   KHMER_MONTHS,
   StudentBillingInfo,
   computeStudentBillingInfo,
@@ -516,7 +517,13 @@ export function computeSchoolFinancialAnalytics(params: {
   upcomingDays?: number;
   today?: Date;
 }) {
-  const { students, payments, classes, upcomingDays = 5, today = new Date() } = params;
+  const {
+    students,
+    payments,
+    classes,
+    upcomingDays = DEFAULT_UPCOMING_PAYMENT_DAYS,
+    today = new Date(),
+  } = params;
   const currentYear = today.getFullYear();
   const currentMonth = today.getMonth(); // 0..11
 
@@ -559,7 +566,7 @@ export function computeSchoolFinancialAnalytics(params: {
   // 2. Student Billing Status across active students
   const activeStudents = students.filter((s) => isStudentActive(s.status));
   const billingList: StudentBillingInfo[] = activeStudents.map((s) =>
-    computeStudentBillingInfo(s, payments, classes, today)
+    computeStudentBillingInfo(s, payments, classes, today, upcomingDays)
   );
 
   let paidUpCount = 0;

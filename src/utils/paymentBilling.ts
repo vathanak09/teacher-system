@@ -112,6 +112,71 @@ export function formatKhmerValidityPeriod(
   return fromFormatted || toFormatted || '';
 }
 
+export const DEFAULT_UPCOMING_PAYMENT_DAYS = 3;
+export const UPCOMING_PAYMENT_DAYS_STORAGE_KEY = 'bsis_due_upcoming_days_v1';
+
+export function resolveUpcomingDaysSetting(
+  docData?: any,
+  localOverrideRaw?: string | number | null
+): number {
+  if (docData?.upcomingDaysExplicit === true) {
+    const explicitVal = Number(docData.upcomingDays);
+    if (Number.isFinite(explicitVal) && explicitVal >= 1) {
+      return Math.min(365, Math.round(explicitVal));
+    }
+  }
+  const localNum = Number(localOverrideRaw);
+  if (Number.isFinite(localNum) && localNum >= 1) {
+    return Math.min(365, Math.round(localNum));
+  }
+  const remoteNum = Number(docData?.upcomingDays);
+  // Ignore legacy implicit `5` saved by old form defaults so the 3-day default applies unless explicitly set
+  if (Number.isFinite(remoteNum) && remoteNum >= 1 && remoteNum !== 5) {
+    return Math.min(365, Math.round(remoteNum));
+  }
+  return DEFAULT_UPCOMING_PAYMENT_DAYS;
+}
+
+/**
+ * Aligns a due/next-payment date to the anniversary day-of-month of `anchorDate`,
+ * preserving the billing month/year while clamping to the month's length.
+ */
+export function alignDateToAnniversaryDay(
+  dueDate: Date,
+  anchorDate: Date
+): Date {
+  const targetYear = dueDate.getFullYear();
+  const targetMonth = dueDate.getMonth();
+  const anchorDay = anchorDate.getDate();
+  const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(anchorDay, lastDayOfTargetMonth);
+  return new Date(targetYear, targetMonth, clampedDay);
+}
+
+/**
+ * Computes the updated `nextPaymentDate` ISO string when a student's `enrollDate` is edited,
+ * keeping stored `nextPaymentDate` synced to the new enrollment anniversary day.
+ */
+export function realignNextPaymentDateOnEnrollChange(
+  prevNextPaymentDate: string | null | undefined,
+  nextEnrollDate: string | null | undefined,
+  prevEnrollDate?: string | null | undefined
+): string | undefined {
+  const prevNextObj = parseLocalDate(prevNextPaymentDate);
+  const nextEnrollObj = parseLocalDate(nextEnrollDate);
+  if (!prevNextObj || !nextEnrollObj) return undefined;
+
+  const prevNextIso = toISODateString(prevNextObj);
+  const nextEnrollIso = toISODateString(nextEnrollObj);
+  const prevEnrollObj = parseLocalDate(prevEnrollDate);
+
+  if (prevEnrollObj && toISODateString(prevEnrollObj) === prevNextIso) {
+    return nextEnrollIso;
+  }
+
+  return toISODateString(alignDateToAnniversaryDay(prevNextObj, nextEnrollObj));
+}
+
 export function addMonthsWithAnniversary(
   baseDateStr: string,
   monthsToAdd: number,
@@ -204,7 +269,8 @@ export function computeStudentBillingInfo(
   student: any,
   payments: any[],
   classesData: any[],
-  referenceToday?: Date
+  referenceToday?: Date,
+  upcomingDaysThreshold: number = DEFAULT_UPCOMING_PAYMENT_DAYS
 ): StudentBillingInfo {
   const todayBase = referenceToday || new Date();
   const today = new Date(todayBase.getFullYear(), todayBase.getMonth(), todayBase.getDate());
@@ -227,10 +293,20 @@ export function computeStudentBillingInfo(
   const billingStartObj = parseLocalDate(student.billingStartDate);
   const baselineAnchorObj = billingStartObj || enrollDateObj;
 
-  const dueDateObj =
+  const rawDueDateObj =
     parseLocalDate(student.nextPaymentDate) ||
     parseLocalDate(lastPayment?.validUntil) ||
     baselineAnchorObj;
+
+  let dueDateObj = rawDueDateObj;
+  if (rawDueDateObj && baselineAnchorObj) {
+    const alignedDueObj = alignDateToAnniversaryDay(rawDueDateObj, baselineAnchorObj);
+    // If no receipt has been recorded yet and enrollDate was moved past rawDueDate, use the new baseline anchor
+    dueDateObj =
+      !lastPayment && alignedDueObj.getTime() < baselineAnchorObj.getTime()
+        ? baselineAnchorObj
+        : alignedDueObj;
+  }
   const dueDateStr = dueDateObj ? toISODateString(dueDateObj) : '';
 
   if (!dueDateObj) {
@@ -300,6 +376,7 @@ export function computeStudentBillingInfo(
   }
 
   const daysRemaining = Math.abs(diffDays);
+  const upcomingLimit = Math.max(1, Number(upcomingDaysThreshold || DEFAULT_UPCOMING_PAYMENT_DAYS));
   return {
     student,
     classCode,
@@ -310,7 +387,7 @@ export function computeStudentBillingInfo(
     dueDateStr,
     diffDays,
     statusKey: 'paid',
-    statusLabel: daysRemaining <= 5 ? `ជិតដល់ថ្ងៃ (សល់ ${daysRemaining} ថ្ងៃ)` : 'បានបង់រួច',
+    statusLabel: daysRemaining <= upcomingLimit ? `ជិតដល់ថ្ងៃ (សល់ ${daysRemaining} ថ្ងៃ)` : 'បានបង់រួច',
     overdueDays: 0,
     daysRemaining,
     monthsDue: 0,
