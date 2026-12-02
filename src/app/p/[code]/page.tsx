@@ -9,7 +9,6 @@ import {
   hasSavedPrintPages,
   normalizePostGoogleDocs,
   normalizePostPdfFiles,
-  resolveGoogleDocAttachmentUrls,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
@@ -238,35 +237,6 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             })}
 
             <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              {hasSavedGoogleDocs(post) && (() => {
-                const gdocs = normalizePostGoogleDocs(post.googleDocs);
-                const firstUrl = gdocs[0] ? resolveGoogleDocAttachmentUrls(gdocs[0]).openUrl || gdocs[0].url : '#';
-                return (
-                  <a
-                    href={firstUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn"
-                    style={{
-                      padding: '0.35rem 0.72rem',
-                      background: '#1a73e8',
-                      color: '#ffffff',
-                      border: 'none',
-                      borderRadius: '8px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.32rem',
-                      fontSize: '0.82rem',
-                      fontWeight: 700,
-                      textDecoration: 'none',
-                    }}
-                    title="បើកឯកសារផ្ទាល់ក្នុង Google Docs"
-                  >
-                    <AppIcon name="external-link" size={14} />
-                    <span>បើក Google Docs{gdocs.length > 1 ? ` (${gdocs.length})` : ''}</span>
-                  </a>
-                );
-              })()}
               {Boolean(
                 post.content &&
                   (String(post.content).replace(/<[^>]+>/g, '').trim() ||
