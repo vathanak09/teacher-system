@@ -214,7 +214,20 @@ export const PRINT_DOC_CONTENT_CSS = `
   height: 28px;
   accent-color: #4f46e5;
 }
+.bsis-print-doc-editor .bsis-touch-selecting,
+.bsis-print-doc-editor .bsis-touch-selecting * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
 @media (pointer: coarse), (max-width: 860px) {
+  .bsis-print-doc-editor .bsis-print-doc-content {
+    -webkit-touch-callout: none !important;
+  }
+  .bsis-print-doc-editor .bsis-print-doc-content:not([contenteditable="true"]) {
+    -webkit-user-select: none !important;
+    user-select: none !important;
+  }
   .bsis-floating-drag-pill {
     top: -26px !important;
     height: 26px !important;

@@ -474,10 +474,13 @@ export default function PrintDocEditor({
     pageId: string;
     startChar: number;
     endChar?: number;
+    skipFocus?: boolean;
   } | null>(null);
   const crossPageSelectionRef = useRef<CrossPageSelectionState | null>(null);
   const crossDragCleanupRef = useRef<(() => void) | null>(null);
   const crossAutoScrollTimerRef = useRef<number | null>(null);
+  const touchHoldActiveRef = useRef<boolean>(false);
+  const touchHoldJustEndedAtRef = useRef<number>(0);
 
   // Undo / Redo history per pageId
   const historyRef = useRef<Record<string, { stack: string[]; index: number }>>({});
@@ -595,12 +598,14 @@ export default function PrintDocEditor({
     return () => window.removeEventListener('resize', updateWidth);
   }, [pages.length, showPagesPanel, isCompactViewport, isFullScreen]);
 
-  // Close popovers when tapping/clicking outside toolbar or starter popover
+  // Close popovers when tapping/clicking outside toolbar, mobile bottom-sheet backdrop, or starter popover
   useEffect(() => {
     if (!openPopover) return;
     const handleOutside = (e: Event) => {
       const target = e.target as Node | null;
       if (!target) return;
+      const el = target as Element | null;
+      if (el?.closest?.('.bsis-mobile-popover-backdrop')) return;
       if (toolbarWrapRef.current?.contains(target)) return;
       if (starterBtnRef.current?.contains(target)) return;
       if (starterPopoverRef.current?.contains(target)) return;
@@ -610,28 +615,77 @@ export default function PrintDocEditor({
     return () => document.removeEventListener('pointerdown', handleOutside);
   }, [openPopover]);
 
+  const syncSinglePageHighlight = useCallback((range: Range | null) => {
+    if (crossPageSelectionRef.current) return;
+    if (typeof window === 'undefined' || typeof CSS === 'undefined') return;
+    const cssAny = CSS as any;
+    const HighlightCtor = (window as any).Highlight;
+    if (!cssAny?.highlights) return;
+    if (!range || range.collapsed || !HighlightCtor) {
+      try {
+        cssAny.highlights.delete('bsis-cross-sel');
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      cssAny.highlights.set('bsis-cross-sel', new HighlightCtor(range));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Continuously track text selection on mobile (Android Chrome & iOS Safari fire
   // `selectionchange` — NOT mouseup/keyup — when dragging selection handles!).
   // Never clear `lastExpandedRangeRef` here on blur/collapse so tapping any toolbar button,
-  // popover, or native <select> preserves the user's selected text.
+  // mobile bottom-sheet popover, or native <select> preserves the user's selected text.
   useEffect(() => {
     const handleSelectionChange = () => {
+      if (touchHoldActiveRef.current) return;
       const root = editorRef.current;
-      if (!root) return;
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
       const r = sel.getRangeAt(0);
-      if (!isRangeValidInRoot(root, r)) return;
-      savedRangeRef.current = r.cloneRange();
-      if (!r.collapsed && r.toString().length > 0) {
-        lastExpandedRangeRef.current = r.cloneRange();
-        const preview = r.toString().replace(/\s+/g, ' ').trim();
-        setSelectedTextPreview(preview.length > 22 ? `${preview.slice(0, 22)}…` : preview);
+      if (root && isRangeValidInRoot(root, r)) {
+        savedRangeRef.current = r.cloneRange();
+        if (!r.collapsed && r.toString().length > 0) {
+          lastExpandedRangeRef.current = r.cloneRange();
+          const preview = r.toString().replace(/\s+/g, ' ').trim();
+          setSelectedTextPreview(preview.length > 22 ? `${preview.slice(0, 22)}…` : preview);
+          if (window.innerWidth < 860) {
+            syncSinglePageHighlight(r);
+          }
+        }
+        return;
+      }
+
+      // If browser native long-press selected text inside an inactive page, promote it to active selection
+      if (!r.collapsed && r.toString().trim().length > 0) {
+        const startEl =
+          r.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (r.startContainer as HTMLElement)
+            : r.startContainer.parentElement;
+        const pageContent = startEl?.closest?.('[data-page-content-id]') as HTMLElement | null;
+        const pid = pageContent?.getAttribute('data-page-content-id');
+        if (pid && pageContent && pageContent.contains(r.endContainer)) {
+          const startChar = pointToCharOffset(pageContent, r.startContainer, r.startOffset);
+          const endChar = pointToCharOffset(pageContent, r.endContainer, r.endOffset);
+          if (endChar > startChar) {
+            pendingCaretOffsetRef.current = {
+              pageId: pid,
+              startChar,
+              endChar,
+              skipFocus: window.innerWidth < 860,
+            };
+            setActivePageId(pid);
+          }
+        }
       }
     };
     document.addEventListener('selectionchange', handleSelectionChange);
     return () => document.removeEventListener('selectionchange', handleSelectionChange);
-  }, []);
+  }, [syncSinglePageHighlight]);
 
   // Compute viewport-safe position for the Starter Templates portal popover
   useEffect(() => {
@@ -979,10 +1033,16 @@ export default function PrintDocEditor({
         window.requestAnimationFrame(() => {
           const el = editorRef.current;
           if (!el) return;
-          el.focus({ preventScroll: true });
           const r = charOffsetsToRange(el, pending.startChar, pending.endChar ?? pending.startChar);
+          if (!pending.skipFocus) {
+            el.focus({ preventScroll: true });
+          }
           if (r) {
-            restoreRange(r);
+            if (!pending.skipFocus) {
+              restoreRange(r);
+            } else {
+              syncSinglePageHighlight(r);
+            }
             rememberRange(r, r.collapsed);
           }
           syncSelectionContext();
@@ -1103,26 +1163,45 @@ export default function PrintDocEditor({
     return null;
   }, []);
 
-  const rememberRange = useCallback((range: Range | null, allowClearExpanded = false) => {
-    const root = editorRef.current;
-    if (range && isRangeValidInRoot(root, range)) {
-      savedRangeRef.current = range.cloneRange();
-      if (!range.collapsed && range.toString().length > 0) {
-        lastExpandedRangeRef.current = range.cloneRange();
-        const preview = range.toString().replace(/\s+/g, ' ').trim();
-        setSelectedTextPreview(preview.length > 22 ? `${preview.slice(0, 22)}…` : preview);
-        return;
+  const rememberRange = useCallback(
+    (range: Range | null, allowClearExpanded = false) => {
+      const root = editorRef.current;
+      if (range && isRangeValidInRoot(root, range)) {
+        savedRangeRef.current = range.cloneRange();
+        if (!range.collapsed && range.toString().length > 0) {
+          lastExpandedRangeRef.current = range.cloneRange();
+          const preview = range.toString().replace(/\s+/g, ' ').trim();
+          setSelectedTextPreview(preview.length > 22 ? `${preview.slice(0, 22)}…` : preview);
+          if (typeof window !== 'undefined' && window.innerWidth < 860 && !crossPageSelectionRef.current) {
+            syncSinglePageHighlight(range);
+            if (document.activeElement !== root) {
+              try {
+                window.getSelection()?.removeAllRanges();
+              } catch {
+                // ignore
+              }
+            }
+          }
+          return;
+        }
       }
-    }
-    if (allowClearExpanded) {
-      lastExpandedRangeRef.current = null;
-      setSelectedTextPreview('');
-    }
-  }, []);
+      if (allowClearExpanded) {
+        lastExpandedRangeRef.current = null;
+        setSelectedTextPreview('');
+        if (!crossPageSelectionRef.current) {
+          syncSinglePageHighlight(null);
+        }
+      }
+    },
+    [syncSinglePageHighlight]
+  );
 
   const clearRememberedSelection = useCallback(() => {
     lastExpandedRangeRef.current = null;
     setSelectedTextPreview('');
+    if (!crossPageSelectionRef.current) {
+      syncSinglePageHighlight(null);
+    }
     const sel = typeof window !== 'undefined' ? window.getSelection() : null;
     if (sel) {
       try {
@@ -1131,7 +1210,7 @@ export default function PrintDocEditor({
         // ignore
       }
     }
-  }, []);
+  }, [syncSinglePageHighlight]);
 
   const findPageContentElement = useCallback((pageId: string): HTMLElement | null => {
     const wrap = canvasWrapRef.current;
@@ -1890,6 +1969,345 @@ export default function PrintDocEditor({
     ]
   );
 
+  // Touch Hold-Drag Selection Engine (Mobile / Tablet):
+  // - Quick swipe (>9px before 220ms) scrolls natively at 60fps
+  // - Short tap (<220ms) places normal typing caret & opens keyboard
+  // - Holding ~220ms without moving enters Hold-Drag Selection mode: blocks OS native Copy/Share popup,
+  //   locks scroll with non-passive touchmove.preventDefault(), highlights held word -> extends smoothly
+  //   within the same page OR across multiple pages + edge auto-scroll, keeping formatting 100% active!
+  useEffect(() => {
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return;
+
+    let timer: number | null = null;
+    let autoScrollTimer: number | null = null;
+    let tracking = false;
+    let movedBeforeHold = false;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let anchorPageId = '';
+    let anchorWordStart = 0;
+    let anchorWordEnd = 0;
+
+    const expandCharOffsetToWord = (container: HTMLElement, off: number) => {
+      const r = charOffsetsToRange(container, off, off);
+      if (r && r.startContainer.nodeType === Node.TEXT_NODE) {
+        const tn = r.startContainer as Text;
+        const txt = tn.data || '';
+        const isBoundary = (ch: string) => /[\s\u200B.,;:!?()[\]{}"'«»។៖/]/.test(ch);
+        let s = Math.min(r.startOffset, txt.length);
+        let e = s;
+        while (s > 0 && !isBoundary(txt[s - 1])) s -= 1;
+        while (e < txt.length && !isBoundary(txt[e])) e += 1;
+        if (e > s) {
+          return {
+            wordStart: pointToCharOffset(container, tn, s),
+            wordEnd: pointToCharOffset(container, tn, e),
+          };
+        }
+      }
+      return { wordStart: off, wordEnd: off };
+    };
+
+    const resolveTouchPoint = (cx: number, cy: number): CrossPagePoint | null => {
+      const currPages = pagesRef.current;
+      if (currPages.length === 0) return null;
+      const aIdx = currPages.findIndex((p) => p.id === anchorPageId);
+      const cards = currPages.map((pg, idx) => {
+        const card = wrap.querySelector<HTMLElement>(`[data-print-drop-page-id="${pg.id}"]`);
+        return { pg, idx, rect: card ? card.getBoundingClientRect() : null };
+      });
+      for (const item of cards) {
+        if (item.rect && cy >= item.rect.top && cy <= item.rect.bottom) {
+          const contentEl = findPageContentElement(item.pg.id);
+          const off = contentEl ? (getCaretOffsetFromClientPoint(contentEl, cx, cy) ?? 0) : 0;
+          return { pageId: item.pg.id, charOffset: off };
+        }
+      }
+      const validCards = cards.filter((c) => c.rect !== null) as {
+        pg: LessonPrintPage;
+        idx: number;
+        rect: DOMRect;
+      }[];
+      if (validCards.length === 0) return null;
+      if (cy < validCards[0].rect.top) {
+        return { pageId: validCards[0].pg.id, charOffset: 0 };
+      }
+      const lastCard = validCards[validCards.length - 1];
+      if (cy > lastCard.rect.bottom) {
+        const lastEl = findPageContentElement(lastCard.pg.id);
+        return {
+          pageId: lastCard.pg.id,
+          charOffset: lastEl ? getContainerTextLength(lastEl) : 0,
+        };
+      }
+      for (let i = 0; i < validCards.length - 1; i++) {
+        const curr = validCards[i];
+        const next = validCards[i + 1];
+        if (cy > curr.rect.bottom && cy < next.rect.top) {
+          if (aIdx <= curr.idx) {
+            const el = findPageContentElement(curr.pg.id);
+            return { pageId: curr.pg.id, charOffset: el ? getContainerTextLength(el) : 0 };
+          }
+          return { pageId: next.pg.id, charOffset: 0 };
+        }
+      }
+      return null;
+    };
+
+    const applyHoldSelectionAtPoint = (cx: number, cy: number) => {
+      const pt = resolveTouchPoint(cx, cy);
+      if (!pt) return;
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // ignore
+      }
+      const currPages = pagesRef.current;
+      const aIdx = currPages.findIndex((p) => p.id === anchorPageId);
+      const pIdx = currPages.findIndex((p) => p.id === pt.pageId);
+      if (aIdx === -1 || pIdx === -1) return;
+
+      if (pIdx !== aIdx) {
+        const effAnchorOffset = pIdx > aIdx ? anchorWordStart : anchorWordEnd;
+        const nextCross = buildCrossPageSelection(
+          { pageId: anchorPageId, charOffset: effAnchorOffset },
+          pt
+        );
+        if (nextCross) {
+          crossPageSelectionRef.current = nextCross;
+          setCrossPageSelection(nextCross);
+        }
+        return;
+      }
+
+      if (crossPageSelectionRef.current) {
+        crossPageSelectionRef.current = null;
+        setCrossPageSelection(null);
+      }
+
+      const contentEl = findPageContentElement(anchorPageId);
+      if (!contentEl) return;
+      const minOff = Math.min(anchorWordStart, pt.charOffset);
+      const maxOff = Math.max(anchorWordEnd, pt.charOffset);
+      const r = charOffsetsToRange(contentEl, minOff, maxOff);
+      if (r && !r.collapsed) {
+        syncSinglePageHighlight(r);
+      }
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollTimer !== null) {
+        window.clearInterval(autoScrollTimer);
+        autoScrollTimer = null;
+      }
+    };
+
+    const startAutoScroll = () => {
+      if (autoScrollTimer !== null) return;
+      autoScrollTimer = window.setInterval(() => {
+        if (!touchHoldActiveRef.current) {
+          stopAutoScroll();
+          return;
+        }
+        const wrapRect = wrap.getBoundingClientRect();
+        let delta = 0;
+        if (lastY < wrapRect.top + 56) {
+          delta = -Math.min(28, Math.max(8, Math.round((wrapRect.top + 56 - lastY) * 0.5)));
+        } else if (lastY > wrapRect.bottom - 56) {
+          delta = Math.min(28, Math.max(8, Math.round((lastY - (wrapRect.bottom - 56)) * 0.5)));
+        }
+        if (delta !== 0) {
+          wrap.scrollTop += delta;
+          applyHoldSelectionAtPoint(lastX, lastY);
+        }
+      }, 45);
+    };
+
+    const stopHoldSession = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      stopAutoScroll();
+      wrap.classList.remove('bsis-touch-selecting');
+      tracking = false;
+      touchHoldActiveRef.current = false;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || isDraggingFloating) {
+        stopHoldSession();
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl?.closest('[data-floating-box], [data-floating-element-id]') ||
+        targetEl?.closest('button, input, select, textarea, a') ||
+        targetEl?.tagName === 'IMG'
+      ) {
+        return;
+      }
+      const dropCard = targetEl?.closest<HTMLElement>('[data-print-drop-page-id]');
+      if (!dropCard) return;
+      const startPageId = dropCard.getAttribute('data-print-drop-page-id');
+      if (!startPageId) return;
+      const startContentEl = findPageContentElement(startPageId);
+      if (!startContentEl) return;
+
+      const touch = e.touches[0];
+      tracking = true;
+      movedBeforeHold = false;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+      anchorPageId = startPageId;
+
+      const hitOffset =
+        getCaretOffsetFromClientPoint(startContentEl, touch.clientX, touch.clientY) ?? 0;
+      const { wordStart, wordEnd } = expandCharOffsetToWord(startContentEl, hitOffset);
+      anchorWordStart = wordStart;
+      anchorWordEnd = wordEnd;
+
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!tracking || movedBeforeHold) return;
+        touchHoldActiveRef.current = true;
+        wrap.classList.add('bsis-touch-selecting');
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(15);
+          }
+          window.getSelection()?.removeAllRanges();
+        } catch {
+          // ignore
+        }
+        applyHoldSelectionAtPoint(lastX, lastY);
+      }, 220);
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking) return;
+      if (e.touches.length !== 1) {
+        stopHoldSession();
+        return;
+      }
+      const touch = e.touches[0];
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+
+      if (!touchHoldActiveRef.current) {
+        if (Math.hypot(lastX - startX, lastY - startY) > 9) {
+          movedBeforeHold = true;
+          stopHoldSession();
+        }
+        return;
+      }
+
+      // Hold-drag is active: lock browser scroll & OS handle takeover, track finger seamlessly!
+      e.preventDefault();
+      const wrapRect = wrap.getBoundingClientRect();
+      if (lastY < wrapRect.top + 56 || lastY > wrapRect.bottom - 56) {
+        startAutoScroll();
+      } else {
+        stopAutoScroll();
+      }
+      applyHoldSelectionAtPoint(lastX, lastY);
+    };
+
+    const finishHoldTouch = () => {
+      const wasActive = touchHoldActiveRef.current;
+      const finalX = lastX;
+      const finalY = lastY;
+      stopHoldSession();
+      if (!wasActive) return;
+
+      touchHoldJustEndedAtRef.current = Date.now();
+      try {
+        window.getSelection()?.removeAllRanges();
+        if (document.activeElement === editorRef.current) {
+          editorRef.current?.blur();
+        }
+      } catch {
+        // ignore
+      }
+
+      if (crossPageSelectionRef.current) {
+        clearRememberedSelection();
+        return;
+      }
+
+      const finalPt = resolveTouchPoint(finalX, finalY) || {
+        pageId: anchorPageId,
+        charOffset: anchorWordEnd,
+      };
+      const minOff = Math.min(anchorWordStart, finalPt.charOffset);
+      const maxOff = Math.max(anchorWordEnd, finalPt.charOffset);
+      if (maxOff <= minOff) return;
+
+      if (anchorPageId === activePage?.id && editorRef.current) {
+        const r = charOffsetsToRange(editorRef.current, minOff, maxOff);
+        if (r && !r.collapsed) {
+          rememberRange(r, false);
+          syncSinglePageHighlight(r);
+        }
+      } else {
+        pendingCaretOffsetRef.current = {
+          pageId: anchorPageId,
+          startChar: minOff,
+          endChar: maxOff,
+          skipFocus: true,
+        };
+        setSelectedFloatingId(null);
+        setActivePageId(anchorPageId);
+      }
+    };
+
+    const onContextMenu = (e: Event) => {
+      if (
+        touchHoldActiveRef.current ||
+        Date.now() - touchHoldJustEndedAtRef.current < 800 ||
+        window.innerWidth < 860
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    const onSelectStart = (e: Event) => {
+      if (touchHoldActiveRef.current || Date.now() - touchHoldJustEndedAtRef.current < 400) {
+        e.preventDefault();
+      }
+    };
+
+    wrap.addEventListener('touchstart', onTouchStart, { passive: true });
+    wrap.addEventListener('touchmove', onTouchMove, { passive: false });
+    wrap.addEventListener('touchend', finishHoldTouch, { passive: true });
+    wrap.addEventListener('touchcancel', finishHoldTouch, { passive: true });
+    wrap.addEventListener('contextmenu', onContextMenu, { capture: true });
+    wrap.addEventListener('selectstart', onSelectStart, { capture: true });
+
+    return () => {
+      stopHoldSession();
+      wrap.removeEventListener('touchstart', onTouchStart);
+      wrap.removeEventListener('touchmove', onTouchMove);
+      wrap.removeEventListener('touchend', finishHoldTouch);
+      wrap.removeEventListener('touchcancel', finishHoldTouch);
+      wrap.removeEventListener('contextmenu', onContextMenu, { capture: true });
+      wrap.removeEventListener('selectstart', onSelectStart, { capture: true });
+    };
+  }, [
+    activePage?.id,
+    buildCrossPageSelection,
+    clearRememberedSelection,
+    findPageContentElement,
+    isDraggingFloating,
+    rememberRange,
+    syncSinglePageHighlight,
+  ]);
+
   const syncSelectionContext = useCallback(() => {
     const root = editorRef.current;
     if (!root) return;
@@ -1949,6 +2367,10 @@ export default function PrintDocEditor({
 
   const handleEditorClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      // Ignore synthetic click emitted immediately after finishing a mobile hold-drag selection
+      if (Date.now() - touchHoldJustEndedAtRef.current < 450) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && target.tagName === 'IMG') {
         clearVisualEditorMarkers();
@@ -7178,8 +7600,8 @@ export default function PrintDocEditor({
         </div>
       )}
 
-      {/* ACTIVE CROSS-PAGE MOBILE QUICK ACTION STRIP */}
-      {isCompactViewport && crossPageSelection && (
+      {/* ACTIVE SELECTION MOBILE QUICK FORMATTING & CLIPBOARD STRIP (Works for Single-Page Hold-Drag AND Multi-Page Selection!) */}
+      {isCompactViewport && (crossPageSelection || selectedTextPreview) && (
         <div
           className="bsis-touch-ribbon"
           style={{
@@ -7196,7 +7618,9 @@ export default function PrintDocEditor({
           }}
         >
           <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
-            ទំព័រ {crossPageSelection.startPageNumber}→{crossPageSelection.endPageNumber}:
+            {crossPageSelection
+              ? `ទំព័រ ${crossPageSelection.startPageNumber}→${crossPageSelection.endPageNumber}:`
+              : `«${selectedTextPreview}»`}
           </span>
           <button
             type="button"
@@ -7204,6 +7628,20 @@ export default function PrintDocEditor({
             style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd', fontWeight: 900 }}
           >
             B
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleInlineFormat('italic')}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd', fontStyle: 'italic', fontFamily: 'Georgia, serif' }}
+          >
+            I
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleInlineFormat('underline')}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd', textDecoration: 'underline' }}
+          >
+            U
           </button>
           <button
             type="button"
@@ -7236,6 +7674,13 @@ export default function PrintDocEditor({
           </button>
           <button
             type="button"
+            onClick={() => setOpenPopover('highlight')}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
+          >
+            Highlight
+          </button>
+          <button
+            type="button"
             onClick={() => setOpenPopover('lineSpacing')}
             style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
           >
@@ -7243,21 +7688,61 @@ export default function PrintDocEditor({
           </button>
           <button
             type="button"
-            onClick={handleCopyCrossPageSelection}
+            onClick={async () => {
+              if (crossPageSelection) {
+                await handleCopyCrossPageSelection();
+                return;
+              }
+              const r = getPreferredSavedRange();
+              if (!r || r.collapsed) return;
+              const txt = r.toString();
+              const wrap = document.createElement('div');
+              wrap.appendChild(r.cloneContents());
+              try {
+                const ClipboardItemCtor = (window as any).ClipboardItem;
+                if (navigator.clipboard?.write && ClipboardItemCtor && wrap.innerHTML) {
+                  await navigator.clipboard.write([
+                    new ClipboardItemCtor({
+                      'text/html': new Blob([wrap.innerHTML], { type: 'text/html' }),
+                      'text/plain': new Blob([txt], { type: 'text/plain' }),
+                    }),
+                  ]);
+                } else {
+                  await navigator.clipboard?.writeText(txt);
+                }
+                showQuickToast('បានចម្លងអត្ថបទដែលបានជ្រើស!');
+              } catch {
+                await navigator.clipboard?.writeText(txt).catch(() => {});
+                showQuickToast('បានចម្លងអត្ថបទដែលបានជ្រើស!');
+              }
+            }}
             style={{ ...btnBase, background: '#dbeafe', border: '1px solid #3b82f6', color: '#1d4ed8' }}
           >
             ចម្លង
           </button>
           <button
             type="button"
-            onClick={() => handleDeleteCrossPageSelection(false)}
+            onClick={() => {
+              if (crossPageSelection) {
+                handleDeleteCrossPageSelection(false);
+                return;
+              }
+              const r = getPreferredSavedRange();
+              if (!r || r.collapsed) return;
+              r.deleteContents();
+              commitEditorHtml(true);
+              clearRememberedSelection();
+            }}
             style={{ ...btnBase, background: '#fee2e2', border: '1px solid #fca5a5', color: '#dc2626' }}
           >
             លុប
           </button>
           <button
             type="button"
-            onClick={clearCrossPageSelection}
+            onClick={() => {
+              clearCrossPageSelection();
+              clearRememberedSelection();
+            }}
             style={{ ...btnBase, background: '#fff', border: '1px solid #cbd5e1' }}
           >
             បិទ ✕
