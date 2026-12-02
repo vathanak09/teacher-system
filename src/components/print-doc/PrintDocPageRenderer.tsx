@@ -181,6 +181,65 @@ export const PRINT_DOC_CONTENT_CSS = `
 .bsis-print-doc-content[data-page-columns="3"] > :first-child {
   margin-top: 0;
 }
+.bsis-print-doc-editor .bsis-touch-ribbon::-webkit-scrollbar {
+  display: none;
+}
+.bsis-print-doc-editor.bsis-compact-ui .bsis-touch-ribbon > * {
+  flex-shrink: 0;
+}
+.bsis-print-doc-editor.bsis-compact-ui button,
+.bsis-print-doc-editor.bsis-compact-ui select {
+  min-height: 34px;
+  touch-action: manipulation;
+}
+.bsis-print-doc-editor.bsis-compact-ui select {
+  font-size: 15px !important;
+}
+.bsis-mobile-popover-sheet button {
+  min-height: 36px;
+  touch-action: manipulation;
+}
+.bsis-mobile-popover-sheet input[type="text"],
+.bsis-mobile-popover-sheet input[type="number"],
+.bsis-mobile-popover-sheet input[type="url"],
+.bsis-mobile-popover-sheet select {
+  font-size: 16px !important;
+  min-height: 36px;
+}
+.bsis-mobile-popover-sheet input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+.bsis-mobile-popover-sheet input[type="range"] {
+  height: 28px;
+  accent-color: #4f46e5;
+}
+@media (pointer: coarse), (max-width: 860px) {
+  .bsis-floating-drag-pill {
+    top: -26px !important;
+    height: 26px !important;
+    padding: 0 10px !important;
+    font-size: 11px !important;
+    border-radius: 7px 7px 0 0 !important;
+  }
+  .bsis-floating-resize-handle {
+    right: -12px !important;
+    bottom: -12px !important;
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 6px !important;
+  }
+  .bsis-floating-inspector-bar button,
+  .bsis-floating-inspector-bar select {
+    min-height: 32px !important;
+    font-size: 0.78rem !important;
+  }
+  .bsis-floating-inspector-bar input[type="number"],
+  .bsis-floating-inspector-bar input[type="text"] {
+    min-height: 32px !important;
+    font-size: 15px !important;
+  }
+}
 `;
 
 export function getPageInnerBorderProps(page: LessonPrintPage): {

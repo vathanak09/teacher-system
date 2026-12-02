@@ -233,6 +233,109 @@ const popoverStyle: React.CSSProperties = {
   color: '#0f172a',
 };
 
+function ResponsivePopoverPanel({
+  open,
+  isMobile,
+  onClose,
+  desktopStyle,
+  panelRef,
+  children,
+}: {
+  open: boolean;
+  isMobile: boolean;
+  onClose: () => void;
+  desktopStyle?: React.CSSProperties;
+  panelRef?: React.Ref<HTMLDivElement>;
+  children: React.ReactNode;
+}) {
+  if (!open) return null;
+  if (!isMobile) {
+    return (
+      <div ref={panelRef} style={{ ...popoverStyle, ...desktopStyle }}>
+        {children}
+      </div>
+    );
+  }
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div
+      className="bsis-mobile-popover-backdrop"
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 10045,
+        background: 'rgba(15, 23, 42, 0.42)',
+        backdropFilter: 'blur(2px)',
+        display: 'flex',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        padding: '0.5rem',
+      }}
+    >
+      <div
+        ref={panelRef}
+        className="bsis-mobile-popover-sheet"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: '540px',
+          maxHeight: '78dvh',
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          background: '#ffffff',
+          color: '#0f172a',
+          borderRadius: '18px 18px 14px 14px',
+          border: '1px solid #cbd5e1',
+          boxShadow: '0 -12px 40px rgba(15, 23, 42, 0.28)',
+          padding: '0.55rem 0.9rem calc(1rem + env(safe-area-inset-bottom, 0px))',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: '0.5rem',
+            paddingBottom: '0.35rem',
+            borderBottom: '1px solid #f1f5f9',
+          }}
+        >
+          <span
+            style={{
+              width: '38px',
+              height: '4px',
+              borderRadius: '999px',
+              background: '#cbd5e1',
+              marginLeft: 'calc(50% - 19px)',
+            }}
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              border: '1px solid #e2e8f0',
+              background: '#f8fafc',
+              color: '#475569',
+              borderRadius: '999px',
+              padding: '0.2rem 0.6rem',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              minHeight: '30px',
+            }}
+          >
+            បិទ ✕
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function stripEditorMarkers(rawHtml: string): string {
   return rawHtml
     .replace(/\sdata-selected-img="true"/g, '')
@@ -334,6 +437,7 @@ export default function PrintDocEditor({
   const [autoFlowToast, setAutoFlowToast] = useState<string | null>(null);
   const [selectedTextPreview, setSelectedTextPreview] = useState<string>('');
   const [crossPageSelection, setCrossPageSelection] = useState<CrossPageSelectionState | null>(null);
+  const [touchCrossAnchor, setTouchCrossAnchor] = useState<CrossPagePoint | null>(null);
 
   // Full-screen edit mode, cross-page floating drag/copy-paste, and MS Word Format Brush
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
@@ -1085,6 +1189,7 @@ export default function PrintDocEditor({
   const clearCrossPageSelection = useCallback(() => {
     crossPageSelectionRef.current = null;
     setCrossPageSelection(null);
+    setTouchCrossAnchor(null);
     syncCrossPageCssHighlight(null);
   }, [syncCrossPageCssHighlight]);
 
@@ -1140,6 +1245,74 @@ export default function PrintDocEditor({
       };
     },
     [findPageContentElement]
+  );
+
+  const handleStartTouchCrossSelect = useCallback(() => {
+    if (touchCrossAnchor) {
+      setTouchCrossAnchor(null);
+      return;
+    }
+    if (!activePage || !editorRef.current) return;
+    const activeRange = getActiveRange(editorRef.current, savedRangeRef.current);
+    const startOff = activeRange
+      ? pointToCharOffset(
+          editorRef.current,
+          activeRange.startContainer,
+          activeRange.startOffset
+        )
+      : 0;
+    setTouchCrossAnchor({ pageId: activePage.id, charOffset: startOff });
+    showQuickToast('សូមអូសទៅទំព័រផ្សេង រួចចុចប៉ះលើពាក្យចុងក្រោយដើម្បី Select ឆ្លងទំព័រ!');
+  }, [activePage, showQuickToast, touchCrossAnchor]);
+
+  const handleQuickSelectToAdjacentPage = useCallback(
+    (direction: 'next' | 'prev' = 'next') => {
+      const currPages = pagesRef.current;
+      const baseAnchor: CrossPagePoint | null =
+        touchCrossAnchor ||
+        (activePage
+          ? {
+              pageId: activePage.id,
+              charOffset:
+                editorRef.current && getActiveRange(editorRef.current, savedRangeRef.current)
+                  ? pointToCharOffset(
+                      editorRef.current,
+                      getActiveRange(editorRef.current, savedRangeRef.current)!.startContainer,
+                      getActiveRange(editorRef.current, savedRangeRef.current)!.startOffset
+                    )
+                  : 0,
+            }
+          : null);
+      if (!baseAnchor) return;
+      const baseIdx = currPages.findIndex((p) => p.id === baseAnchor.pageId);
+      if (baseIdx === -1) return;
+      const targetIdx =
+        direction === 'next'
+          ? Math.min(currPages.length - 1, baseIdx + 1)
+          : Math.max(0, baseIdx - 1);
+      if (targetIdx === baseIdx) return;
+      const targetPg = currPages[targetIdx];
+      const targetEl = findPageContentElement(targetPg.id);
+      const focusOff =
+        direction === 'next' ? (targetEl ? getContainerTextLength(targetEl) : 0) : 0;
+      const nextCross = buildCrossPageSelection(baseAnchor, {
+        pageId: targetPg.id,
+        charOffset: focusOff,
+      });
+      if (nextCross) {
+        crossPageSelectionRef.current = nextCross;
+        setCrossPageSelection(nextCross);
+        setTouchCrossAnchor(null);
+        clearRememberedSelection();
+      }
+    },
+    [
+      activePage,
+      buildCrossPageSelection,
+      clearRememberedSelection,
+      findPageContentElement,
+      touchCrossAnchor,
+    ]
   );
 
   // Re-apply CSS custom highlights after page edits/renders and cleanup on unmount
@@ -1373,9 +1546,12 @@ export default function PrintDocEditor({
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 || isDraggingFloating) return;
+      if (openPopover && !isCompactViewport) {
+        setOpenPopover(null);
+      }
       const targetEl = e.target as HTMLElement | null;
       if (
-        targetEl?.closest('[data-floating-element-id]') ||
+        targetEl?.closest('[data-floating-box], [data-floating-element-id]') ||
         targetEl?.closest('button, input, select, textarea, a') ||
         targetEl?.tagName === 'IMG'
       ) {
@@ -1392,6 +1568,68 @@ export default function PrintDocEditor({
       if (!startPageId) return;
       const startContentEl = findPageContentElement(startPageId);
       if (!startContentEl) return;
+
+      // Touch screens: NEVER intercept touch-move swipes so native vertical scrolling & OS text handles stay buttery smooth.
+      // Only activate inactive pages (or complete touchCrossAnchor selection) on a clean deliberate tap!
+      if (e.pointerType === 'touch') {
+        const touchStartX = e.clientX;
+        const touchStartY = e.clientY;
+        const touchStartAt = Date.now();
+        const isInactiveTouchStart = startPageId !== activePage?.id;
+        const pickingEnd = Boolean(touchCrossAnchor);
+
+        const onTouchUp = (ev: PointerEvent) => {
+          window.removeEventListener('pointerup', onTouchUp);
+          window.removeEventListener('pointercancel', onTouchCancel);
+          const dist = Math.hypot(ev.clientX - touchStartX, ev.clientY - touchStartY);
+          const elapsed = Date.now() - touchStartAt;
+          if (dist >= 12 || elapsed >= 450) return; // User scrolled or long-pressed natively
+
+          const tappedOff =
+            getCaretOffsetFromClientPoint(startContentEl, ev.clientX, ev.clientY) ?? 0;
+
+          if (pickingEnd && touchCrossAnchor) {
+            if (startPageId === touchCrossAnchor.pageId) {
+              showQuickToast('សូមប៉ះលើទំព័រផ្សេងដើម្បីជ្រើសឆ្លងទំព័រ (ឬចុច "+ ទំព័របន្ទាប់")!', 2600);
+              return;
+            }
+            const nextCross = buildCrossPageSelection(touchCrossAnchor, {
+              pageId: startPageId,
+              charOffset: tappedOff,
+            });
+            if (nextCross) {
+              crossPageSelectionRef.current = nextCross;
+              setCrossPageSelection(nextCross);
+              setTouchCrossAnchor(null);
+              clearRememberedSelection();
+            }
+            return;
+          }
+
+          if (crossPageSelectionRef.current) {
+            clearCrossPageSelection();
+          }
+
+          if (isInactiveTouchStart) {
+            pendingCaretOffsetRef.current = {
+              pageId: startPageId,
+              startChar: tappedOff,
+              endChar: tappedOff,
+            };
+            setSelectedFloatingId(null);
+            setActivePageId(startPageId);
+          }
+        };
+
+        const onTouchCancel = () => {
+          window.removeEventListener('pointerup', onTouchUp);
+          window.removeEventListener('pointercancel', onTouchCancel);
+        };
+
+        window.addEventListener('pointerup', onTouchUp);
+        window.addEventListener('pointercancel', onTouchCancel);
+        return;
+      }
 
       const startOffset =
         getCaretOffsetFromClientPoint(startContentEl, e.clientX, e.clientY) ?? 0;
@@ -1643,8 +1881,12 @@ export default function PrintDocEditor({
       clearCrossPageSelection,
       clearRememberedSelection,
       findPageContentElement,
+      isCompactViewport,
       isDraggingFloating,
+      openPopover,
+      showQuickToast,
       syncCrossPageCssHighlight,
+      touchCrossAnchor,
     ]
   );
 
@@ -3394,7 +3636,7 @@ export default function PrintDocEditor({
 
   const editorShell = (
     <div
-      className="bsis-print-doc-editor"
+      className={`bsis-print-doc-editor ${isCompactViewport ? 'bsis-compact-ui' : ''}`.trim()}
       style={
         isFullScreen
           ? {
@@ -3419,8 +3661,8 @@ export default function PrintDocEditor({
               overflow: 'visible',
               background: '#f8fafc',
               color: '#0f172a',
-              height: isCompactViewport ? 'calc(100dvh - 84px)' : 'calc(100dvh - 96px)',
-              minHeight: '500px',
+              height: isCompactViewport ? 'calc(100dvh - 74px)' : 'calc(100dvh - 96px)',
+              minHeight: isCompactViewport ? '420px' : '500px',
             }
       }
     >
@@ -3467,11 +3709,15 @@ export default function PrintDocEditor({
       >
         {/* COMPACT PANEL TOGGLE STRIP (Hide/Show any option row to maximize mobile screen) */}
         <div
+          className={isCompactViewport ? 'bsis-touch-ribbon' : undefined}
           style={{
             display: 'flex',
-            flexWrap: 'wrap',
+            flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
             alignItems: 'center',
             gap: '0.3rem',
+            overflowX: isCompactViewport ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
+            scrollbarWidth: 'none',
             paddingBottom: showTextRow || showFormatRow || showPageSetupRow ? '0.32rem' : 0,
             borderBottom: showTextRow || showFormatRow || showPageSetupRow ? '1px solid #e2e8f0' : 'none',
           }}
@@ -3604,6 +3850,26 @@ export default function PrintDocEditor({
             </span>
           </button>
 
+          {pages.length > 1 && !crossPageSelection && (
+            <button
+              type="button"
+              onClick={handleStartTouchCrossSelect}
+              style={
+                touchCrossAnchor
+                  ? {
+                      ...btnActive,
+                      background: '#dbeafe',
+                      border: '1px solid #2563eb',
+                      color: '#1d4ed8',
+                    }
+                  : { ...btnBase, background: '#ffffff', border: '1px solid #cbd5e1' }
+              }
+              title="ជ្រើសអត្ថបទឆ្លងទំព័រងាយស្រួលលើទូរស័ព្ទ (Touch)"
+            >
+              <span>{touchCrossAnchor ? 'កំពុងរង់ចាំប៉ះចុង...' : 'ឆ្លងទំព័រ'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowTextRow((v) => !v)}
@@ -3663,17 +3929,18 @@ export default function PrintDocEditor({
               <AppIcon name="chevron-down" size={12} />
             </button>
 
-            {openPopover === 'stylePresets' && (
-              <div
-                style={{
-                  ...popoverStyle,
-                  minWidth: '330px',
-                  width: 'min(370px, calc(100vw - 24px))',
-                  maxHeight: '76vh',
-                  overflowY: 'auto',
-                  background: '#ffffff',
-                }}
-              >
+            <ResponsivePopoverPanel
+              open={openPopover === 'stylePresets'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{
+                minWidth: '330px',
+                width: 'min(370px, calc(100vw - 24px))',
+                maxHeight: '76vh',
+                overflowY: 'auto',
+                background: '#ffffff',
+              }}
+            >
                 <div
                   style={{
                     display: 'flex',
@@ -3985,12 +4252,11 @@ export default function PrintDocEditor({
                     })}
                   </div>
                 )}
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Right side quick actions: Paste Copied Element, Full-Screen, Print Preview & Quick Save */}
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+          <div style={{ marginLeft: isCompactViewport ? 0 : 'auto', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: isCompactViewport ? 'nowrap' : 'wrap', flexShrink: 0 }}>
             {copiedFloatingElement && (
               <div
                 style={{
@@ -4128,7 +4394,18 @@ export default function PrintDocEditor({
 
         {/* ROW 1: History, Headings, Font, Font Size, Inline Formatting, Colors */}
         {showTextRow && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.2rem' }}>
+        <div
+          className={isCompactViewport ? 'bsis-touch-ribbon' : undefined}
+          style={{
+            display: 'flex',
+            flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
+            alignItems: 'center',
+            gap: isCompactViewport ? '0.28rem' : '0.2rem',
+            overflowX: isCompactViewport ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
+            scrollbarWidth: 'none',
+          }}
+        >
           {/* Undo / Redo */}
           <button
             type="button"
@@ -4387,8 +4664,12 @@ export default function PrintDocEditor({
               +
             </button>
 
-            {openPopover === 'fontSize' && (
-              <div style={{ ...popoverStyle, minWidth: '170px', maxHeight: '260px', overflowY: 'auto' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'fontSize'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '170px', maxHeight: '260px', overflowY: 'auto' }}
+            >
                 <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '0.35rem' }}>
                   ទំហំអក្សរ (pt)
                 </div>
@@ -4441,8 +4722,7 @@ export default function PrintDocEditor({
                 >
                   កំណត់ {activeFontSizePt}pt ជាទំហំដើមទំព័រ
                 </button>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           <div style={sepStyle} />
@@ -4471,12 +4751,15 @@ export default function PrintDocEditor({
                 <span style={{ width: '14px', height: '3px', background: activeTextColor, borderRadius: '2px', marginTop: '1px' }} />
               </span>
             </button>
-            {openPopover === 'textColor' && (
-              <div style={popoverStyle}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'textColor'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+            >
                 <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.4rem', color: '#334155' }}>
                   ពណ៌អក្សរ (Text Color)
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '0.3rem', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '0.35rem', marginBottom: '0.5rem' }}>
                   {DOC_TEXT_COLORS.map((hex) => (
                     <button
                       key={hex}
@@ -4493,9 +4776,9 @@ export default function PrintDocEditor({
                         );
                       }}
                       style={{
-                        width: '26px',
-                        height: '22px',
-                        borderRadius: '4px',
+                        width: isCompactViewport ? '100%' : '26px',
+                        height: isCompactViewport ? '34px' : '22px',
+                        borderRadius: '5px',
                         border: hex === '#ffffff' ? '1px solid #cbd5e1' : '1px solid rgba(0,0,0,0.12)',
                         background: hex,
                         cursor: 'pointer',
@@ -4520,11 +4803,10 @@ export default function PrintDocEditor({
                         whole ? { textColor: val } : undefined
                       );
                     }}
-                    style={{ width: '32px', height: '24px', border: 'none', cursor: 'pointer' }}
+                    style={{ width: '36px', height: '28px', border: 'none', cursor: 'pointer' }}
                   />
                 </label>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Highlight Color Popover */}
@@ -4544,12 +4826,15 @@ export default function PrintDocEditor({
                 <span style={{ width: '14px', height: '3px', background: activeHighlightColor === 'transparent' ? '#cbd5e1' : activeHighlightColor, borderRadius: '2px', marginTop: '1px' }} />
               </span>
             </button>
-            {openPopover === 'highlight' && (
-              <div style={popoverStyle}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'highlight'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+            >
                 <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.4rem', color: '#334155' }}>
                   ពណ៌ Highlight (ផ្ទៃក្រោយអក្សរ)
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '0.3rem', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '0.35rem', marginBottom: '0.5rem' }}>
                   {DOC_HIGHLIGHT_COLORS.map((hex) => (
                     <button
                       key={hex}
@@ -4560,9 +4845,9 @@ export default function PrintDocEditor({
                         handleApplyInlineStyle({ backgroundColor: hex }, true);
                       }}
                       style={{
-                        width: '26px',
-                        height: '22px',
-                        borderRadius: '4px',
+                        width: isCompactViewport ? '100%' : '26px',
+                        height: isCompactViewport ? '34px' : '22px',
+                        borderRadius: '5px',
                         border: '1px solid #cbd5e1',
                         background:
                           hex === 'transparent'
@@ -4583,11 +4868,10 @@ export default function PrintDocEditor({
                       setActiveHighlightColor(e.target.value);
                       handleApplyInlineStyle({ backgroundColor: e.target.value }, false);
                     }}
-                    style={{ width: '32px', height: '24px', border: 'none', cursor: 'pointer' }}
+                    style={{ width: '36px', height: '28px', border: 'none', cursor: 'pointer' }}
                   />
                 </label>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Clear Formatting */}
@@ -4605,7 +4889,20 @@ export default function PrintDocEditor({
 
         {/* ROW 2: Alignment, Line Spacing, Letter Spacing, Lists, Columns, Table, Image, Insert */}
         {showFormatRow && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.2rem', borderTop: showTextRow ? '1px solid #e2e8f0' : 'none', paddingTop: showTextRow ? '0.35rem' : 0 }}>
+        <div
+          className={isCompactViewport ? 'bsis-touch-ribbon' : undefined}
+          style={{
+            display: 'flex',
+            flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
+            alignItems: 'center',
+            gap: isCompactViewport ? '0.28rem' : '0.2rem',
+            overflowX: isCompactViewport ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
+            scrollbarWidth: 'none',
+            borderTop: showTextRow ? '1px solid #e2e8f0' : 'none',
+            paddingTop: showTextRow ? '0.35rem' : 0,
+          }}
+        >
           {/* Alignment */}
           <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handleApplyAlignment('left')} style={btnBase} title="តម្រឹមឆ្វេង">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="15" y2="12" /><line x1="3" y1="18" x2="18" y2="18" /></svg>
@@ -4639,8 +4936,12 @@ export default function PrintDocEditor({
               </svg>
               <span>បន្ទាត់ {activeLineHeight}</span>
             </button>
-            {openPopover === 'lineSpacing' && (
-              <div style={{ ...popoverStyle, minWidth: '250px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'lineSpacing'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '250px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.45rem' }}>
                   គម្លាតបន្ទាត់ (Line Height)
                 </div>
@@ -4732,8 +5033,7 @@ export default function PrintDocEditor({
                 >
                   អនុវត្តគម្លាតបន្ទាត់ {activeLineHeight} លើទំព័រទាំងមូល
                 </button>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Letter Spacing Popover */}
@@ -4748,8 +5048,12 @@ export default function PrintDocEditor({
               <span style={{ letterSpacing: '1.5px', fontWeight: 800 }}>AV</span>
               <span>{activeLetterSpacingPx}px</span>
             </button>
-            {openPopover === 'letterSpacing' && (
-              <div style={{ ...popoverStyle, minWidth: '245px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'letterSpacing'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '245px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.45rem' }}>
                   គម្លាតអក្សរ (Letter Spacing)
                 </div>
@@ -4841,8 +5145,7 @@ export default function PrintDocEditor({
                 >
                   អនុវត្តគម្លាតអក្សរ {activeLetterSpacingPx}px លើទំព័រទាំងមូល
                 </button>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           <div style={sepStyle} />
@@ -4898,8 +5201,12 @@ export default function PrintDocEditor({
               </svg>
               <span>តារាង</span>
             </button>
-            {openPopover === 'table' && (
-              <div style={{ ...popoverStyle, minWidth: '250px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'table'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '250px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
                   បញ្ចូលតារាង ({tableHover.r} ជួរ × {tableHover.c} ជួរឈរ)
                 </div>
@@ -5012,8 +5319,7 @@ export default function PrintDocEditor({
                     បញ្ចូល
                   </button>
                 </div>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Columns Popover (Page-level Columns + Inline Multi-Column Blocks) */}
@@ -5031,8 +5337,12 @@ export default function PrintDocEditor({
               </svg>
               <span>ជួរឈរ{activePage.pageColumns > 1 ? ` (${activePage.pageColumns})` : ''}</span>
             </button>
-            {openPopover === 'columns' && (
-              <div style={{ ...popoverStyle, minWidth: '270px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'columns'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '270px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
                   បែងចែកជួរឈរទំព័រទាំងមូល (Page Columns)
                 </div>
@@ -5114,8 +5424,7 @@ export default function PrintDocEditor({
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Direct Draggable Textbox Button */}
@@ -5144,8 +5453,12 @@ export default function PrintDocEditor({
               <AppIcon name="image" size={14} />
               <span>{isUploadingImage ? 'កំពុង Upload...' : 'រូបភាព'}</span>
             </button>
-            {openPopover === 'image' && (
-              <div style={{ ...popoverStyle, minWidth: '280px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'image'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '280px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
                   បញ្ចូលរូបភាព (Image)
                 </div>
@@ -5247,8 +5560,7 @@ export default function PrintDocEditor({
                 <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
                   គន្លឹះ៖ អាចចុច Ctrl+V ដើម្បី Paste រូបភាពចូលក្នុងទំព័រផ្ទាល់ ហើយចុចលើរូបភាពដើម្បីសារ៉េទំហំ និងទីតាំង។
                 </div>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Insert Extras Popover (Callouts, Writing Lines, Dividers, Symbols) */}
@@ -5263,8 +5575,12 @@ export default function PrintDocEditor({
               <AppIcon name="plus" size={14} />
               <span>បញ្ចូលផ្សេងៗ</span>
             </button>
-            {openPopover === 'insert' && (
-              <div style={{ ...popoverStyle, minWidth: '295px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'insert'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '295px' }}
+            >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
                   <span style={{ fontSize: '0.74rem', fontWeight: 700 }}>
                     ប្រអប់ចំណាំ / សំណួរ (Callout)
@@ -5428,11 +5744,11 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleInsertSnippet(sym, false)}
                       style={{
-                        height: '26px',
+                        height: isCompactViewport ? '34px' : '26px',
                         borderRadius: '4px',
                         border: '1px solid #e2e8f0',
                         background: '#ffffff',
-                        fontSize: '0.82rem',
+                        fontSize: isCompactViewport ? '0.95rem' : '0.82rem',
                         cursor: 'pointer',
                       }}
                     >
@@ -5440,8 +5756,7 @@ export default function PrintDocEditor({
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
         </div>
         )}
@@ -5449,11 +5764,15 @@ export default function PrintDocEditor({
         {/* ROW 3: Page Setup (Title, Template A4/A5/A6/10.5x9.9cm, Orientation, Margins, Border, Header/Footer, Zoom) */}
         {showPageSetupRow && (
         <div
+          className={isCompactViewport ? 'bsis-touch-ribbon' : undefined}
           style={{
             display: 'flex',
-            flexWrap: 'wrap',
+            flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
             alignItems: 'center',
             gap: '0.35rem',
+            overflowX: isCompactViewport ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
+            scrollbarWidth: 'none',
             borderTop: showTextRow || showFormatRow ? '1px solid #e2e8f0' : 'none',
             paddingTop: showTextRow || showFormatRow ? '0.35rem' : 0,
             fontSize: '0.76rem',
@@ -5566,8 +5885,12 @@ export default function PrintDocEditor({
             >
               គែម {activePage.marginTopMm}mm
             </button>
-            {openPopover === 'margins' && (
-              <div style={{ ...popoverStyle, minWidth: '250px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'margins'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '250px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
                   គែមក្រដាស (Margins mm)
                 </div>
@@ -5604,8 +5927,7 @@ export default function PrintDocEditor({
                   <label>ឆ្វេង (mm)<input type="number" min={0} max={40} value={activePage.marginLeftMm} onChange={(e) => updateActivePage({ marginLeftMm: Math.max(0, Number(e.target.value) || 0) })} style={{ width: '100%', padding: '0.22rem', borderRadius: '5px', border: '1px solid #cbd5e1', marginTop: '2px' }} /></label>
                   <label>ស្តាំ (mm)<input type="number" min={0} max={40} value={activePage.marginRightMm} onChange={(e) => updateActivePage({ marginRightMm: Math.max(0, Number(e.target.value) || 0) })} style={{ width: '100%', padding: '0.22rem', borderRadius: '5px', border: '1px solid #cbd5e1', marginTop: '2px' }} /></label>
                 </div>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Page Border & Background Popover */}
@@ -5617,8 +5939,12 @@ export default function PrintDocEditor({
             >
               ស៊ុម & ផ្ទៃ
             </button>
-            {openPopover === 'border' && (
-              <div style={{ ...popoverStyle, minWidth: '250px' }}>
+            <ResponsivePopoverPanel
+              open={openPopover === 'border'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ minWidth: '250px' }}
+            >
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>ស៊ុមជុំវិញក្រដាស</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem', marginBottom: '0.55rem' }}>
                   {(
@@ -5664,8 +5990,7 @@ export default function PrintDocEditor({
                   <input type="color" value={activePage.backgroundColor} onChange={(e) => updateActivePage({ backgroundColor: e.target.value })} style={{ width: '28px', height: '22px', border: 'none' }} />
                   <button type="button" onClick={() => updateActivePage({ backgroundColor: '#ffffff' })} style={{ padding: '0.15rem 0.4rem', borderRadius: '4px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.7rem', cursor: 'pointer' }}>ស (Reset)</button>
                 </label>
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Header / Footer / Page Number Popover */}
@@ -5686,17 +6011,18 @@ export default function PrintDocEditor({
               <span>ក្បាល / ជើង / លេខទំព័រ</span>
               <AppIcon name="chevron-down" size={12} />
             </button>
-            {openPopover === 'headerFooter' && (
-              <div
-                style={{
-                  ...popoverStyle,
-                  minWidth: '335px',
-                  width: 'min(370px, calc(100vw - 24px))',
-                  maxHeight: '76vh',
-                  overflowY: 'auto',
-                  background: '#ffffff',
-                }}
-              >
+            <ResponsivePopoverPanel
+              open={openPopover === 'headerFooter'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{
+                minWidth: '335px',
+                width: 'min(370px, calc(100vw - 24px))',
+                maxHeight: '76vh',
+                overflowY: 'auto',
+                background: '#ffffff',
+              }}
+            >
                 {/* 3 Tabs: Header | Footer | Page Number */}
                 <div
                   style={{
@@ -6270,8 +6596,7 @@ export default function PrintDocEditor({
                     </button>
                   </div>
                 )}
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* Watermark Popover (Text or Image, Centered or Tiled) */}
@@ -6292,17 +6617,18 @@ export default function PrintDocEditor({
               <span>Watermark</span>
             </button>
 
-            {openPopover === 'watermark' && (
-              <div
-                style={{
-                  ...popoverStyle,
-                  minWidth: '305px',
-                  width: 'min(340px, calc(100vw - 24px))',
-                  maxHeight: '76vh',
-                  overflowY: 'auto',
-                  background: '#ffffff',
-                }}
-              >
+            <ResponsivePopoverPanel
+              open={openPopover === 'watermark'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{
+                minWidth: '305px',
+                width: 'min(340px, calc(100vw - 24px))',
+                maxHeight: '76vh',
+                overflowY: 'auto',
+                background: '#ffffff',
+              }}
+            >
                 <div
                   style={{
                     display: 'flex',
@@ -6639,8 +6965,7 @@ export default function PrintDocEditor({
                     អនុវត្ត Watermark លើគ្រប់ {pages.length} ទំព័រ
                   </button>
                 )}
-              </div>
-            )}
+            </ResponsivePopoverPanel>
           </div>
 
           {/* A4 Tiling Info Pill & Zoom */}
@@ -6796,6 +7121,150 @@ export default function PrintDocEditor({
         </div>
       )}
 
+      {/* TOUCH CROSS-PAGE PICKER HELPER BANNER */}
+      {touchCrossAnchor && !crossPageSelection && (
+        <div
+          style={{
+            background: '#dbeafe',
+            borderBottom: '1px solid #93c5fd',
+            padding: '0.42rem 0.65rem',
+            color: '#1e3a8a',
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '0.4rem',
+            flexShrink: 0,
+          }}
+        >
+          <span>
+            ជំហាន ២៖ អូសទៅទំព័រផ្សេង រួចប៉ះលើពាក្យចុងក្រោយដើម្បី Select ឆ្លងទំព័រ
+          </span>
+          <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => handleQuickSelectToAdjacentPage('next')}
+              style={{
+                padding: '0.26rem 0.55rem',
+                borderRadius: '6px',
+                border: 'none',
+                background: '#2563eb',
+                color: '#ffffff',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              + ដល់ចុងទំព័របន្ទាប់
+            </button>
+            <button
+              type="button"
+              onClick={() => setTouchCrossAnchor(null)}
+              style={{
+                padding: '0.26rem 0.5rem',
+                borderRadius: '6px',
+                border: '1px solid #93c5fd',
+                background: '#ffffff',
+                color: '#1e3a8a',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              បោះបង់
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ACTIVE CROSS-PAGE MOBILE QUICK ACTION STRIP */}
+      {isCompactViewport && crossPageSelection && (
+        <div
+          className="bsis-touch-ribbon"
+          style={{
+            background: '#eff6ff',
+            borderBottom: '1px solid #bfdbfe',
+            padding: '0.35rem 0.55rem',
+            display: 'flex',
+            flexWrap: 'nowrap',
+            alignItems: 'center',
+            gap: '0.32rem',
+            overflowX: 'auto',
+            WebkitOverflowScrolling: 'touch',
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
+            ទំព័រ {crossPageSelection.startPageNumber}→{crossPageSelection.endPageNumber}:
+          </span>
+          <button
+            type="button"
+            onClick={() => handleToggleInlineFormat('bold')}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd', fontWeight: 900 }}
+          >
+            B
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = Math.max(6, Number((activeFontSizePt - 1).toFixed(1)));
+              setActiveFontSizePt(next);
+              handleApplyInlineStyle({ fontSize: `${next}pt` });
+            }}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
+          >
+            A−
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = Math.min(96, Number((activeFontSizePt + 1).toFixed(1)));
+              setActiveFontSizePt(next);
+              handleApplyInlineStyle({ fontSize: `${next}pt` });
+            }}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
+          >
+            A+
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenPopover('textColor')}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
+          >
+            ពណ៌អក្សរ
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenPopover('lineSpacing')}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
+          >
+            គម្លាតបន្ទាត់
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyCrossPageSelection}
+            style={{ ...btnBase, background: '#dbeafe', border: '1px solid #3b82f6', color: '#1d4ed8' }}
+          >
+            ចម្លង
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDeleteCrossPageSelection(false)}
+            style={{ ...btnBase, background: '#fee2e2', border: '1px solid #fca5a5', color: '#dc2626' }}
+          >
+            លុប
+          </button>
+          <button
+            type="button"
+            onClick={clearCrossPageSelection}
+            style={{ ...btnBase, background: '#fff', border: '1px solid #cbd5e1' }}
+          >
+            បិទ ✕
+          </button>
+        </div>
+      )}
+
       {/* AUTO-FLOW NESTED CONTINUATION & ACTION NOTICE */}
       {autoFlowToast && (
         <div
@@ -6838,15 +7307,19 @@ export default function PrintDocEditor({
       {/* CONTEXTUAL TABLE FORMAT BAR (Visible when cursor is inside a table) */}
       {inTableInfo && (
         <div
+          className={isCompactViewport ? 'bsis-touch-ribbon' : undefined}
           style={{
             background: '#eef2ff',
             borderBottom: '1px solid #c7d2fe',
             padding: '0.35rem 0.65rem',
             display: 'flex',
-            flexWrap: 'wrap',
+            flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
             alignItems: 'center',
-            gap: '0.25rem',
+            gap: '0.28rem',
+            overflowX: isCompactViewport ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
             fontSize: '0.73rem',
+            flexShrink: 0,
           }}
         >
           <span style={{ fontWeight: 800, color: '#3730a3', marginRight: '0.2rem' }}>
@@ -7009,11 +7482,15 @@ export default function PrintDocEditor({
             borderBottom: '1px solid #a5f3fc',
             padding: '0.35rem 0.65rem',
             display: 'flex',
-            flexWrap: 'wrap',
+            flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
             alignItems: 'center',
             gap: '0.3rem',
+            overflowX: isCompactViewport ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
             fontSize: '0.73rem',
+            flexShrink: 0,
           }}
+          className={isCompactViewport ? 'bsis-touch-ribbon' : undefined}
         >
           <span style={{ fontWeight: 800, color: '#0e7490' }}>កែរូបភាព:</span>
           <span>ទទឹង {selectedImageInfo.widthPct}%</span>
@@ -7132,24 +7609,44 @@ export default function PrintDocEditor({
               <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>
                 ទំព័រ Print ({pages.length})
               </span>
-              <button
-                ref={starterBtnRef}
-                type="button"
-                onClick={() => setOpenPopover(openPopover === 'starter' ? null : 'starter')}
-                style={{
-                  padding: '0.22rem 0.52rem',
-                  borderRadius: '6px',
-                  border: openPopover === 'starter' ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
-                  background: openPopover === 'starter' ? '#eef2ff' : '#f8fafc',
-                  color: openPopover === 'starter' ? '#3730a3' : '#0f172a',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                + គម្រូ
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                <button
+                  ref={starterBtnRef}
+                  type="button"
+                  onClick={() => setOpenPopover(openPopover === 'starter' ? null : 'starter')}
+                  style={{
+                    padding: '0.22rem 0.52rem',
+                    borderRadius: '6px',
+                    border: openPopover === 'starter' ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                    background: openPopover === 'starter' ? '#eef2ff' : '#f8fafc',
+                    color: openPopover === 'starter' ? '#3730a3' : '#0f172a',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  + គម្រូ
+                </button>
+                {isCompactViewport && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesPanel(false)}
+                    style={{
+                      padding: '0.22rem 0.5rem',
+                      borderRadius: '6px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#475569',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    បិទ ✕
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Quick Add by Template */}
@@ -7310,9 +7807,9 @@ export default function PrintDocEditor({
                         onClick={() => handleAddNestedContinuationPage(pg)}
                         style={{
                           ...btnBase,
-                          height: '22px',
-                          padding: '0 4px',
-                          fontSize: '0.66rem',
+                          height: isCompactViewport ? '30px' : '22px',
+                          padding: isCompactViewport ? '0 7px' : '0 4px',
+                          fontSize: '0.68rem',
                           color: '#4338ca',
                           background: '#eef2ff',
                           border: '1px solid #c7d2fe',
@@ -7325,32 +7822,32 @@ export default function PrintDocEditor({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => handleMovePage(idx, -1)}
-                        style={{ ...btnBase, height: '22px', minWidth: '22px', padding: 0, opacity: idx === 0 ? 0.3 : 0.85 }}
+                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0, opacity: idx === 0 ? 0.3 : 0.85 }}
                         title="ឡើងលើ"
                       >
-                        <AppIcon name="arrow-up" size={12} />
+                        <AppIcon name="arrow-up" size={13} />
                       </button>
                       <button
                         type="button"
                         disabled={idx === pages.length - 1}
                         onClick={() => handleMovePage(idx, 1)}
-                        style={{ ...btnBase, height: '22px', minWidth: '22px', padding: 0, opacity: idx === pages.length - 1 ? 0.3 : 0.85 }}
+                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0, opacity: idx === pages.length - 1 ? 0.3 : 0.85 }}
                         title="ចុះក្រោម"
                       >
-                        <AppIcon name="arrow-down" size={12} />
+                        <AppIcon name="arrow-down" size={13} />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDuplicatePage(pg)}
-                        style={{ ...btnBase, height: '22px', minWidth: '22px', padding: 0 }}
+                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0 }}
                         title="ចម្លងទំព័រ"
                       >
-                        <AppIcon name="copy" size={12} />
+                        <AppIcon name="copy" size={13} />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeletePage(pg.id)}
-                        style={{ ...btnBase, height: '22px', minWidth: '22px', padding: 0, color: '#dc2626' }}
+                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0, color: '#dc2626' }}
                         title="លុបទំព័រ"
                       >
                         <AppIcon name="trash" size={12} />
@@ -7364,39 +7861,39 @@ export default function PrintDocEditor({
         </aside>
         )}
 
-        {/* Starter Templates Portal Popover (rendered into document.body so it is never clipped) */}
-        {openPopover === 'starter' && starterPopoverPos && typeof document !== 'undefined' &&
-          createPortal(
-            <div
-              ref={starterPopoverRef}
-              style={{
-                position: 'fixed',
-                top: `${starterPopoverPos.top}px`,
-                left: `${starterPopoverPos.left}px`,
-                zIndex: 10040,
-                background: '#ffffff',
-                border: '1px solid #cbd5e1',
-                borderRadius: '10px',
-                boxShadow: '0 14px 36px rgba(15, 23, 42, 0.24)',
-                padding: '0.65rem',
-                width: '280px',
-                maxWidth: 'calc(100vw - 16px)',
-                maxHeight: 'calc(100vh - 24px)',
-                overflowY: 'auto',
-                color: '#0f172a',
-              }}
-            >
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, marginBottom: '0.45rem', color: '#0f172a' }}>
+        {/* Starter Templates Portal Popover (Bottom sheet on mobile, anchored popover on desktop) */}
+        <ResponsivePopoverPanel
+          open={openPopover === 'starter' && (isCompactViewport || Boolean(starterPopoverPos))}
+          isMobile={isCompactViewport}
+          onClose={() => setOpenPopover(null)}
+          panelRef={starterPopoverRef}
+          desktopStyle={
+            starterPopoverPos
+              ? {
+                  position: 'fixed',
+                  top: `${starterPopoverPos.top}px`,
+                  left: `${starterPopoverPos.left}px`,
+                  zIndex: 10040,
+                  width: '280px',
+                  maxWidth: 'calc(100vw - 16px)',
+                  maxHeight: 'calc(100vh - 24px)',
+                  overflowY: 'auto',
+                  boxShadow: '0 14px 36px rgba(15, 23, 42, 0.24)',
+                }
+              : undefined
+          }
+        >
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, marginBottom: '0.45rem', color: '#0f172a' }}>
                 បន្ថែមពីគម្រូស្រាប់
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
                 {STARTER_TEMPLATES.map((st) => (
                   <button
                     key={st.id}
                     type="button"
                     onClick={() => handleAddPage(st.template, st.html, st.label)}
                     style={{
-                      padding: '0.48rem 0.58rem',
+                      padding: isCompactViewport ? '0.6rem 0.7rem' : '0.48rem 0.58rem',
                       borderRadius: '8px',
                       border: '1px solid #e2e8f0',
                       background: '#f8fafc',
@@ -7413,14 +7910,12 @@ export default function PrintDocEditor({
                       e.currentTarget.style.background = '#f8fafc';
                     }}
                   >
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0f172a' }}>{st.label}</div>
-                    <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '2px', lineHeight: 1.4 }}>{st.description}</div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#0f172a' }}>{st.label}</div>
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px', lineHeight: 1.4 }}>{st.description}</div>
                   </button>
                 ))}
               </div>
-            </div>,
-            document.body
-          )}
+        </ResponsivePopoverPanel>
 
         {/* CENTER GOOGLE DOCS CONTINUOUS MULTI-PAGE PAPER CANVAS */}
         <div
@@ -7436,11 +7931,13 @@ export default function PrintDocEditor({
               ? '0 0 12px 0'
               : '0 0 12px 12px',
             overflow: 'auto',
-            padding: isCompactViewport ? '0.6rem 0.4rem 1.4rem' : '1.15rem 1.25rem 2.4rem',
+            WebkitOverflowScrolling: 'touch',
+            touchAction: 'pan-x pan-y pinch-zoom',
+            padding: isCompactViewport ? '0.6rem 0.4rem 1.8rem' : '1.15rem 1.25rem 2.4rem',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: '1.1rem',
+            gap: isCompactViewport ? '0.85rem' : '1.1rem',
           }}
         >
           {(() => {

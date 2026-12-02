@@ -102,6 +102,7 @@ export function FloatingElementInspectorBar({
 
   return (
     <div
+      className="bsis-floating-inspector-bar"
       style={{
         background: '#fffbeb',
         borderBottom: '1px solid #fde68a',
@@ -111,6 +112,9 @@ export function FloatingElementInspectorBar({
         gap: '0.4rem',
         fontSize: '0.73rem',
         color: '#0f172a',
+        maxHeight: '148px',
+        overflowY: 'auto',
+        WebkitOverflowScrolling: 'touch',
       }}
     >
       {/* Row A: Element label, Fill, Opacity, Stroke, Thickness, Radius, Padding, Shadow */}
@@ -149,9 +153,9 @@ export function FloatingElementInspectorBar({
               type="button"
               onClick={() => onUpdate({ fillColor: hex })}
               style={{
-                width: '16px',
-                height: '16px',
-                borderRadius: '3px',
+                width: '22px',
+                height: '22px',
+                borderRadius: '4px',
                 border: element.fillColor === hex ? '2px solid #4f46e5' : '1px solid #cbd5e1',
                 background: hex,
                 cursor: 'pointer',
@@ -212,9 +216,9 @@ export function FloatingElementInspectorBar({
                 })
               }
               style={{
-                width: '14px',
-                height: '14px',
-                borderRadius: '3px',
+                width: '22px',
+                height: '22px',
+                borderRadius: '4px',
                 border: element.strokeColor === hex ? '2px solid #000' : '1px solid rgba(0,0,0,0.2)',
                 background: hex,
                 cursor: 'pointer',
@@ -837,6 +841,7 @@ export default function PrintDocFloatingLayer({
           >
             {/* Top Drag Handle Pill (always visible when selected, or subtle badge when pinned as Header/Footer) */}
             <div
+              className="bsis-floating-drag-pill"
               onPointerDown={(e) => startPointerInteraction(e, el, 'drag')}
               style={{
                 position: 'absolute',
@@ -934,6 +939,7 @@ export default function PrintDocFloatingLayer({
             {/* Bottom-Right Resize Handle (works with Mouse & Touch!) */}
             {isSelected && (
               <div
+                className="bsis-floating-resize-handle"
                 onPointerDown={(e) => startPointerInteraction(e, el, 'resize')}
                 style={{
                   position: 'absolute',
