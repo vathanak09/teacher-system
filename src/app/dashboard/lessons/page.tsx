@@ -2,7 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { settingsService, lessonService, methodologyService } from '@/services/db';
+import {
+  settingsService,
+  lessonService,
+  methodologyService,
+  deletePostPrintData,
+  savePostPrintPresetsOnly,
+} from '@/services/db';
 
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
@@ -10,7 +16,13 @@ import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedGoogleDocs, hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import {
+  getPrintDocumentCount,
+  getPrintPageCount,
+  hasSavedGoogleDocs,
+  hasSavedPdfFiles,
+  hasSavedPrintPages,
+} from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 type PostCategory = 'lessons' | 'methodologies';
@@ -127,7 +139,8 @@ export default function LessonsAndMethodologiesPage() {
     e.stopPropagation();
     const label = collName === 'lessons' ? 'មេរៀន' : 'វិធីសាស្ត្រ';
     if (await confirmDialog(`តើអ្នកពិតជាចង់លុប${label}នេះមែនទេ?`)) {
-      getService(collName).delete(id);
+      await deletePostPrintData(collName, id);
+      await getService(collName).delete(id);
     }
   };
 
@@ -457,10 +470,12 @@ export default function LessonsAndMethodologiesPage() {
                                 fontSize: '0.78rem',
                                 fontWeight: 700,
                               }}
-                              title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                              title={`ព្រីនឯកសារ (${getPrintDocumentCount(post)} ឯកសារ · ${getPrintPageCount(post)} ទំព័រ)`}
                             >
                               <AppIcon name="printer" size={14} />
-                              <span>Print ({post.printPages.length})</span>
+                              <span>
+                                Print ({getPrintDocumentCount(post)}/{getPrintPageCount(post)})
+                              </span>
                             </button>
                           )}
                           {(role === 'admin' || post.author === authorName) ? (
@@ -652,10 +667,12 @@ export default function LessonsAndMethodologiesPage() {
                               fontSize: '0.8rem',
                               fontWeight: 700,
                             }}
-                            title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                            title={`ព្រីនឯកសារ (${getPrintDocumentCount(post)} ឯកសារ · ${getPrintPageCount(post)} ទំព័រ)`}
                           >
                             <AppIcon name="printer" size={15} />
-                            <span>Print ({post.printPages.length})</span>
+                            <span>
+                              Print ({getPrintDocumentCount(post)}/{getPrintPageCount(post)})
+                            </span>
                           </button>
                         )}
                         <button onClick={(e) => handleShare(e, post.postCode, post.id)} className="btn" style={{ padding: '0.4rem', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: 'none' }} title="Share">
@@ -691,11 +708,12 @@ export default function LessonsAndMethodologiesPage() {
         postCollection={printModalPost?.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
         pages={printModalPost?.printPages || []}
         presets={printModalPost?.printPresets}
+        sourcePost={printModalPost}
         onSavePresets={
           printModalPost
             ? async (nextPresets) => {
                 const coll = printModalPost.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
-                await getService(coll).update(printModalPost.id, { printPresets: nextPresets });
+                await savePostPrintPresetsOnly(coll, printModalPost.id, nextPresets, printModalPost.printPages);
                 setPrintModalPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
               }
             : undefined

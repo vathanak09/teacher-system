@@ -1,10 +1,17 @@
 "use client";
 import { useEffect, useRef, useState, use } from 'react';
-import { settingsService, lessonService, methodologyService } from '@/services/db';
+import {
+  settingsService,
+  lessonService,
+  methodologyService,
+  savePostPrintPresetsOnly,
+} from '@/services/db';
 import { useRouter } from 'next/navigation';
 import 'react-quill-new/dist/quill.snow.css';
 import { AppIcon } from '@/components/AppIcons';
 import {
+  getPrintDocumentCount,
+  getPrintPageCount,
   hasSavedGoogleDocs,
   hasSavedPdfFiles,
   hasSavedPrintPages,
@@ -332,7 +339,9 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
                 }}
               >
                 <AppIcon name="printer" size={15} />
-                <span>ព្រីនឯកសារ ({post.printPages.length} ទំព័រ)</span>
+                <span>
+                  ព្រីនឯកសារ ({getPrintDocumentCount(post)} ឯកសារ · {getPrintPageCount(post)} ទំព័រ)
+                </span>
               </button>
             )}
             {(userRole === 'admin' || (userName && post.author === userName) || (userId && post.authorId === userId)) && (
@@ -540,11 +549,12 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           postCode={post.postCode}
           postId={post.id}
           postCollection={post.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
-          pages={post.printPages}
+          pages={post.printPages || []}
           presets={post.printPresets}
+          sourcePost={post}
           onSavePresets={async (nextPresets) => {
-            const svc = post.collectionName === 'methodologies' ? methodologyService : lessonService;
-            await svc.update(post.id, { printPresets: nextPresets });
+            const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+            await savePostPrintPresetsOnly(coll, post.id, nextPresets, post.printPages);
             setPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
           }}
         />

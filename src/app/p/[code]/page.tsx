@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, use } from 'react';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import { AppIcon } from '@/components/AppIcons';
 import {
+  getPrintDocumentCount,
+  getPrintPageCount,
   hasSavedGoogleDocs,
   hasSavedPdfFiles,
   hasSavedPrintPages,
@@ -298,7 +300,9 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
                   }}
                 >
                   <AppIcon name="printer" size={15} />
-                  <span>ព្រីនឯកសារ ({post.printPages.length} ទំព័រ)</span>
+                  <span>
+                    ព្រីនឯកសារ ({getPrintDocumentCount(post)} ឯកសារ · {getPrintPageCount(post)} ទំព័រ)
+                  </span>
                 </button>
               )}
             </div>
@@ -464,8 +468,10 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             postTitle={post.title || ''}
             postCode={post.postCode}
             postId={post.id}
-            pages={post.printPages}
+            postCollection={post.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
+            pages={post.printPages || []}
             presets={post.printPresets}
+            sourcePost={post}
           />
         )}
         

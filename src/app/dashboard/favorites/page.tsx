@@ -2,13 +2,24 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { settingsService, lessonService, methodologyService } from '@/services/db';
+import {
+  settingsService,
+  lessonService,
+  methodologyService,
+  savePostPrintPresetsOnly,
+} from '@/services/db';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
 import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
-import { hasSavedGoogleDocs, hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import {
+  getPrintDocumentCount,
+  getPrintPageCount,
+  hasSavedGoogleDocs,
+  hasSavedPdfFiles,
+  hasSavedPrintPages,
+} from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 export default function FavoritesPage() {
@@ -308,10 +319,12 @@ export default function FavoritesPage() {
                           fontSize: '0.76rem',
                           fontWeight: 700,
                         }}
-                        title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                        title={`ព្រីនឯកសារ (${getPrintDocumentCount(post)} ឯកសារ · ${getPrintPageCount(post)} ទំព័រ)`}
                       >
                         <AppIcon name="printer" size={14} />
-                        <span>Print ({post.printPages.length})</span>
+                        <span>
+                          Print ({getPrintDocumentCount(post)}/{getPrintPageCount(post)})
+                        </span>
                       </button>
                     )}
                     <button onClick={(e) => handleShare(e, post.postCode, post.id)} className="btn" style={{ padding: '0.4rem', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: 'none' }} title="Share">
@@ -464,11 +477,12 @@ export default function FavoritesPage() {
       postCollection={printModalPost?.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
       pages={printModalPost?.printPages || []}
       presets={printModalPost?.printPresets}
+      sourcePost={printModalPost}
       onSavePresets={
         printModalPost
           ? async (nextPresets) => {
-              const svc = printModalPost.collectionName === 'methodologies' ? methodologyService : lessonService;
-              await svc.update(printModalPost.id, { printPresets: nextPresets });
+              const coll = printModalPost.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+              await savePostPrintPresetsOnly(coll, printModalPost.id, nextPresets, printModalPost.printPages);
               setPrintModalPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
             }
           : undefined

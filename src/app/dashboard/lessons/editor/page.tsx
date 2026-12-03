@@ -2,7 +2,15 @@
 
 import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { settingsService, lessonService, methodologyService } from '@/services/db';
+import {
+  settingsService,
+  lessonService,
+  methodologyService,
+  loadPostPrintData,
+  savePostPrintData,
+  savePostPrintPresetsOnly,
+  deletePostPrintData,
+} from '@/services/db';
 import ImageUploadBox from '@/components/ImageUploadBox';
 import AdvancedEditor, { AdvancedEditorTab } from '@/components/AdvancedEditor';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
@@ -17,6 +25,7 @@ import {
   createDefaultPrintPage,
   generatePostGoogleDocId,
   generatePostPdfId,
+  groupPrintPagesIntoDocuments,
   isGoogleDocUrl,
   normalizePostGoogleDocs,
   normalizePostPdfFiles,
@@ -178,7 +187,12 @@ function LessonEditorPageInner() {
           return;
         }
 
-        const normalizedPrint = normalizePrintPagesList(found.printPages);
+        const loadedPrintData = await loadPostPrintData(foundColl, editingIdParam, found, {
+          forceRefresh: true,
+        });
+        if (cancelled) return;
+
+        const normalizedPrint = loadedPrintData.pages;
         const strippedContent = (found.content || '').replace(/<[^>]+>/g, '').trim();
         const savedMode: 'word' | 'html' = found.editorMode === 'html' ? 'html' : 'word';
 
@@ -195,7 +209,7 @@ function LessonEditorPageInner() {
         setEditingPostAuthorId(found.authorId || '');
         setEditorMode(savedMode);
         setPrintPages(normalizedPrint);
-        setPrintPresets(normalizePrintPresetsList(found.printPresets));
+        setPrintPresets(loadedPrintData.presets);
         const normalizedPdfs = normalizePostPdfFiles(found.pdfFiles);
         setPdfFiles(normalizedPdfs);
         if (normalizedPdfs.length > 0) setShowPdfSection(true);
@@ -393,21 +407,30 @@ function LessonEditorPageInner() {
     }
   };
 
-  const handleQuickSavePrintPages = async (nextPages: LessonPrintPage[]) => {
+  const handleQuickSavePrintPages = async (nextPages: LessonPrintPage[], dirtyDocIds?: string[]) => {
     if (!editingIdParam) return;
-    await getService(editingOriginalCollection).update(editingIdParam, {
-      printPages: serializePrintPagesForDb(nextPages),
-    });
-    setStatusNotice('បានរក្សាទុកទំព័រ Print ចូល Database រួចរាល់!');
+    const saved = await savePostPrintData(
+      editingOriginalCollection,
+      editingIdParam,
+      nextPages,
+      printPresets,
+      { dirtyDocIds }
+    );
+    setPrintPages(saved.pages);
+    setPrintPresets(saved.presets);
+    setStatusNotice('បានរក្សាទុក Folder ឯកសារ Print ចូល Database រួចរាល់!');
     window.setTimeout(() => setStatusNotice(null), 2600);
   };
 
   const handleQuickSavePrintPresets = async (nextPresets: LessonPrintPreset[]) => {
     setPrintPresets(nextPresets);
     if (!editingIdParam) return;
-    await getService(editingOriginalCollection).update(editingIdParam, {
-      printPresets: serializePrintPresetsForDb(nextPresets),
-    });
+    await savePostPrintPresetsOnly(
+      editingOriginalCollection,
+      editingIdParam,
+      nextPresets,
+      printPages
+    );
   };
 
   const handleSave = async () => {
@@ -481,6 +504,7 @@ function LessonEditorPageInner() {
         return;
       }
 
+      const printGroups = groupPrintPagesIntoDocuments(printPages);
       const postData: any = stripUndefinedDeep({
         title: title.trim(),
         content,
@@ -494,8 +518,9 @@ function LessonEditorPageInner() {
         postCode: postCodeField.trim(),
         editorMode,
         coverPhoto: coverPhotoField,
-        printPages: serializePrintPagesForDb(printPages),
-        printPresets: serializePrintPresetsForDb(printPresets),
+        hasPrintPages: printGroups.length > 0,
+        printPageCount: printPages.length,
+        printDocumentCount: printGroups.length,
         pdfFiles: serializePostPdfFilesForDb(pdfFiles),
         googleDocs: serializePostGoogleDocsForDb(finalGoogleDocs),
       });
@@ -503,17 +528,25 @@ function LessonEditorPageInner() {
       if (editingIdParam) {
         if (postCategory === editingOriginalCollection) {
           await getService(postCategory).update(editingIdParam, postData);
+          await savePostPrintData(postCategory, editingIdParam, printPages, printPresets);
         } else {
-          await getService(postCategory).add({
+          const newId = await getService(postCategory).add({
             ...postData,
             likes: editingPostLikes,
             views: editingPostViews,
           });
+          if (printPages.length > 0 || printPresets.length > 0) {
+            await savePostPrintData(postCategory, newId, printPages, printPresets);
+          }
+          await deletePostPrintData(editingOriginalCollection, editingIdParam);
           await getService(editingOriginalCollection).delete(editingIdParam);
         }
       } else {
         postData.likes = [];
-        await getService(postCategory).add(postData);
+        const newId = await getService(postCategory).add(postData);
+        if (printPages.length > 0 || printPresets.length > 0) {
+          await savePostPrintData(postCategory, newId, printPages, printPresets);
+        }
       }
 
       router.push(returnTo);

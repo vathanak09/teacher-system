@@ -1,14 +1,27 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { settingsService, lessonService, methodologyService } from '@/services/db';
+import {
+  settingsService,
+  lessonService,
+  methodologyService,
+  deletePostPrintData,
+  migratePostPrintDataIfNeeded,
+  savePostPrintPresetsOnly,
+} from '@/services/db';
 import Papa from 'papaparse';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import SearchClearButton from '@/components/SearchClearButton';
-import { hasSavedGoogleDocs, hasSavedPdfFiles, hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
+import {
+  getPrintDocumentCount,
+  getPrintPageCount,
+  hasSavedGoogleDocs,
+  hasSavedPdfFiles,
+  hasSavedPrintPages,
+} from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
 export default function PostsManagementPage() {
@@ -21,6 +34,8 @@ export default function PostsManagementPage() {
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [printModalPost, setPrintModalPost] = useState<any | null>(null);
+  const [migratingLegacy, setMigratingLegacy] = useState<boolean>(false);
+  const [migrationStatus, setMigrationStatus] = useState<string>('');
   
   const [role, setRole] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -78,8 +93,51 @@ export default function PostsManagementPage() {
   const handleDelete = async (id: string, collName: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (await confirmDialog("តើអ្នកពិតជាចង់លុបផុសនេះមែនទេ?")) {
-      if (collName === 'lessons') await lessonService.delete(id);
+      const targetColl = collName === 'lessons' ? 'lessons' : 'methodologies';
+      await deletePostPrintData(targetColl, id);
+      if (targetColl === 'lessons') await lessonService.delete(id);
       else await methodologyService.delete(id);
+    }
+  };
+
+  const legacyPrintPosts = useMemo(() => {
+    const combined = [...lessonsPosts, ...methodsPosts];
+    return combined.filter(
+      (p) => Array.isArray(p?.printPages) || Array.isArray(p?.printPresets)
+    );
+  }, [lessonsPosts, methodsPosts]);
+
+  const handleMigrateLegacyPrintData = async () => {
+    if (migratingLegacy || legacyPrintPosts.length === 0) return;
+    if (
+      !(await confirmDialog(
+        `ផ្ទេរទិន្នន័យ Print ចាស់ចំនួន ${legacyPrintPosts.length} ផុស ទៅ Subcollection (printData) ដើម្បីឱ្យទាញយកមេរៀនកាន់តែលឿន?`
+      ))
+    ) {
+      return;
+    }
+    setMigratingLegacy(true);
+    let doneCount = 0;
+    let failedCount = 0;
+    try {
+      for (const post of legacyPrintPosts) {
+        doneCount += 1;
+        setMigrationStatus(`${doneCount}/${legacyPrintPosts.length}`);
+        try {
+          const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+          await migratePostPrintDataIfNeeded(coll, post);
+        } catch (err) {
+          console.error('Migration failed for post:', post?.id, err);
+          failedCount += 1;
+        }
+      }
+      alert(
+        `បានផ្ទេរទិន្នន័យ Print រួចរាល់: ${doneCount - failedCount}/${legacyPrintPosts.length}` +
+          (failedCount > 0 ? `\nបរាជ័យ: ${failedCount}` : '')
+      );
+    } finally {
+      setMigratingLegacy(false);
+      setMigrationStatus('');
     }
   };
 
@@ -264,7 +322,35 @@ export default function PostsManagementPage() {
           <h1>គ្រប់គ្រងផុស</h1>
           <p style={{ color: 'var(--text-secondary)', marginTop: '0.5rem' }}>ទំព័រសម្រាប់ Admin គ្រប់គ្រងមេរៀន និង វិធីសាស្ត្រទាំងអស់</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          {legacyPrintPosts.length > 0 && (
+            <button
+              type="button"
+              disabled={migratingLegacy}
+              onClick={handleMigrateLegacyPrintData}
+              className="btn"
+              style={{
+                background: 'rgba(79, 70, 229, 0.12)',
+                color: '#4338ca',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                border: '1px solid rgba(79, 70, 229, 0.35)',
+                padding: '0.6rem 1rem',
+                borderRadius: '8px',
+                cursor: migratingLegacy ? 'wait' : 'pointer',
+                fontWeight: 700,
+              }}
+              title="បំបែកទំព័រ Print ចាស់ៗទៅ Subcollection (printData) ដើម្បីបង្កើនល្បឿនបើកទំព័រមេរៀន"
+            >
+              <AppIcon name="folder" size={16} />
+              <span>
+                {migratingLegacy
+                  ? `កំពុងផ្ទេរ ${migrationStatus}...`
+                  : `ផ្ទេរ Print ចាស់ (${legacyPrintPosts.length})`}
+              </span>
+            </button>
+          )}
           <input type="file" accept=".csv" ref={fileInputRef} style={{ display: 'none' }} onChange={handleImport} />
           <button onClick={() => fileInputRef.current?.click()} className="btn" style={{ background: 'var(--main-bg)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid var(--border-color)', padding: '0.6rem 1.2rem', borderRadius: '8px', cursor: 'pointer' }}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -424,10 +510,12 @@ export default function PostsManagementPage() {
                             fontSize: '0.76rem',
                             fontWeight: 700,
                           }}
-                          title={`ព្រីនឯកសារ (${post.printPages.length} ទំព័រ)`}
+                          title={`ព្រីនឯកសារ (${getPrintDocumentCount(post)} ឯកសារ · ${getPrintPageCount(post)} ទំព័រ)`}
                         >
                           <AppIcon name="printer" size={14} />
-                          <span>{post.printPages.length}</span>
+                          <span>
+                            {getPrintDocumentCount(post)}/{getPrintPageCount(post)}
+                          </span>
                         </button>
                       )}
                       <button onClick={(e) => { e.stopPropagation(); openEditModal(post); }} className="btn" style={{ padding: '0.35rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: 'none' }} title="កែប្រែ">
@@ -494,11 +582,12 @@ export default function PostsManagementPage() {
         postCollection={printModalPost?.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
         pages={printModalPost?.printPages || []}
         presets={printModalPost?.printPresets}
+        sourcePost={printModalPost}
         onSavePresets={
           printModalPost
             ? async (nextPresets) => {
-                const svc = printModalPost.collectionName === 'methodologies' ? methodologyService : lessonService;
-                await svc.update(printModalPost.id, { printPresets: nextPresets });
+                const coll = printModalPost.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+                await savePostPrintPresetsOnly(coll, printModalPost.id, nextPresets, printModalPost.printPages);
                 setPrintModalPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
               }
             : undefined

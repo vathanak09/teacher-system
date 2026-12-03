@@ -1534,8 +1534,139 @@ export function normalizePrintPagesList(rawList: any): LessonPrintPage[] {
   return rawList.map((item, idx) => normalizePrintPage(item, idx));
 }
 
+export function getPrintPageCount(post: any): number {
+  const explicit = Number(post?.printPageCount);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  if (post?.hasPrintPages === false && explicit === 0) {
+    return 0;
+  }
+  if (Array.isArray(post?.printPages)) {
+    return post.printPages.length;
+  }
+  return 0;
+}
+
+export function getPrintDocumentCount(post: any): number {
+  const explicit = Number(post?.printDocumentCount);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  if (post?.hasPrintPages === false && Number(post?.printPageCount) === 0) {
+    return 0;
+  }
+  if (Array.isArray(post?.printPages) && post.printPages.length > 0) {
+    return groupPrintPagesIntoDocuments(post.printPages).length;
+  }
+  return getPrintPageCount(post) > 0 ? 1 : 0;
+}
+
 export function hasSavedPrintPages(post: any): boolean {
-  return Array.isArray(post?.printPages) && post.printPages.length > 0;
+  return (
+    Boolean(post?.hasPrintPages) ||
+    getPrintPageCount(post) > 0 ||
+    getPrintDocumentCount(post) > 0
+  );
+}
+
+export interface PrintDocumentMeta {
+  docId: string;
+  title: string;
+  template: PrintTemplateId;
+  orientation: PrintOrientation;
+  pageCount: number;
+  updatedAt: number;
+}
+
+export interface PrintDocumentGroup extends PrintDocumentMeta {
+  rootPage: LessonPrintPage;
+  pages: LessonPrintPage[];
+}
+
+/**
+ * Group a flat LessonPrintPage[] array into logical Print Documents (1 Folder = N Documents).
+ * A root page (!parentPageId) + all of its linked continuation pages count as ONE document.
+ */
+export function groupPrintPagesIntoDocuments(pages: LessonPrintPage[]): PrintDocumentGroup[] {
+  if (!Array.isArray(pages) || pages.length === 0) return [];
+
+  const byId = new Map<string, LessonPrintPage>();
+  for (const page of pages) {
+    if (page && page.id) {
+      byId.set(page.id, page);
+    }
+  }
+
+  const resolveRootId = (page: LessonPrintPage): string => {
+    let curr: LessonPrintPage | undefined = page;
+    const visited = new Set<string>();
+    while (curr?.parentPageId && byId.has(curr.parentPageId) && !visited.has(curr.id)) {
+      visited.add(curr.id);
+      curr = byId.get(curr.parentPageId);
+    }
+    return curr?.id || page.id;
+  };
+
+  const rootOrder: string[] = [];
+  const rootMap = new Map<string, LessonPrintPage>();
+  const childrenByRoot = new Map<string, LessonPrintPage[]>();
+
+  for (const page of pages) {
+    if (!page || !page.id) continue;
+    const rootId = resolveRootId(page);
+    if (!childrenByRoot.has(rootId)) {
+      childrenByRoot.set(rootId, []);
+      rootOrder.push(rootId);
+    }
+    if (page.id === rootId) {
+      rootMap.set(rootId, page);
+    } else {
+      childrenByRoot.get(rootId)!.push(page);
+    }
+  }
+
+  const groups: PrintDocumentGroup[] = [];
+  for (const rootId of rootOrder) {
+    const continuations = childrenByRoot.get(rootId) || [];
+    const rootPage = rootMap.get(rootId) || continuations[0];
+    if (!rootPage) continue;
+    const orderedPages = rootMap.has(rootId)
+      ? [rootPage, ...continuations]
+      : [...continuations];
+    const latestUpdatedAt = orderedPages.reduce(
+      (max, p) => (Number(p.updatedAt) > max ? Number(p.updatedAt) : max),
+      Number(rootPage.updatedAt) || 0,
+    );
+    groups.push({
+      docId: rootPage.id,
+      rootPage,
+      pages: orderedPages,
+      title: rootPage.title || 'ឯកសារគ្មានចំណងជើង',
+      template: rootPage.template,
+      orientation: rootPage.orientation,
+      pageCount: orderedPages.length,
+      updatedAt: latestUpdatedAt,
+    });
+  }
+
+  return groups;
+}
+
+export function flattenPrintDocumentGroups(groups: PrintDocumentGroup[]): LessonPrintPage[] {
+  if (!Array.isArray(groups) || groups.length === 0) return [];
+  return groups.flatMap((group) => (Array.isArray(group?.pages) ? group.pages : []));
+}
+
+const DATA_IMAGE_URI_REGEX = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+
+export function extractDataImageUris(input: string): string[] {
+  if (!input || typeof input !== 'string' || !input.includes('data:image/')) {
+    return [];
+  }
+  const matches = input.match(DATA_IMAGE_URI_REGEX);
+  if (!matches) return [];
+  return Array.from(new Set(matches));
 }
 
 export interface PostPdfAttachment {

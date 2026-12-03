@@ -74,3 +74,5 @@ export async function patchTeacherTrackingMonth(
   }
   await update(ref(studentRtdb, `teacherTracking/${monthKey}`), cleanUpdates);
 }
+
+export * from './printDataService';

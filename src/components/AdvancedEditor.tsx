@@ -4,7 +4,11 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import 'react-quill-new/dist/quill.snow.css';
 import ReactQuill from 'react-quill-new';
 import { AppIcon } from '@/components/AppIcons';
-import { LessonPrintPage, LessonPrintPreset } from '@/components/print-doc/printDocTypes';
+import {
+  LessonPrintPage,
+  LessonPrintPreset,
+  groupPrintPagesIntoDocuments,
+} from '@/components/print-doc/printDocTypes';
 import PrintDocEditor from '@/components/print-doc/PrintDocEditor';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 
@@ -45,7 +49,7 @@ interface AdvancedEditorProps {
   postCollection?: 'lessons' | 'methodologies' | 'posts';
   postTitle?: string;
   postCode?: string;
-  onQuickSavePrintPages?: (pages: LessonPrintPage[]) => Promise<void> | void;
+  onQuickSavePrintPages?: (pages: LessonPrintPage[], dirtyDocIds?: string[]) => Promise<void> | void;
 }
 
 export default function AdvancedEditor({
@@ -75,6 +79,7 @@ export default function AdvancedEditor({
   const [showEmbedBar, setShowEmbedBar] = useState(false);
   const [internalTab, setInternalTab] = useState<AdvancedEditorTab>(editorMode);
   const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
+  const [previewDocId, setPreviewDocId] = useState<string | undefined>(undefined);
   const quillRef = useRef<any>(null);
   const quillWrapRef = useRef<HTMLDivElement | null>(null);
   const lastQuillSelectionRef = useRef<{ index: number; length: number } | null>(null);
@@ -249,6 +254,7 @@ export default function AdvancedEditor({
   }
 
   const safePrintPages = printPages || [];
+  const safePrintDocsCount = groupPrintPagesIntoDocuments(safePrintPages).length;
   const showPrintTab = Boolean(onPrintPagesChange);
 
   return (
@@ -289,7 +295,7 @@ export default function AdvancedEditor({
                       color: '#ffffff',
                     }}
                   >
-                    {safePrintPages.length}
+                    {safePrintDocsCount} ឯកសារ · {safePrintPages.length}ទំ
                   </span>
                 )}
               </button>
@@ -384,7 +390,10 @@ export default function AdvancedEditor({
             postTitle={postTitle}
             postCode={postCode}
             onQuickSave={onQuickSavePrintPages}
-            onOpenPrintPreview={() => setIsPrintPreviewOpen(true)}
+            onOpenPrintPreview={(docId) => {
+              setPreviewDocId(docId);
+              setIsPrintPreviewOpen(true);
+            }}
           />
         )}
 
@@ -464,13 +473,17 @@ export default function AdvancedEditor({
       {showPrintTab && (
         <LessonPrintPagesModal
           isOpen={isPrintPreviewOpen}
-          onClose={() => setIsPrintPreviewOpen(false)}
+          onClose={() => {
+            setIsPrintPreviewOpen(false);
+            setPreviewDocId(undefined);
+          }}
           postTitle={postTitle || 'ឯកសារសម្រាប់ Print'}
           postCode={postCode}
           postId={postId}
           postCollection={postCollection}
           pages={safePrintPages}
           presets={printPresets}
+          initialSelectedDocId={previewDocId}
           onSavePresets={async (nextPresets) => {
             onPrintPresetsChange?.(nextPresets);
             if (onQuickSavePrintPresets) {

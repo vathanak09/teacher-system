@@ -18,10 +18,12 @@ import {
   generatePrintPresetId,
   getA4TilingSpec,
   getPageDimensions,
+  groupPrintPagesIntoDocuments,
   normalizePrintPagesList,
   normalizePrintPresetsList,
   serializePrintPresetsForDb,
 } from './printDocTypes';
+import { loadPostPrintData, savePostPrintPresetsOnly } from '@/services/db';
 import PrintDocPageRenderer, { PRINT_DOC_CONTENT_CSS } from './PrintDocPageRenderer';
 
 export interface LessonPrintPagesModalProps {
@@ -33,6 +35,8 @@ export interface LessonPrintPagesModalProps {
   postCollection?: 'lessons' | 'methodologies' | 'posts';
   pages: LessonPrintPage[];
   presets?: LessonPrintPreset[];
+  sourcePost?: any;
+  initialSelectedDocId?: string;
   onSavePresets?: (presets: LessonPrintPreset[]) => Promise<void> | void;
   onEditPrintPages?: () => void;
 }
@@ -46,6 +50,8 @@ export default function LessonPrintPagesModal({
   postCollection,
   pages: rawPages,
   presets: rawPresets,
+  sourcePost,
+  initialSelectedDocId,
   onSavePresets,
   onEditPrintPages,
 }: LessonPrintPagesModalProps) {
@@ -79,6 +85,10 @@ export default function LessonPrintPagesModal({
     maxHeight: number;
   } | null>(null);
   const [presetSaveStatus, setPresetSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [subcollectionPages, setSubcollectionPages] = useState<LessonPrintPage[] | null>(null);
+  const [subcollectionPresets, setSubcollectionPresets] = useState<LessonPrintPreset[] | null>(null);
+  const [isLoadingSubcollection, setIsLoadingSubcollection] = useState<boolean>(false);
+  const [activeDocFilterId, setActiveDocFilterId] = useState<string>('all');
 
   const previewAreaRef = useRef<HTMLDivElement | null>(null);
   const sheetsContainerRef = useRef<HTMLDivElement | null>(null);
@@ -87,8 +97,23 @@ export default function LessonPrintPagesModal({
   const checklistPopoverRef = useRef<HTMLDivElement | null>(null);
   const presetNameInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef<boolean>(false);
+  const appliedInitialSelectionRef = useRef<boolean>(false);
 
-  const pages = useMemo(() => normalizePrintPagesList(rawPages), [rawPages]);
+  const directNormalizedPages = useMemo(() => normalizePrintPagesList(rawPages), [rawPages]);
+  const pages = useMemo(
+    () => (directNormalizedPages.length > 0 ? directNormalizedPages : subcollectionPages || []),
+    [directNormalizedPages, subcollectionPages]
+  );
+  const effectiveRawPresets = useMemo(
+    () =>
+      Array.isArray(rawPresets) && rawPresets.length > 0
+        ? rawPresets
+        : subcollectionPresets && subcollectionPresets.length > 0
+          ? subcollectionPresets
+          : rawPresets,
+    [rawPresets, subcollectionPresets]
+  );
+  const documentGroups = useMemo(() => groupPrintPagesIntoDocuments(pages), [pages]);
   const presetStorageKey = useMemo(
     () => `bsis_print_presets_${postId || postCode || 'local'}`,
     [postId, postCode]
@@ -136,8 +161,35 @@ export default function LessonPrintPagesModal({
       setActivePresetId(null);
       setPresetNameInput('');
       setPresetSetAsDefault(false);
+      setActiveDocFilterId('all');
     },
     [buildSmartDefaultSideMap]
+  );
+
+  const applyDocFilterToState = useCallback(
+    (docId: string | 'all', list: LessonPrintPage[]) => {
+      if (docId === 'all') {
+        applyDefaultAllPages(list);
+        return;
+      }
+      const nextSel: Record<string, boolean> = {};
+      const nextCopies: Record<string, number> = {};
+      const defaultSides = buildSmartDefaultSideMap(list);
+      const nextSideMap: Record<string, DuplexSideChoice> = {};
+      list.forEach((p) => {
+        const matches = p.id === docId || p.parentPageId === docId;
+        nextSel[p.id] = matches;
+        nextCopies[p.id] = copiesMap[p.id] || 1;
+        nextSideMap[p.id] = matches ? defaultSides[p.id] || 'front' : 'skip';
+      });
+      setSelectedIds(nextSel);
+      setCopiesMap((prev) => ({ ...nextCopies, ...prev }));
+      setPageSideMap(nextSideMap);
+      setSingleIndex(0);
+      setActivePresetId(null);
+      setActiveDocFilterId(docId);
+    },
+    [applyDefaultAllPages, buildSmartDefaultSideMap, copiesMap]
   );
 
   const applyPresetToState = useCallback(
@@ -226,15 +278,52 @@ export default function LessonPrintPagesModal({
     return () => window.removeEventListener('resize', updatePos);
   }, [showPageCheckboxDropdown]);
 
-  // Initialize selection, load saved presets (auto-applying Default preset if set), and responsive sidebar
+  // Lazy-load pages & presets from printData subcollection whenever opened without inline pages
+  useEffect(() => {
+    if (!isOpen) {
+      setSubcollectionPages(null);
+      setSubcollectionPresets(null);
+      setIsLoadingSubcollection(false);
+      return;
+    }
+    if (directNormalizedPages.length > 0 || !postId || !postCollection) {
+      setIsLoadingSubcollection(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingSubcollection(true);
+    loadPostPrintData(postCollection, postId, sourcePost)
+      .then((loaded) => {
+        if (cancelled) return;
+        setSubcollectionPages(loaded.pages);
+        if (loaded.presets.length > 0) {
+          setSubcollectionPresets(loaded.presets);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to lazy load post printData:', err);
+        if (!cancelled) setSubcollectionPages([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingSubcollection(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, directNormalizedPages.length, postId, postCollection, sourcePost]);
+
+  // Initialize selection, load saved presets (respecting initialSelectedDocId or Default preset), and responsive sidebar
   useEffect(() => {
     if (!isOpen) {
       wasOpenRef.current = false;
+      appliedInitialSelectionRef.current = false;
       setShowPageCheckboxDropdown(false);
       return;
     }
 
-    const fromProps = normalizePrintPresetsList(rawPresets);
+    const fromProps = normalizePrintPresetsList(effectiveRawPresets);
     let loadedPresets = fromProps;
     if (loadedPresets.length === 0 && typeof window !== 'undefined') {
       try {
@@ -250,19 +339,50 @@ export default function LessonPrintPagesModal({
 
     if (!wasOpenRef.current) {
       wasOpenRef.current = true;
-      const defaultPreset = loadedPresets.find((pr) => pr.isDefault);
-      if (defaultPreset) {
-        applyPresetToState(defaultPreset, pages);
-      } else {
-        applyDefaultAllPages(pages);
-      }
       if (typeof window !== 'undefined') {
         const compact = window.innerWidth < 860;
         setIsCompactViewport(compact);
         setShowControlsPanel(!compact);
       }
     }
-  }, [isOpen, pages, rawPresets, presetStorageKey, applyDefaultAllPages, applyPresetToState]);
+
+    const dataReady =
+      directNormalizedPages.length > 0 ||
+      !postId ||
+      !postCollection ||
+      subcollectionPages !== null;
+
+    if (dataReady && !appliedInitialSelectionRef.current) {
+      appliedInitialSelectionRef.current = true;
+      const hasTargetDoc =
+        Boolean(initialSelectedDocId) &&
+        documentGroups.some((g) => g.docId === initialSelectedDocId);
+      if (hasTargetDoc && initialSelectedDocId) {
+        applyDocFilterToState(initialSelectedDocId, pages);
+      } else {
+        const defaultPreset = loadedPresets.find((pr) => pr.isDefault);
+        if (defaultPreset) {
+          applyPresetToState(defaultPreset, pages);
+        } else {
+          applyDefaultAllPages(pages);
+        }
+      }
+    }
+  }, [
+    isOpen,
+    pages,
+    effectiveRawPresets,
+    presetStorageKey,
+    directNormalizedPages.length,
+    postId,
+    postCollection,
+    subcollectionPages,
+    initialSelectedDocId,
+    documentGroups,
+    applyDefaultAllPages,
+    applyDocFilterToState,
+    applyPresetToState,
+  ]);
 
   // Track viewport resize for responsive mobile/desktop switching
   useEffect(() => {
@@ -495,14 +615,7 @@ export default function LessonPrintPagesModal({
         if (onSavePresets) {
           await onSavePresets(serialized);
         } else if (postId && postCollection) {
-          const { lessonService, methodologyService, postService } = await import('@/services/db');
-          const svc =
-            postCollection === 'methodologies'
-              ? methodologyService
-              : postCollection === 'posts'
-              ? postService
-              : lessonService;
-          await svc.update(postId, { printPresets: serialized });
+          await savePostPrintPresetsOnly(postCollection, postId, serialized, pages);
         }
         setPresetSaveStatus('saved');
         window.setTimeout(() => setPresetSaveStatus('idle'), 2200);
@@ -1173,6 +1286,65 @@ export default function LessonPrintPagesModal({
             </div>
           </div>
 
+          {/* Document Folder Filter Pills (select 1 isolated Print Document quickly) */}
+          {documentGroups.length > 1 && (
+            <div
+              style={{
+                padding: '0.42rem 0.6rem',
+                borderBottom: '1px solid rgba(148, 163, 184, 0.18)',
+                background: 'rgba(15, 23, 42, 0.72)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.3rem',
+                flexShrink: 0,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => applyDocFilterToState('all', pages)}
+                style={{
+                  padding: '0.18rem 0.48rem',
+                  borderRadius: '999px',
+                  border: activeDocFilterId === 'all' ? '1px solid #818cf8' : '1px solid rgba(148,163,184,0.3)',
+                  background: activeDocFilterId === 'all' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
+                  color: '#ffffff',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ទាំងអស់ ({documentGroups.length})
+              </button>
+              {documentGroups.map((grp, dIdx) => {
+                const isSelectedDoc = activeDocFilterId === grp.docId;
+                return (
+                  <button
+                    key={grp.docId}
+                    type="button"
+                    onClick={() => applyDocFilterToState(grp.docId, pages)}
+                    style={{
+                      padding: '0.18rem 0.48rem',
+                      borderRadius: '999px',
+                      border: isSelectedDoc ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.3)',
+                      background: isSelectedDoc ? '#0284c7' : 'rgba(255,255,255,0.06)',
+                      color: '#ffffff',
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      maxWidth: '170px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={`${grp.title} (${grp.pageCount} ទំព័រ)`}
+                  >
+                    {dIdx + 1}. {grp.title} ({grp.pageCount})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Scrollable Original Pages Checklist */}
           <div
             style={{
@@ -1710,6 +1882,68 @@ export default function LessonPrintPagesModal({
               </div>
             </div>
 
+            {documentGroups.length > 1 && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '0.3rem',
+                  marginBottom: '0.3rem',
+                  padding: '0.38rem',
+                  borderRadius: '8px',
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                }}
+              >
+                <div style={{ width: '100%', fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8' }}>
+                  📁 ឯកសារក្នុង Folder ({documentGroups.length}):
+                </div>
+                <button
+                  type="button"
+                  onClick={() => applyDocFilterToState('all', pages)}
+                  style={{
+                    padding: '0.18rem 0.45rem',
+                    borderRadius: '6px',
+                    border: activeDocFilterId === 'all' ? '1px solid #818cf8' : '1px solid rgba(148,163,184,0.28)',
+                    background: activeDocFilterId === 'all' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
+                    color: '#ffffff',
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ទាំងអស់
+                </button>
+                {documentGroups.map((grp, dIdx) => {
+                  const isDocSel = activeDocFilterId === grp.docId;
+                  return (
+                    <button
+                      key={grp.docId}
+                      type="button"
+                      onClick={() => applyDocFilterToState(grp.docId, pages)}
+                      style={{
+                        padding: '0.18rem 0.45rem',
+                        borderRadius: '6px',
+                        border: isDocSel ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.28)',
+                        background: isDocSel ? '#0284c7' : 'rgba(255,255,255,0.06)',
+                        color: '#ffffff',
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        maxWidth: '100%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={`ជ្រើសតែឯកសារ ${grp.title} (${grp.pageCount} ទំព័រ)`}
+                    >
+                      {dIdx + 1}. {grp.title} ({grp.pageCount}ទំ)
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {pages.map((pg, idx) => {
               const sideChoice: DuplexSideChoice = pageSideMap[pg.id] || 'front';
               const checked = duplexEnabled ? sideChoice !== 'skip' : selectedIds[pg.id] !== false;
@@ -1940,7 +2174,9 @@ export default function LessonPrintPagesModal({
                 fontSize: '0.95rem',
               }}
             >
-              សូមធីកជ្រើសទំព័រ Print យ៉ាងតិច ១ នៅផ្នែកខាងឆ្វេង។
+              {isLoadingSubcollection
+                ? 'កំពុងផ្ទុកទំព័រ Print ពី Database...'
+                : 'សូមធីកជ្រើសទំព័រ Print យ៉ាងតិច ១ នៅផ្នែកខាងឆ្វេង។'}
             </div>
           ) : (
             <div

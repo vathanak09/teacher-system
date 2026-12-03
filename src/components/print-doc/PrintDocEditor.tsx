@@ -19,6 +19,7 @@ import {
   PRINT_TEMPLATE_LIST,
   PRINT_TEMPLATE_MAP,
   PrintDocStylePreset,
+  PrintDocumentGroup,
   PrintFloatingElement,
   PrintOrientation,
   PrintTemplateId,
@@ -31,10 +32,12 @@ import {
   createDefaultPrintPage,
   createFloatingElement,
   extractStylePresetFromPage,
+  flattenPrintDocumentGroups,
   generateFloatingElementId,
   generatePrintPageId,
   getA4TilingSpec,
   getPageDimensions,
+  groupPrintPagesIntoDocuments,
   normalizePrintDocStylePresetsList,
   serializePrintDocStylePresetsForDb,
 } from './printDocTypes';
@@ -146,8 +149,8 @@ export interface PrintDocEditorProps {
   onChange: (pages: LessonPrintPage[]) => void;
   postTitle?: string;
   postCode?: string;
-  onQuickSave?: (pages: LessonPrintPage[]) => Promise<void> | void;
-  onOpenPrintPreview?: () => void;
+  onQuickSave?: (pages: LessonPrintPage[], dirtyDocIds?: string[]) => Promise<void> | void;
+  onOpenPrintPreview?: (activeDocId?: string) => void;
 }
 
 const FLOATING_CLIPBOARD_MARKER = '__BSIS_FLOATING_CLIP__:';
@@ -443,6 +446,8 @@ export default function PrintDocEditor({
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
   const [copiedFloatingElement, setCopiedFloatingElement] = useState<PrintFloatingElement | null>(null);
   const [crossPageDropTargetId, setCrossPageDropTargetId] = useState<string | null>(null);
+  const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+  const [renamingDocTitle, setRenamingDocTitle] = useState<string>('');
   const [isDraggingFloating, setIsDraggingFloating] = useState<boolean>(false);
   const [formatBrushMode, setFormatBrushMode] = useState<'off' | 'once' | 'locked'>('off');
   const [formatBrushStyle, setFormatBrushStyle] = useState<FormatBrushStyle | null>(null);
@@ -534,6 +539,46 @@ export default function PrintDocEditor({
   const activePage = useMemo(
     () => pages.find((p) => p.id === activePageId) || pages[0] || null,
     [pages, activePageId]
+  );
+
+  const documentGroups: PrintDocumentGroup[] = useMemo(
+    () => groupPrintPagesIntoDocuments(pages),
+    [pages]
+  );
+
+  const activeDocId = useMemo(
+    () => activePage?.parentPageId || activePage?.id || documentGroups[0]?.docId || '',
+    [activePage, documentGroups]
+  );
+
+  const activeDocGroup = useMemo(
+    () => documentGroups.find((g) => g.docId === activeDocId) || documentGroups[0] || null,
+    [documentGroups, activeDocId]
+  );
+
+  const activeDocPages = useMemo(
+    () => (activeDocGroup ? activeDocGroup.pages : activePage ? [activePage] : []),
+    [activeDocGroup, activePage]
+  );
+
+  const getActiveDocPagesFromRef = useCallback(
+    (sourcePages: LessonPrintPage[] = pagesRef.current, targetPageId?: string): LessonPrintPage[] => {
+      const refPage =
+        (targetPageId ? sourcePages.find((p) => p.id === targetPageId) : null) ||
+        sourcePages.find((p) => p.id === activePageId) ||
+        sourcePages[0];
+      if (!refPage) return [];
+      const rootId = refPage.parentPageId || refPage.id;
+      return sourcePages.filter((p) => p.id === rootId || p.parentPageId === rootId);
+    },
+    [activePageId]
+  );
+
+  // Snapshot of last saved per-document JSON to compute dirtyDocIds accurately on Quick Save
+  const lastSavedGroupJsonRef = useRef<Map<string, string>>(
+    new Map(
+      groupPrintPagesIntoDocuments(pages).map((g) => [g.docId, JSON.stringify(g.pages)])
+    )
   );
 
   const selectedFloatingElement = useMemo(
@@ -1274,7 +1319,7 @@ export default function PrintDocEditor({
 
   const buildCrossPageSelection = useCallback(
     (anchor: CrossPagePoint, focus: CrossPagePoint): CrossPageSelectionState | null => {
-      const currPages = pagesRef.current;
+      const currPages = getActiveDocPagesFromRef(pagesRef.current, anchor.pageId);
       const aIdx = currPages.findIndex((p) => p.id === anchor.pageId);
       const fIdx = currPages.findIndex((p) => p.id === focus.pageId);
       if (aIdx === -1 || fIdx === -1 || aIdx === fIdx) return null;
@@ -1323,7 +1368,7 @@ export default function PrintDocEditor({
         endPageNumber: endIdx + 1,
       };
     },
-    [findPageContentElement]
+    [findPageContentElement, getActiveDocPagesFromRef]
   );
 
   const handleStartTouchCrossSelect = useCallback(() => {
@@ -1346,7 +1391,7 @@ export default function PrintDocEditor({
 
   const handleQuickSelectToAdjacentPage = useCallback(
     (direction: 'next' | 'prev' = 'next') => {
-      const currPages = pagesRef.current;
+      const currPages = getActiveDocPagesFromRef(pagesRef.current, touchCrossAnchor?.pageId);
       const baseAnchor: CrossPagePoint | null =
         touchCrossAnchor ||
         (activePage
@@ -1390,6 +1435,7 @@ export default function PrintDocEditor({
       buildCrossPageSelection,
       clearRememberedSelection,
       findPageContentElement,
+      getActiveDocPagesFromRef,
       touchCrossAnchor,
     ]
   );
@@ -1766,7 +1812,7 @@ export default function PrintDocEditor({
       let lastY = e.clientY;
 
       const resolvePointAtViewport = (cx: number, cy: number): CrossPagePoint | null => {
-        const currPages = pagesRef.current;
+        const currPages = getActiveDocPagesFromRef(pagesRef.current, anchor.pageId);
         if (currPages.length === 0) return null;
         const wrap = canvasWrapRef.current;
         if (!wrap) return null;
@@ -2012,7 +2058,7 @@ export default function PrintDocEditor({
     };
 
     const resolveTouchPoint = (cx: number, cy: number): CrossPagePoint | null => {
-      const currPages = pagesRef.current;
+      const currPages = getActiveDocPagesFromRef(pagesRef.current, anchorPageId);
       if (currPages.length === 0) return null;
       const aIdx = currPages.findIndex((p) => p.id === anchorPageId);
       const cards = currPages.map((pg, idx) => {
@@ -2988,12 +3034,17 @@ export default function PrintDocEditor({
 
   const handleApplyHeaderFooterToAllPages = useCallback(() => {
     if (!activePage) return;
+    const rootId = activePage.parentPageId || activePage.id;
     const pinnedHF = (activePage.floatingItems || [])
       .filter((fi) => fi.repeatRole === 'header' || fi.repeatRole === 'footer')
       .map((fi) => ({ ...fi, repeatGroupId: fi.repeatGroupId || fi.id }));
     const now = Date.now();
+    let docPageCount = 0;
 
     const nextPages = pagesRef.current.map((p) => {
+      const inActiveDoc = p.id === rootId || p.parentPageId === rootId;
+      if (!inActiveDoc) return p;
+      docPageCount += 1;
       if (p.id === activePage.id) return p;
       const bodyFloating = (p.floatingItems || []).filter(
         (fi) => fi.repeatRole !== 'header' && fi.repeatRole !== 'footer'
@@ -3037,7 +3088,9 @@ export default function PrintDocEditor({
 
     pagesRef.current = nextPages;
     onChange(nextPages);
-    showQuickToast(`បានអនុវត្ត Header / Footer & លេខទំព័រ លើគ្រប់ ${nextPages.length} ទំព័ររួចរាល់!`);
+    showQuickToast(
+      `បានអនុវត្ត Header / Footer & លេខទំព័រ លើគ្រប់ ${Math.max(1, docPageCount)} ទំព័រក្នុងឯកសារនេះ!`
+    );
   }, [activePage, onChange, showQuickToast]);
 
   const handleUploadHfImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3074,9 +3127,14 @@ export default function PrintDocEditor({
 
   const handleApplyWatermarkToAllPages = useCallback(() => {
     if (!activePage) return;
+    const rootId = activePage.parentPageId || activePage.id;
     const now = Date.now();
-    const nextPages = pagesRef.current.map((p) =>
-      p.id === activePage.id
+    let docPageCount = 0;
+    const nextPages = pagesRef.current.map((p) => {
+      const inActiveDoc = p.id === rootId || p.parentPageId === rootId;
+      if (!inActiveDoc) return p;
+      docPageCount += 1;
+      return p.id === activePage.id
         ? p
         : {
             ...p,
@@ -3091,11 +3149,11 @@ export default function PrintDocEditor({
             watermarkRotationDeg: activePage.watermarkRotationDeg ?? -32,
             watermarkLayout: activePage.watermarkLayout || 'single',
             updatedAt: now,
-          }
-    );
+          };
+    });
     pagesRef.current = nextPages;
     onChange(nextPages);
-    showQuickToast(`បានអនុវត្ត Watermark លើគ្រប់ ${nextPages.length} ទំព័ររួចរាល់!`);
+    showQuickToast(`បានអនុវត្ត Watermark លើគ្រប់ ${Math.max(1, docPageCount)} ទំព័រក្នុងឯកសារនេះ!`);
   }, [activePage, onChange, showQuickToast]);
 
   // --- Reusable Style Presets (Save / Apply / Default / Delete) ---
@@ -3643,8 +3701,8 @@ export default function PrintDocEditor({
 
   // Page management handlers
   const handleAddPage = (template: PrintTemplateId, initialHtml?: string, customTitle?: string) => {
-    const nextIdx = pages.length + 1;
-    let created = createDefaultPrintPage(template, nextIdx, initialHtml);
+    const nextDocNum = documentGroups.length + 1;
+    let created = createDefaultPrintPage(template, nextDocNum, initialHtml);
     const defaultPreset = stylePresets.find((pr) => pr.isDefault);
     if (defaultPreset) {
       created = {
@@ -3652,7 +3710,8 @@ export default function PrintDocEditor({
         template,
       };
     }
-    if (customTitle) created.title = customTitle;
+    created.title =
+      customTitle || `ឯកសារ ${nextDocNum} (${PRINT_TEMPLATE_MAP[template].shortLabel})`;
     const nextPages = [...pages, created];
     onChange(nextPages);
     setActivePageId(created.id);
@@ -3677,29 +3736,66 @@ export default function PrintDocEditor({
     setActivePageId(created.id);
   };
 
-  const handleDuplicatePage = (page: LessonPrintPage) => {
-    const copy: LessonPrintPage = {
-      ...page,
-      id: generatePrintPageId(),
-      parentPageId: undefined,
-      continuationIndex: undefined,
-      title: `${page.title} (ចម្លង)`,
-      updatedAt: Date.now(),
-    };
-    const idx = pages.findIndex((p) => p.id === page.id);
-    const nextPages = [...pages];
-    nextPages.splice(idx + 1, 0, copy);
-    onChange(nextPages);
-    setActivePageId(copy.id);
+  const handleRenameDocumentGroup = (docId: string, rawTitle: string) => {
+    const trimmed = rawTitle.trim();
+    setRenamingDocId(null);
+    if (!trimmed) return;
+    const now = Date.now();
+    onChange(
+      pagesRef.current.map((p) => (p.id === docId ? { ...p, title: trimmed, updatedAt: now } : p))
+    );
   };
 
-  const handleMovePage = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= pages.length) return;
-    const nextPages = [...pages];
-    const [moved] = nextPages.splice(idx, 1);
-    nextPages.splice(target, 0, moved);
+  const handleDuplicateDocumentGroup = (group: PrintDocumentGroup) => {
+    const now = Date.now();
+    const newRootId = generatePrintPageId();
+    const clonedPages: LessonPrintPage[] = group.pages.map((pg, idx) => ({
+      ...pg,
+      id: idx === 0 ? newRootId : generatePrintPageId(),
+      parentPageId: idx === 0 ? undefined : newRootId,
+      continuationIndex: idx === 0 ? undefined : pg.continuationIndex || idx + 1,
+      title: idx === 0 ? `${group.title} (ចម្លង)` : pg.title,
+      updatedAt: now,
+    }));
+    const idx = documentGroups.findIndex((g) => g.docId === group.docId);
+    const nextGroups = [...documentGroups];
+    const copiedGroup: PrintDocumentGroup = {
+      ...group,
+      docId: newRootId,
+      rootPage: clonedPages[0],
+      pages: clonedPages,
+      title: clonedPages[0].title,
+      updatedAt: now,
+    };
+    nextGroups.splice(idx + 1, 0, copiedGroup);
+    onChange(flattenPrintDocumentGroups(nextGroups));
+    setActivePageId(newRootId);
+  };
+
+  const handleMoveDocumentGroup = (docIdx: number, dir: -1 | 1) => {
+    const target = docIdx + dir;
+    if (target < 0 || target >= documentGroups.length) return;
+    const nextGroups = [...documentGroups];
+    const [moved] = nextGroups.splice(docIdx, 1);
+    nextGroups.splice(target, 0, moved);
+    onChange(flattenPrintDocumentGroups(nextGroups));
+  };
+
+  const handleDeleteDocumentGroup = (group: PrintDocumentGroup) => {
+    if (
+      group.pageCount > 1 &&
+      typeof window !== 'undefined' &&
+      !window.confirm(`លុបឯកសារ «${group.title}» ទាំង ${group.pageCount} ទំព័រមែនទេ?`)
+    ) {
+      return;
+    }
+    const nextPages = pagesRef.current.filter(
+      (p) => p.id !== group.docId && p.parentPageId !== group.docId
+    );
     onChange(nextPages);
+    if (activeDocGroup?.docId === group.docId) {
+      setActivePageId(nextPages[0]?.id || '');
+    }
   };
 
   const handleDeletePage = (id: string) => {
@@ -3716,7 +3812,8 @@ export default function PrintDocEditor({
       });
     onChange(nextPages);
     if (activePageId === id) {
-      setActivePageId(nextPages[0]?.id || '');
+      const targetGroup = nextPages.find((p) => p.id === activeDocGroup?.docId || p.parentPageId === activeDocGroup?.docId);
+      setActivePageId(targetGroup?.id || nextPages[0]?.id || '');
     }
   };
 
@@ -3773,9 +3870,17 @@ export default function PrintDocEditor({
     if (activePage && latestHtml !== null && latestHtml !== activePage.html) {
       onChange(latestPages);
     }
+    const nextGroups = groupPrintPagesIntoDocuments(latestPages);
+    const dirtyDocIds = nextGroups
+      .filter((g) => lastSavedGroupJsonRef.current.get(g.docId) !== JSON.stringify(g.pages))
+      .map((g) => g.docId);
+
     try {
       setQuickSaveState('saving');
-      await onQuickSave(latestPages);
+      await onQuickSave(latestPages, dirtyDocIds);
+      lastSavedGroupJsonRef.current = new Map(
+        nextGroups.map((g) => [g.docId, JSON.stringify(g.pages)])
+      );
       setQuickSaveState('saved');
       window.setTimeout(() => setQuickSaveState('idle'), 2200);
     } catch (err) {
@@ -3978,9 +4083,9 @@ export default function PrintDocEditor({
 
   const activePageIdx = Math.max(
     0,
-    pages.findIndex((p) => p.id === activePage.id)
+    activeDocPages.findIndex((p) => p.id === activePage.id)
   );
-  const totalPagesCount = Math.max(1, pages.length);
+  const totalPagesCount = Math.max(1, activeDocPages.length);
 
   const paperEditableBody = (
     <div
@@ -4264,15 +4369,16 @@ export default function PrintDocEditor({
             type="button"
             onClick={() => setShowPagesPanel((v) => !v)}
             style={showPagesPanel ? btnActive : { ...btnBase, background: '#ffffff', border: '1px solid #cbd5e1' }}
-            title="បង្ហាញ ឬលាក់បញ្ជីទំព័រ Print"
+            title="បង្ហាញ ឬលាក់ Folder ឯកសារ Print"
           >
-            <AppIcon name="layers" size={13} />
+            <AppIcon name="folder" size={13} />
             <span>
-              ទំព័រ ({pages.findIndex((p) => p.id === activePage.id) + 1}/{pages.length})
+              ឯកសារ ({Math.max(1, documentGroups.findIndex((g) => g.docId === activeDocGroup?.docId) + 1)}/{Math.max(1, documentGroups.length)})
+              {activeDocPages.length > 1 ? ` · ទំព័រ ${activePageIdx + 1}/${activeDocPages.length}` : ''}
             </span>
           </button>
 
-          {pages.length > 1 && !crossPageSelection && (
+          {activeDocPages.length > 1 && !crossPageSelection && (
             <button
               type="button"
               onClick={handleStartTouchCrossSelect}
@@ -4647,9 +4753,11 @@ export default function PrintDocEditor({
                                 cursor: 'pointer',
                               }}
                             >
-                              ប្រើទំព័រនេះ
+                              {activeDocPages.length > 1
+                                ? `ប្រើឯកសារនេះ (${activeDocPages.length})`
+                                : 'ប្រើឯកសារនេះ'}
                             </button>
-                            {pages.length > 1 && (
+                            {(documentGroups.length > 1 || pages.length > activeDocPages.length) && (
                               <button
                                 type="button"
                                 onClick={() => handleApplyStylePreset(preset, 'all')}
@@ -4665,7 +4773,7 @@ export default function PrintDocEditor({
                                   cursor: 'pointer',
                                 }}
                               >
-                                ប្រើគ្រប់ទំព័រ ({pages.length})
+                                គ្រប់ឯកសារ ({documentGroups.length})
                               </button>
                             )}
                           </div>
@@ -4765,7 +4873,7 @@ export default function PrintDocEditor({
                 type="button"
                 onClick={() => {
                   commitEditorHtml(false);
-                  onOpenPrintPreview();
+                  onOpenPrintPreview(activeDocGroup?.docId);
                 }}
                 style={{
                   ...btnBase,
@@ -4774,10 +4882,10 @@ export default function PrintDocEditor({
                   padding: '0 0.6rem',
                   height: '28px',
                 }}
-                title="មើលការតម្រៀបលើក្រដាស A4 និងព្រីន / Download PDF & រូបភាព"
+                title="ព្រីន / Download PDF & រូបភាពសម្រាប់ឯកសារបច្ចុប្បន្ន"
               >
                 <AppIcon name="printer" size={14} />
-                <span>ព្រីន ({pages.length})</span>
+                <span>ព្រីន ({activeDocPages.length})</span>
               </button>
             )}
             {onQuickSave && (
@@ -6996,8 +7104,8 @@ export default function PrintDocEditor({
                   </div>
                 )}
 
-                {/* Apply Header/Footer/Page Numbers to ALL Pages */}
-                {pages.length > 1 && (
+                {/* Apply Header/Footer/Page Numbers to ALL Pages in Active Document */}
+                {activeDocPages.length > 1 && (
                   <div style={{ borderTop: '1px solid #e2e8f0', marginTop: '0.55rem', paddingTop: '0.5rem' }}>
                     <button
                       type="button"
@@ -7014,7 +7122,7 @@ export default function PrintDocEditor({
                         cursor: 'pointer',
                       }}
                     >
-                      អនុវត្ត Header / Footer & លេខទំព័រ លើគ្រប់ {pages.length} ទំព័រ
+                      អនុវត្ត Header / Footer & លេខទំព័រ លើគ្រប់ {activeDocPages.length} ទំព័រនៃឯកសារនេះ
                     </button>
                   </div>
                 )}
@@ -7368,7 +7476,7 @@ export default function PrintDocEditor({
                   />
                 </div>
 
-                {pages.length > 1 && (
+                {activeDocPages.length > 1 && (
                   <button
                     type="button"
                     onClick={handleApplyWatermarkToAllPages}
@@ -7384,7 +7492,7 @@ export default function PrintDocEditor({
                       cursor: 'pointer',
                     }}
                   >
-                    អនុវត្ត Watermark លើគ្រប់ {pages.length} ទំព័រ
+                    អនុវត្ត Watermark លើគ្រប់ {activeDocPages.length} ទំព័រនៃឯកសារនេះ
                   </button>
                 )}
             </ResponsivePopoverPanel>
@@ -8091,9 +8199,22 @@ export default function PrintDocEditor({
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>
-                ទំព័រ Print ({pages.length})
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: 0 }}>
+                <AppIcon name="folder" size={14} style={{ color: '#4f46e5', flexShrink: 0 }} />
+                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                  ឯកសារ ({documentGroups.length})
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.66rem',
+                    fontWeight: 700,
+                    color: '#64748b',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  · {pages.length}ទំព័រ
+                </span>
+              </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                 <button
                   ref={starterBtnRef}
@@ -8134,7 +8255,7 @@ export default function PrintDocEditor({
               </div>
             </div>
 
-            {/* Quick Add by Template */}
+            {/* Quick Add Separate New Document in Folder */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.32rem' }}>
               {PRINT_TEMPLATE_LIST.map((tpl) => (
                 <button
@@ -8155,7 +8276,7 @@ export default function PrintDocEditor({
                     justifyContent: 'center',
                     whiteSpace: 'nowrap',
                   }}
-                  title={`បន្ថែមទំព័រ ${tpl.label}`}
+                  title={`បង្កើតឯកសារថ្មីដាច់ដោយឡែក (${tpl.label}) ក្នុង Folder នេះ`}
                 >
                   + {tpl.id === 'card_105x99' ? '10.5×9.9' : tpl.shortLabel}
                 </button>
@@ -8163,56 +8284,52 @@ export default function PrintDocEditor({
             </div>
           </div>
 
-          {/* Pages List (with visual Nested Continuation Link tree) */}
+          {/* Folder Contents: 1 Document = Root Page + Continuation Pages (rendered isolated in canvas) */}
           <div style={{ flex: 1, overflowY: 'auto', padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-            {pages.map((pg, idx) => {
-              const isSelected = pg.id === activePage.id;
-              const meta = PRINT_TEMPLATE_MAP[pg.template] || PRINT_TEMPLATE_MAP.a4;
-              const isNestedChild = Boolean(pg.parentPageId);
-              const parentIndex = isNestedChild
-                ? pages.findIndex((p) => p.id === pg.parentPageId)
-                : -1;
-              const isSidebarDropTarget = crossPageDropTargetId === pg.id;
+            {documentGroups.map((group, docIdx) => {
+              const isDocOpen = group.docId === activeDocGroup?.docId;
+              const meta = PRINT_TEMPLATE_MAP[group.template] || PRINT_TEMPLATE_MAP.a4;
+              const isSidebarDropTarget = crossPageDropTargetId === group.rootPage.id;
+              const isRenaming = renamingDocId === group.docId;
+
               return (
                 <div
-                  key={pg.id}
-                  data-sidebar-drop-page-id={pg.id}
+                  key={group.docId}
+                  data-sidebar-drop-page-id={group.rootPage.id}
                   onClick={() => {
-                    setActivePageId(pg.id);
-                    if (isCompactViewport) setShowPagesPanel(false);
+                    if (isRenaming) return;
+                    setActivePageId(group.rootPage.id);
+                    if (isCompactViewport && group.pageCount <= 1) {
+                      setShowPagesPanel(false);
+                    }
                   }}
                   style={{
-                    marginLeft: isNestedChild ? '14px' : 0,
-                    padding: '0.5rem 0.55rem',
-                    borderRadius: '8px',
+                    padding: '0.52rem 0.56rem',
+                    borderRadius: '9px',
                     borderTop: isSidebarDropTarget
                       ? '2px dashed #2563eb'
-                      : isSelected
+                      : isDocOpen
                       ? '1.5px solid #4f46e5'
                       : '1px solid #e2e8f0',
                     borderRight: isSidebarDropTarget
                       ? '2px dashed #2563eb'
-                      : isSelected
+                      : isDocOpen
                       ? '1.5px solid #4f46e5'
                       : '1px solid #e2e8f0',
                     borderBottom: isSidebarDropTarget
                       ? '2px dashed #2563eb'
-                      : isSelected
+                      : isDocOpen
                       ? '1.5px solid #4f46e5'
                       : '1px solid #e2e8f0',
                     borderLeft: isSidebarDropTarget
                       ? '3px dashed #2563eb'
-                      : isNestedChild
-                      ? '3px solid #6366f1'
-                      : isSelected
-                      ? '1.5px solid #4f46e5'
+                      : isDocOpen
+                      ? '4px solid #4f46e5'
                       : '1px solid #e2e8f0',
                     background: isSidebarDropTarget
                       ? '#dbeafe'
-                      : isSelected
+                      : isDocOpen
                       ? '#eef2ff'
-                      : isNestedChild
-                      ? '#f8fafc'
                       : '#ffffff',
                     boxShadow: isSidebarDropTarget ? '0 0 0 3px rgba(37, 99, 235, 0.2)' : 'none',
                     cursor: 'pointer',
@@ -8235,110 +8352,239 @@ export default function PrintDocEditor({
                         textAlign: 'center',
                       }}
                     >
-                      ទម្លាក់ដើម្បីផ្លាស់មកទំព័រនេះ ↓
+                      ទម្លាក់ដើម្បីផ្លាស់មកឯកសារនេះ ↓
                     </div>
                   )}
+
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
-                    <span
-                      style={{
-                        fontSize: '0.77rem',
-                        fontWeight: 700,
-                        color: isSelected ? '#312e81' : '#1e293b',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {isNestedChild ? '↳ ' : `${idx + 1}. `}
-                      {pg.title || `ទំព័រ ${idx + 1}`}
-                    </span>
-                  </div>
-                  {isNestedChild && (
-                    <div
-                      style={{
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        color: '#4f46e5',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.25rem',
-                      }}
-                    >
-                      <span>
-                        Nested Link · បន្តពីទំព័រ {parentIndex >= 0 ? parentIndex + 1 : 1}
+                    {isRenaming ? (
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: '4px', width: '100%' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renamingDocTitle}
+                          onChange={(e) => setRenamingDocTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleRenameDocumentGroup(group.docId, renamingDocTitle);
+                            } else if (e.key === 'Escape') {
+                              setRenamingDocId(null);
+                            }
+                          }}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            padding: '0.2rem 0.35rem',
+                            borderRadius: '5px',
+                            border: '1px solid #6366f1',
+                            outline: 'none',
+                            background: '#ffffff',
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRenameDocumentGroup(group.docId, renamingDocTitle)}
+                          style={{
+                            ...btnBase,
+                            height: '24px',
+                            minWidth: '24px',
+                            padding: '0 5px',
+                            background: '#4f46e5',
+                            color: '#ffffff',
+                          }}
+                          title="រក្សាទុកឈ្មោះ"
+                        >
+                          <AppIcon name="check" size={12} />
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: '0.77rem',
+                          fontWeight: 800,
+                          color: isDocOpen ? '#312e81' : '#1e293b',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                        }}
+                        title={group.title}
+                      >
+                        <AppIcon name="file-text" size={12} style={{ flexShrink: 0, color: isDocOpen ? '#4338ca' : '#64748b' }} />
+                        <span>
+                          {docIdx + 1}. {group.title || `ឯកសារ ${docIdx + 1}`}
+                        </span>
                       </span>
-                    </div>
-                  )}
+                    )}
+                  </div>
+
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem', flexWrap: 'wrap' }}>
                     <span
                       style={{
-                        fontSize: '0.66rem',
+                        fontSize: '0.65rem',
                         fontWeight: 700,
-                        padding: '0.12rem 0.38rem',
+                        padding: '0.12rem 0.36rem',
                         borderRadius: '4px',
-                        background: isSelected ? '#c7d2fe' : '#f1f5f9',
-                        color: isSelected ? '#3730a3' : '#475569',
+                        background: isDocOpen ? '#c7d2fe' : '#f1f5f9',
+                        color: isDocOpen ? '#3730a3' : '#475569',
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {meta.shortLabel} · {pg.orientation === 'landscape' ? 'ផ្តេក' : 'បញ្ឈរ'}
+                      {meta.shortLabel} · {group.orientation === 'landscape' ? 'ផ្តេក' : 'បញ្ឈរ'} · {group.pageCount} ទំព័រ
                     </span>
+
                     <div
                       style={{ display: 'flex', gap: '2px', flexShrink: 0, marginLeft: 'auto' }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
-                        onClick={() => handleAddNestedContinuationPage(pg)}
+                        onClick={() => {
+                          setRenamingDocId(group.docId);
+                          setRenamingDocTitle(group.title);
+                        }}
+                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0 }}
+                        title="ប្តូរឈ្មោះឯកសារ"
+                      >
+                        <AppIcon name="edit" size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddNestedContinuationPage(group.rootPage)}
                         style={{
                           ...btnBase,
-                          height: isCompactViewport ? '30px' : '22px',
-                          padding: isCompactViewport ? '0 7px' : '0 4px',
-                          fontSize: '0.68rem',
+                          height: isCompactViewport ? '28px' : '22px',
+                          padding: isCompactViewport ? '0 6px' : '0 4px',
+                          fontSize: '0.67rem',
                           color: '#4338ca',
                           background: '#eef2ff',
                           border: '1px solid #c7d2fe',
                         }}
-                        title="បន្ថែមទំព័រត Nested Link ទំហំដូចគ្នា"
+                        title="បន្ថែមទំព័រតបន្តក្នុងឯកសារនេះ (រាប់ជាឯកសារតែ ១)"
                       >
                         +ត
                       </button>
                       <button
                         type="button"
-                        disabled={idx === 0}
-                        onClick={() => handleMovePage(idx, -1)}
-                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0, opacity: idx === 0 ? 0.3 : 0.85 }}
-                        title="ឡើងលើ"
+                        disabled={docIdx === 0}
+                        onClick={() => handleMoveDocumentGroup(docIdx, -1)}
+                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0, opacity: docIdx === 0 ? 0.3 : 0.85 }}
+                        title="រំកិលឯកសារឡើងលើ"
                       >
-                        <AppIcon name="arrow-up" size={13} />
+                        <AppIcon name="arrow-up" size={12} />
                       </button>
                       <button
                         type="button"
-                        disabled={idx === pages.length - 1}
-                        onClick={() => handleMovePage(idx, 1)}
-                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0, opacity: idx === pages.length - 1 ? 0.3 : 0.85 }}
-                        title="ចុះក្រោម"
+                        disabled={docIdx === documentGroups.length - 1}
+                        onClick={() => handleMoveDocumentGroup(docIdx, 1)}
+                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0, opacity: docIdx === documentGroups.length - 1 ? 0.3 : 0.85 }}
+                        title="រំកិលឯកសារចុះក្រោម"
                       >
-                        <AppIcon name="arrow-down" size={13} />
+                        <AppIcon name="arrow-down" size={12} />
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDuplicatePage(pg)}
-                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0 }}
-                        title="ចម្លងទំព័រ"
+                        onClick={() => handleDuplicateDocumentGroup(group)}
+                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0 }}
+                        title="ចម្លងឯកសារទាំងមូល"
                       >
-                        <AppIcon name="copy" size={13} />
+                        <AppIcon name="copy" size={12} />
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeletePage(pg.id)}
-                        style={{ ...btnBase, height: isCompactViewport ? '30px' : '22px', minWidth: isCompactViewport ? '30px' : '22px', padding: 0, color: '#dc2626' }}
-                        title="លុបទំព័រ"
+                        onClick={() => handleDeleteDocumentGroup(group)}
+                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0, color: '#dc2626' }}
+                        title="លុបឯកសារនេះ"
                       >
                         <AppIcon name="trash" size={12} />
                       </button>
                     </div>
                   </div>
+
+                  {/* Continuation pages inside active Document Group */}
+                  {isDocOpen && group.pageCount > 1 && (
+                    <div
+                      style={{
+                        marginTop: '0.25rem',
+                        paddingTop: '0.32rem',
+                        borderTop: '1px dashed #c7d2fe',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.24rem',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {group.pages.map((pg, pIdx) => {
+                        const isPageSelected = pg.id === activePage.id;
+                        const isDropChild = crossPageDropTargetId === pg.id;
+                        return (
+                          <div
+                            key={pg.id}
+                            data-sidebar-drop-page-id={pg.id}
+                            onClick={() => {
+                              setActivePageId(pg.id);
+                              if (isCompactViewport) setShowPagesPanel(false);
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.25rem',
+                              padding: '0.24rem 0.42rem',
+                              borderRadius: '6px',
+                              background: isDropChild
+                                ? '#dbeafe'
+                                : isPageSelected
+                                ? '#4f46e5'
+                                : '#ffffff',
+                              color: isPageSelected ? '#ffffff' : '#334155',
+                              border: isDropChild
+                                ? '1px dashed #2563eb'
+                                : isPageSelected
+                                ? '1px solid #4338ca'
+                                : '1px solid #e2e8f0',
+                              fontSize: '0.7rem',
+                              fontWeight: isPageSelected ? 700 : 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {pIdx === 0 ? `ទំព័រ ${pIdx + 1} (មេ)` : `↳ ទំព័រត ${pIdx + 1}`}
+                            </span>
+                            {pg.parentPageId && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeletePage(pg.id);
+                                }}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: isPageSelected ? '#e0e7ff' : '#ef4444',
+                                  cursor: 'pointer',
+                                  padding: '0 2px',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                }}
+                                title="លុបទំព័រតនេះ"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -8426,9 +8672,124 @@ export default function PrintDocEditor({
           }}
         >
           {(() => {
-            const stackPages = pages.length > 0 ? pages : [activePage];
+            const stackPages =
+              activeDocPages.length > 0 ? activeDocPages : activePage ? [activePage] : [];
+            const activeDocIdx = Math.max(
+              0,
+              documentGroups.findIndex((g) => g.docId === activeDocGroup?.docId)
+            );
+            const docWidthPx = getPageDimensions(
+              (activeDocGroup?.rootPage || activePage).template,
+              (activeDocGroup?.rootPage || activePage).orientation
+            ).widthPx * effectiveZoom;
 
-            return stackPages.map((pg, stackIdx) => {
+            return (
+              <>
+                {documentGroups.length > 0 && (
+                  <div
+                    style={{
+                      width: `${Math.max(260, docWidthPx)}px`,
+                      maxWidth: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.4rem',
+                      flexWrap: 'wrap',
+                      padding: '0.35rem 0.65rem',
+                      borderRadius: '10px',
+                      background: 'rgba(255, 255, 255, 0.9)',
+                      border: '1px solid #cbd5e1',
+                      boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
+                      fontSize: '0.74rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+                      <AppIcon name="folder" size={14} style={{ color: '#4f46e5', flexShrink: 0 }} />
+                      <span style={{ fontWeight: 800, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        ឯកសារទី {activeDocIdx + 1}/{documentGroups.length}: {activeDocGroup?.title || activePage.title}
+                      </span>
+                      <span
+                        style={{
+                          padding: '0.1rem 0.42rem',
+                          borderRadius: '999px',
+                          background: '#eef2ff',
+                          color: '#4338ca',
+                          fontWeight: 700,
+                          fontSize: '0.68rem',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {stackPages.length} ទំព័រ
+                      </span>
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      {documentGroups.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={activeDocIdx <= 0}
+                            onClick={() => {
+                              const prev = documentGroups[activeDocIdx - 1];
+                              if (prev) setActivePageId(prev.rootPage.id);
+                            }}
+                            style={{
+                              ...btnBase,
+                              height: '24px',
+                              padding: '0 0.45rem',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              fontSize: '0.7rem',
+                              opacity: activeDocIdx <= 0 ? 0.4 : 1,
+                            }}
+                            title="បើកឯកសារមុន"
+                          >
+                            ‹ មុន
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeDocIdx >= documentGroups.length - 1}
+                            onClick={() => {
+                              const next = documentGroups[activeDocIdx + 1];
+                              if (next) setActivePageId(next.rootPage.id);
+                            }}
+                            style={{
+                              ...btnBase,
+                              height: '24px',
+                              padding: '0 0.45rem',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              fontSize: '0.7rem',
+                              opacity: activeDocIdx >= documentGroups.length - 1 ? 0.4 : 1,
+                            }}
+                            title="បើកឯកសារបន្ទាប់"
+                          >
+                            បន្ទាប់ ›
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddPage((activeDocGroup?.rootPage || activePage).template)
+                        }
+                        style={{
+                          ...btnBase,
+                          height: '24px',
+                          padding: '0 0.5rem',
+                          background: '#eef2ff',
+                          border: '1px solid #c7d2fe',
+                          color: '#3730a3',
+                          fontSize: '0.7rem',
+                        }}
+                        title="បង្កើតឯកសារ Print ថ្មីដាច់ដោយឡែកក្នុង Folder"
+                      >
+                        + ឯកសារថ្មី
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {stackPages.map((pg, stackIdx) => {
               const isCurrent = pg.id === activePage.id;
               const isDropTarget = crossPageDropTargetId === pg.id;
               const pgDims = getPageDimensions(pg.template, pg.orientation);
@@ -8654,7 +9015,9 @@ export default function PrintDocEditor({
                   </div>
                 </div>
               );
-            });
+            })}
+              </>
+            );
           })()}
         </div>
       </div>
