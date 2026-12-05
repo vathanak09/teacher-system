@@ -86,6 +86,30 @@ const STATUS_SORT_RANK: Record<string, number> = {
   no_date: 4,
 };
 
+const UPCOMING_DAY_PRESETS = [1, 3, 5, 7, 10, 14, 30];
+
+function isUpcomingPaymentRow(item: StudentBillingInfo, upcomingLimit: number): boolean {
+  return (
+    item.statusKey === 'paid' &&
+    item.daysRemaining >= 1 &&
+    item.daysRemaining <= upcomingLimit
+  );
+}
+
+function getPaymentRowHighlightClass(
+  item: StudentBillingInfo,
+  upcomingLimit: number,
+  isChecked = false
+): string {
+  const base =
+    item.statusKey === 'overdue' || item.statusKey === 'due'
+      ? 'pay-row-due-overdue'
+      : isUpcomingPaymentRow(item, upcomingLimit)
+        ? 'pay-row-upcoming'
+        : 'pay-row-normal';
+  return isChecked ? `${base} is-checked` : base;
+}
+
 function compareSortValues(valA: string | number, valB: string | number): number {
   if (typeof valA === 'number' && typeof valB === 'number') {
     return valA - valB;
@@ -188,6 +212,9 @@ export default function PaymentsPage() {
   const [queueDateFilter, setQueueDateFilter] = useState('all'); // 'all' or 'YYYY-MM-DD'
   const [printedDateFilter, setPrintedDateFilter] = useState('all'); // 'all' or 'YYYY-MM-DD'
   const [showInactiveStudents, setShowInactiveStudents] = useState(false);
+  const [allStudentsStatusFilter, setAllStudentsStatusFilter] = useState<
+    'all' | 'due_overdue' | 'upcoming'
+  >('all');
 
   // Batch Print Queue Selection
   const [selectedDueIds, setSelectedDueIds] = useState<string[]>([]);
@@ -461,11 +488,16 @@ export default function PaymentsPage() {
     });
   }, [students, showInactiveStudents]);
 
+  const effectiveUpcomingDays = Math.max(
+    1,
+    Number(customUpcomingDays || syncSettings.upcomingDays || DEFAULT_UPCOMING_PAYMENT_DAYS)
+  );
+
   const billingList = useMemo(() => {
     return activeStudents.map((student) =>
-      computeStudentBillingInfo(student, payments, classesData, undefined, customUpcomingDays)
+      computeStudentBillingInfo(student, payments, classesData, undefined, effectiveUpcomingDays)
     );
-  }, [activeStudents, payments, classesData, customUpcomingDays]);
+  }, [activeStudents, payments, classesData, effectiveUpcomingDays]);
 
   // Unique class options for multi-select filter dropdown
   const classFilterOptions = useMemo(() => {
@@ -570,23 +602,19 @@ export default function PaymentsPage() {
 
   // Due & Overdue List (គិតតាមថ្ងៃខួបចូលរៀន + ចន្លោះថ្ងៃ + ជ្រើសថ្ងៃជាក់លាក់ + ជិតដល់ថ្ងៃ)
   const dueOverdueList = useMemo(() => {
-    const upcomingLimit = Math.max(
-      1,
-      Number(customUpcomingDays || syncSettings.upcomingDays || DEFAULT_UPCOMING_PAYMENT_DAYS)
-    );
     return billingList
       .filter((b) => {
         if (!matchesSearchAndClass(b.student, b.classCode, b.roomAndTeacher)) return false;
         if (dueSubFilter === 'due_only') return b.statusKey === 'due';
         if (dueSubFilter === 'overdue_only') return b.statusKey === 'overdue';
         if (dueSubFilter === 'upcoming_only') {
-          return b.statusKey === 'paid' && b.daysRemaining >= 1 && b.daysRemaining <= upcomingLimit;
+          return isUpcomingPaymentRow(b, effectiveUpcomingDays);
         }
         if (dueSubFilter === 'include_upcoming') {
           return (
             b.statusKey === 'due' ||
             b.statusKey === 'overdue' ||
-            (b.statusKey === 'paid' && b.daysRemaining <= upcomingLimit)
+            isUpcomingPaymentRow(b, effectiveUpcomingDays)
           );
         }
         if (dueSubFilter === 'date_range') {
@@ -604,7 +632,11 @@ export default function PaymentsPage() {
       })
       .sort((a, b) =>
         compareBillingByRules(a, b, (x, y) => {
+          const rankX = STATUS_SORT_RANK[x.statusKey] ?? 9;
+          const rankY = STATUS_SORT_RANK[y.statusKey] ?? 9;
+          if (rankX !== rankY) return rankX - rankY;
           if (y.overdueDays !== x.overdueDays) return y.overdueDays - x.overdueDays;
+          if (x.daysRemaining !== y.daysRemaining) return x.daysRemaining - y.daysRemaining;
           return (x.student.studentId || '').localeCompare(y.student.studentId || '');
         })
       );
@@ -614,11 +646,10 @@ export default function PaymentsPage() {
     dueDateFrom,
     dueDateTo,
     selectedDueDates,
-    customUpcomingDays,
+    effectiveUpcomingDays,
     searchQuery,
     selectedClasses,
     sortRules,
-    syncSettings.upcomingDays,
   ]);
 
   // All Due/Overdue rows for Sync (ignores temporary UI sub-filter except class/search if desired — let's sync full active due/overdue cleanly!)
@@ -1033,7 +1064,10 @@ export default function PaymentsPage() {
     setEditingStudentModal({ student: latest, roomAndTeacher });
   };
 
-  const handleTableUpcomingDaysChange = (raw: string) => {
+  const handleTableUpcomingDaysChange = (
+    raw: string,
+    autoShowUpcomingInDueTab = false
+  ) => {
     setCustomUpcomingDaysInput(raw);
     const trimmed = raw.trim();
     if (!trimmed) return;
@@ -1042,6 +1076,13 @@ export default function PaymentsPage() {
     const clamped = Math.min(365, Math.max(1, parsed));
     setCustomUpcomingDays(clamped);
     setSyncSettings((s) => ({ ...s, upcomingDays: clamped }));
+    if (
+      autoShowUpcomingInDueTab &&
+      activeTab === 'due_overdue' &&
+      (dueSubFilter === 'all' || dueSubFilter === 'due_only' || dueSubFilter === 'overdue_only')
+    ) {
+      setDueSubFilter('include_upcoming');
+    }
     try {
       window.localStorage.setItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY, String(clamped));
     } catch {
@@ -1225,15 +1266,42 @@ export default function PaymentsPage() {
     });
   };
 
+  const matchedBillingStudents = useMemo(() => {
+    return billingList.filter((b) =>
+      matchesSearchAndClass(b.student, b.classCode, b.roomAndTeacher)
+    );
+  }, [billingList, searchQuery, selectedClasses]);
+
+  const filteredHighlightCounts = useMemo(() => {
+    let dueOverdue = 0;
+    let upcoming = 0;
+    matchedBillingStudents.forEach((b) => {
+      if (b.statusKey === 'due' || b.statusKey === 'overdue') {
+        dueOverdue += 1;
+      } else if (isUpcomingPaymentRow(b, effectiveUpcomingDays)) {
+        upcoming += 1;
+      }
+    });
+    return { dueOverdue, upcoming, total: matchedBillingStudents.length };
+  }, [matchedBillingStudents, effectiveUpcomingDays]);
+
   const filteredAllStudents = useMemo(() => {
-    return billingList
-      .filter((b) => matchesSearchAndClass(b.student, b.classCode, b.roomAndTeacher))
+    return matchedBillingStudents
+      .filter((b) => {
+        if (allStudentsStatusFilter === 'due_overdue') {
+          return b.statusKey === 'due' || b.statusKey === 'overdue';
+        }
+        if (allStudentsStatusFilter === 'upcoming') {
+          return isUpcomingPaymentRow(b, effectiveUpcomingDays);
+        }
+        return true;
+      })
       .sort((a, b) =>
         compareBillingByRules(a, b, (x, y) =>
           (x.student.studentId || '').localeCompare(y.student.studentId || '')
         )
       );
-  }, [billingList, searchQuery, selectedClasses, sortRules]);
+  }, [matchedBillingStudents, allStudentsStatusFilter, effectiveUpcomingDays, sortRules]);
 
   // Dashboard Statistics
   const stats = useMemo(() => {
@@ -1244,11 +1312,8 @@ export default function PaymentsPage() {
     );
     const totalDueAmount = dueAndOverdueList.reduce((sum, b) => sum + b.amountDue, 0);
     const paidValidCount = billingList.filter((b) => b.statusKey === 'paid').length;
-    const upcomingCount = billingList.filter(
-      (b) =>
-        b.statusKey === 'paid' &&
-        b.daysRemaining <=
-          Math.max(1, Number(syncSettings.upcomingDays || DEFAULT_UPCOMING_PAYMENT_DAYS))
+    const upcomingCount = billingList.filter((b) =>
+      isUpcomingPaymentRow(b, effectiveUpcomingDays)
     ).length;
 
     const currentYM = toISODateString(new Date()).slice(0, 7);
@@ -1265,7 +1330,7 @@ export default function PaymentsPage() {
       upcomingCount,
       currentMonthRevenue,
     };
-  }, [billingList, payments, syncSettings.upcomingDays]);
+  }, [billingList, payments, effectiveUpcomingDays]);
 
   const generateNextReceiptNo = () => {
     let maxNum = 0;
@@ -1840,7 +1905,7 @@ export default function PaymentsPage() {
           }}
         >
           <div style={{ fontSize: '0.85rem', color: '#d97706', fontWeight: 700 }}>
-            ជិតដល់ថ្ងៃ (ក្នុង {syncSettings.upcomingDays} ថ្ងៃ)
+            ជិតដល់ថ្ងៃ (ក្នុង {effectiveUpcomingDays} ថ្ងៃ)
           </div>
           <div style={{ fontSize: '1.65rem', fontWeight: 800, margin: '0.25rem 0' }}>
             {stats.upcomingCount} នាក់
@@ -2007,57 +2072,17 @@ export default function PaymentsPage() {
                     { value: 'overdue_only', label: 'តែសិស្សលើសថ្ងៃ' },
                     {
                       value: 'upcoming_only',
-                      label: `តែសិស្សជិតដល់ថ្ងៃ (${customUpcomingDays} ថ្ងៃ)`,
+                      label: `តែសិស្សជិតដល់ថ្ងៃ (${effectiveUpcomingDays} ថ្ងៃ)`,
                     },
                     {
                       value: 'include_upcoming',
-                      label: `ដល់ថ្ងៃ, លើសថ្ងៃ & ជិតដល់ (${customUpcomingDays} ថ្ងៃ)`,
+                      label: `ដល់ថ្ងៃ, លើសថ្ងៃ & ជិតដល់ (${effectiveUpcomingDays} ថ្ងៃ)`,
                     },
                     { value: 'date_range', label: 'ជ្រើសចន្លោះថ្ងៃ (ពីថ្ងៃ - ដល់ថ្ងៃ)' },
                     { value: 'select_days', label: 'ជ្រើសថ្ងៃជាក់លាក់ (Tick ថ្ងៃចេញ)' },
                   ]}
                 />
               </div>
-
-              {(dueSubFilter === 'include_upcoming' || dueSubFilter === 'upcoming_only') && (
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    padding: '0.35rem 0.65rem',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--bg-secondary)',
-                  }}
-                >
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                    ចំនួនថ្ងៃជិតដល់៖
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={customUpcomingDaysInput}
-                    onChange={(e) => handleTableUpcomingDaysChange(e.target.value)}
-                    onBlur={() => setCustomUpcomingDaysInput(String(customUpcomingDays))}
-                    style={{
-                      width: '62px',
-                      padding: '0.22rem 0.4rem',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-primary)',
-                      color: 'var(--text-primary)',
-                      fontWeight: 700,
-                      textAlign: 'center',
-                      fontSize: '0.86rem',
-                    }}
-                  />
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    ថ្ងៃ
-                  </span>
-                </div>
-              )}
 
               {dueSubFilter === 'date_range' && (
                 <div
@@ -2204,6 +2229,238 @@ export default function PaymentsPage() {
             </label>
           )}
         </div>
+
+        {(activeTab === 'due_overdue' || activeTab === 'all_students') && (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.65rem',
+              paddingTop: '0.7rem',
+              borderTop: '1px solid var(--border-color)',
+            }}
+          >
+            {/* Color Legend + Quick Filter/Toggle */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTab === 'due_overdue') {
+                    setDueSubFilter('all');
+                  } else {
+                    setAllStudentsStatusFilter((prev) =>
+                      prev === 'due_overdue' ? 'all' : 'due_overdue'
+                    );
+                  }
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.42rem',
+                  padding: '0.32rem 0.65rem',
+                  borderRadius: '999px',
+                  border:
+                    (activeTab === 'all_students' && allStudentsStatusFilter === 'due_overdue') ||
+                    (activeTab === 'due_overdue' &&
+                      (dueSubFilter === 'all' ||
+                        dueSubFilter === 'due_only' ||
+                        dueSubFilter === 'overdue_only'))
+                      ? '1.5px solid rgba(239, 68, 68, 0.7)'
+                      : '1px solid rgba(239, 68, 68, 0.28)',
+                  background: 'rgba(239, 68, 68, 0.1)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title={
+                  activeTab === 'due_overdue'
+                    ? 'បង្ហាញសិស្សដល់ថ្ងៃ និងលើសថ្ងៃ'
+                    : 'ចុចដើម្បីច្រោះមើលតែសិស្សដល់ថ្ងៃ និងលើសថ្ងៃ'
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: '12px',
+                    height: '12px',
+                    borderRadius: '3px',
+                    background: 'rgba(239, 68, 68, 0.28)',
+                    border: '1.5px solid rgba(239, 68, 68, 0.78)',
+                    flexShrink: 0,
+                  }}
+                />
+                <span>ដល់ថ្ងៃ & លើសថ្ងៃ</span>
+                <span className="pay-legend-count-red">
+                  {filteredHighlightCounts.dueOverdue}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTab === 'due_overdue') {
+                    setDueSubFilter((prev) =>
+                      prev === 'include_upcoming' ? 'all' : 'include_upcoming'
+                    );
+                  } else {
+                    setAllStudentsStatusFilter((prev) =>
+                      prev === 'upcoming' ? 'all' : 'upcoming'
+                    );
+                  }
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.42rem',
+                  padding: '0.32rem 0.65rem',
+                  borderRadius: '999px',
+                  border:
+                    (activeTab === 'all_students' && allStudentsStatusFilter === 'upcoming') ||
+                    (activeTab === 'due_overdue' &&
+                      (dueSubFilter === 'include_upcoming' || dueSubFilter === 'upcoming_only'))
+                      ? '1.5px solid rgba(234, 179, 8, 0.85)'
+                      : '1px solid rgba(234, 179, 8, 0.36)',
+                  background: 'rgba(250, 204, 21, 0.16)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title={
+                  activeTab === 'due_overdue'
+                    ? 'ចុចដើម្បីបង្ហាញ ឬលាក់សិស្សជិតដល់ថ្ងៃក្នុងតារាងនេះ'
+                    : 'ចុចដើម្បីច្រោះមើលតែសិស្សជិតដល់ថ្ងៃ'
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: '12px',
+                    height: '12px',
+                    borderRadius: '3px',
+                    background: 'rgba(250, 204, 21, 0.42)',
+                    border: '1.5px solid rgba(234, 179, 8, 0.85)',
+                    flexShrink: 0,
+                  }}
+                />
+                <span>ជិតដល់ថ្ងៃ ({effectiveUpcomingDays} ថ្ងៃ)</span>
+                <span className="pay-legend-count-yellow">
+                  {filteredHighlightCounts.upcoming}
+                </span>
+              </button>
+
+              {activeTab === 'due_overdue' && (
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.38rem',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    paddingLeft: '0.2rem',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={
+                      dueSubFilter === 'include_upcoming' || dueSubFilter === 'upcoming_only'
+                    }
+                    onChange={(e) =>
+                      setDueSubFilter(e.target.checked ? 'include_upcoming' : 'all')
+                    }
+                  />
+                  <span>បង្ហាញសិស្សជិតដល់ថ្ងៃផង</span>
+                </label>
+              )}
+
+              {activeTab === 'all_students' && allStudentsStatusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setAllStudentsStatusFilter('all')}
+                  className="btn btn-outline"
+                  style={{ padding: '0.24rem 0.58rem', fontSize: '0.76rem', borderRadius: '999px' }}
+                >
+                  បង្ហាញទាំងអស់ ({filteredHighlightCounts.total})
+                </button>
+              )}
+            </div>
+
+            {/* Configurable Upcoming Days Selector */}
+            <div
+              style={{
+                display: 'inline-flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.3rem 0.55rem',
+                borderRadius: '11px',
+                border: '1px solid rgba(234, 179, 8, 0.36)',
+                background: 'rgba(250, 204, 21, 0.08)',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  color: 'var(--text-secondary)',
+                  whiteSpace: 'nowrap',
+                  marginRight: '0.1rem',
+                }}
+              >
+                កំណត់ថ្ងៃជិតដល់៖
+              </span>
+
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', flexWrap: 'wrap' }}>
+                {UPCOMING_DAY_PRESETS.map((day) => {
+                  const isActive = effectiveUpcomingDays === day;
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() => handleTableUpcomingDaysChange(String(day), true)}
+                      className={`pay-day-preset-btn${isActive ? ' is-active' : ''}`}
+                      title={`បង្ហាញពណ៌លឿងព្រាលៗសម្រាប់សិស្សជិតដល់ថ្ងៃក្នុង ${day} ថ្ងៃ`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', marginLeft: '0.15rem' }}>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={customUpcomingDaysInput}
+                  onChange={(e) => handleTableUpcomingDaysChange(e.target.value, true)}
+                  onBlur={() => setCustomUpcomingDaysInput(String(effectiveUpcomingDays))}
+                  aria-label="ចំនួនថ្ងៃជិតដល់បង់ប្រាក់"
+                  style={{
+                    width: '54px',
+                    padding: '0.18rem 0.35rem',
+                    borderRadius: '7px',
+                    border: '1px solid rgba(234, 179, 8, 0.48)',
+                    background: 'var(--modal-bg)',
+                    color: 'var(--text-primary)',
+                    fontWeight: 800,
+                    textAlign: 'center',
+                    fontSize: '0.82rem',
+                  }}
+                />
+                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  ថ្ងៃ
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* TAB 1: Due & Overdue Table */}
@@ -2481,12 +2738,13 @@ export default function PaymentsPage() {
                   {dueOverdueList.map((item, idx) => {
                     const idStr = String(item.student.id);
                     const isChecked = selectedDueIds.includes(idStr);
+                    const isUpcoming = isUpcomingPaymentRow(item, effectiveUpcomingDays);
                     return (
                     <tr
                       key={item.student.id}
+                      className={getPaymentRowHighlightClass(item, effectiveUpcomingDays, isChecked)}
                       style={{
                         borderBottom: '1px solid var(--border-color)',
-                        background: isChecked ? 'rgba(245, 158, 11, 0.06)' : 'transparent',
                       }}
                     >
                       <td style={{ textAlign: 'center' }}>
@@ -2511,9 +2769,6 @@ export default function PaymentsPage() {
                         title={item.student.fullName || ''}
                         style={{
                           fontWeight: 700,
-                          background: isChecked
-                            ? 'color-mix(in srgb, #f59e0b 9%, var(--modal-bg))'
-                            : 'var(--modal-bg)',
                         }}
                       >
                         <span className="pay-student-name">{item.student.fullName}</span>
@@ -2529,7 +2784,12 @@ export default function PaymentsPage() {
                         className="no-clip-cell"
                         style={{
                           fontWeight: 700,
-                          color: item.statusKey === 'paid' ? '#2563eb' : '#ef4444',
+                          color:
+                            item.statusKey === 'paid'
+                              ? isUpcoming
+                                ? '#b45309'
+                                : '#2563eb'
+                              : '#ef4444',
                         }}
                       >
                         {(() => {
@@ -2588,42 +2848,19 @@ export default function PaymentsPage() {
                       </td>
                       <td>
                         {item.statusKey === 'overdue' ? (
-                          <span
-                            style={{
-                              padding: '0.2rem 0.55rem',
-                              borderRadius: '999px',
-                              background: 'rgba(239, 68, 68, 0.12)',
-                              color: '#ef4444',
-                              fontWeight: 700,
-                              fontSize: '0.82rem',
-                            }}
-                          >
+                          <span className="pay-status-pill pay-status-pill-overdue">
                             លើស {item.overdueDays} ថ្ងៃ
                           </span>
                         ) : item.statusKey === 'due' ? (
-                          <span
-                            style={{
-                              padding: '0.2rem 0.55rem',
-                              borderRadius: '999px',
-                              background: 'rgba(245, 158, 11, 0.14)',
-                              color: '#d97706',
-                              fontWeight: 700,
-                              fontSize: '0.82rem',
-                            }}
-                          >
+                          <span className="pay-status-pill pay-status-pill-due">
                             ដល់ថ្ងៃបង់ (0 ថ្ងៃ)
                           </span>
+                        ) : isUpcoming ? (
+                          <span className="pay-status-pill pay-status-pill-upcoming">
+                            ជិតដល់ថ្ងៃ • សល់ {item.daysRemaining} ថ្ងៃ
+                          </span>
                         ) : (
-                          <span
-                            style={{
-                              padding: '0.2rem 0.55rem',
-                              borderRadius: '999px',
-                              background: 'rgba(59, 130, 246, 0.12)',
-                              color: '#3b82f6',
-                              fontWeight: 600,
-                              fontSize: '0.82rem',
-                            }}
-                          >
+                          <span className="pay-status-pill pay-status-pill-future">
                             សល់ {item.daysRemaining} ថ្ងៃ
                           </span>
                         )}
@@ -3435,8 +3672,14 @@ export default function PaymentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredAllStudents.map((b, idx) => (
-                  <tr key={b.student.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                {filteredAllStudents.map((b, idx) => {
+                  const isUpcoming = isUpcomingPaymentRow(b, effectiveUpcomingDays);
+                  return (
+                  <tr
+                    key={b.student.id}
+                    className={getPaymentRowHighlightClass(b, effectiveUpcomingDays, false)}
+                    style={{ borderBottom: '1px solid var(--border-color)' }}
+                  >
                     <td>{idx + 1}</td>
                     <td>
                       <code>{b.student.studentId || '-'}</code>
@@ -3444,7 +3687,7 @@ export default function PaymentsPage() {
                     <td
                       className="pay-student-col"
                       title={b.student.fullName || ''}
-                      style={{ fontWeight: 700, background: 'var(--modal-bg)' }}
+                      style={{ fontWeight: 700 }}
                     >
                       <span className="pay-student-name">{b.student.fullName}</span>
                     </td>
@@ -3458,7 +3701,7 @@ export default function PaymentsPage() {
                     <td>
                       {b.statusKey === 'overdue' ? (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                          <span style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', fontWeight: 700, fontSize: '0.82rem' }}>
+                          <span className="pay-status-pill pay-status-pill-overdue">
                             {b.statusLabel}
                           </span>
                           {getEffectiveNoticePrintCount(b.student, b.dueDateStr) > 0 && (
@@ -3469,7 +3712,7 @@ export default function PaymentsPage() {
                         </div>
                       ) : b.statusKey === 'due' ? (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                          <span style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.14)', color: '#d97706', fontWeight: 700, fontSize: '0.82rem' }}>
+                          <span className="pay-status-pill pay-status-pill-due">
                             {b.statusLabel}
                           </span>
                           {getEffectiveNoticePrintCount(b.student, b.dueDateStr) > 0 && (
@@ -3478,8 +3721,12 @@ export default function PaymentsPage() {
                             </span>
                           )}
                         </div>
+                      ) : isUpcoming ? (
+                        <span className="pay-status-pill pay-status-pill-upcoming">
+                          {b.statusLabel}
+                        </span>
                       ) : b.statusKey === 'paid' ? (
-                        <span style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.12)', color: '#10b981', fontWeight: 700, fontSize: '0.82rem' }}>
+                        <span className="pay-status-pill pay-status-pill-paid">
                           {b.statusLabel}
                         </span>
                       ) : (
@@ -3541,7 +3788,8 @@ export default function PaymentsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filteredAllStudents.length === 0 && (
                   <tr>
                     <td colSpan={10} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
@@ -4269,7 +4517,7 @@ export default function PaymentsPage() {
                   <input
                     type="number"
                     min="1"
-                    max="30"
+                    max="365"
                     value={syncSettings.upcomingDays}
                     onChange={(e) =>
                       setSyncSettings((s) => ({

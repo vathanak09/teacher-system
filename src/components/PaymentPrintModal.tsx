@@ -9,10 +9,18 @@ import {
 } from '@/utils/paymentBilling';
 import OfficialReceiptCard, {
   OfficialReceiptItem,
+  RECEIPT_FIELD_META,
   ReceiptCardSharedProps,
+  ReceiptFieldKey,
+  ReceiptFieldStyle,
+  ReceiptFieldStylesMap,
   ReceiptOrientation,
   ReceiptTemplateId,
 } from './OfficialReceiptCard';
+import {
+  BUILTIN_RICH_FONT_CHOICES,
+  formatLocalFontFamilyCss,
+} from '@/components/scores/certificateRichText';
 import {
   ModernNavyReceiptCard,
   ModernRoyalReceiptCard,
@@ -36,11 +44,17 @@ import {
   useTableSelection,
 } from '@/components/print/printStylePresets';
 
-export type ReceiptPrintLayout =
-  | 'a4_4up_landscape'
-  | 'a4_4up_portrait'
-  | 'a6_landscape'
-  | 'a6_portrait';
+export type ReceiptPrintLayout = 'a4_4up_landscape' | 'a5_2up_portrait';
+
+const RECEIPT_FIELD_STYLES_STORAGE_KEY = 'bsis_receipt_field_styles_v1';
+
+const RECEIPT_FIELD_COLOR_SWATCHES: Array<{ label: string; value: string }> = [
+  { label: 'ខ្មៅ', value: '#000000' },
+  { label: 'ខៀវ', value: '#1e3a8a' },
+  { label: 'ក្រហម', value: '#b91c1c' },
+  { label: 'ត្នោត', value: '#9b3a24' },
+  { label: 'បៃតង', value: '#0f766e' },
+];
 
 const LAYOUT_SPECS: Record<
   ReceiptPrintLayout,
@@ -48,7 +62,13 @@ const LAYOUT_SPECS: Record<
     label: string;
     shortLabel: string;
     orientation: ReceiptOrientation;
-    perPage: 1 | 4;
+    perPage: 2 | 4;
+    cols: 1 | 2;
+    rows: 2;
+    slotW: string;
+    slotH: string;
+    slotWPx: number;
+    slotHPx: number;
     sheetW: string;
     sheetH: string;
     sheetWPx: number;
@@ -62,48 +82,36 @@ const LAYOUT_SPECS: Record<
     shortLabel: 'A4 ផ្ដេក 4/ទំព័រ',
     orientation: 'landscape',
     perPage: 4,
+    cols: 2,
+    rows: 2,
+    slotW: '14.85cm',
+    slotH: '10.5cm',
+    slotWPx: 561.26,
+    slotHPx: 396.85,
     sheetW: '29.7cm',
     sheetH: '21cm',
     sheetWPx: 1122.52,
     sheetHPx: 793.7,
     pageCss: '@page { size: A4 landscape; margin: 0; }',
-    hint: 'A4 Landscape • 4 វិក្កយបត្រ/ទំព័រ (10.5cm × 14.85cm)',
+    hint: 'A4 ផ្ដេក • 4 វិក្កយបត្រ/ទំព័រ (14.85cm × 10.5cm)',
   },
-  a4_4up_portrait: {
-    label: 'A4 បញ្ឈរ (4/ទំព័រ)',
-    shortLabel: 'A4 បញ្ឈរ 4/ទំព័រ',
-    orientation: 'portrait',
-    perPage: 4,
-    sheetW: '21cm',
-    sheetH: '29.7cm',
-    sheetWPx: 793.7,
-    sheetHPx: 1122.52,
-    pageCss: '@page { size: A4 portrait; margin: 0; }',
-    hint: 'A4 Portrait • 4 វិក្កយបត្រ/ទំព័រ (10.5cm × 14.85cm)',
-  },
-  a6_landscape: {
-    label: 'A6 ផ្ដេក (1/ទំព័រ)',
-    shortLabel: 'A6 ផ្ដេក',
+  a5_2up_portrait: {
+    label: 'A5 បញ្ឈរ (2/ទំព័រ)',
+    shortLabel: 'A5 បញ្ឈរ 2/ទំព័រ',
     orientation: 'landscape',
-    perPage: 1,
-    sheetW: '14.85cm',
-    sheetH: '10.5cm',
-    sheetWPx: 561.26,
-    sheetHPx: 396.85,
-    pageCss: '@page { size: 148.5mm 105mm; margin: 0; }',
-    hint: 'ក្រដាស A6 ផ្ដេក • 1 វិក្កយបត្រ/ទំព័រ (14.85cm × 10.5cm)',
-  },
-  a6_portrait: {
-    label: 'A6 បញ្ឈរ (1/ទំព័រ)',
-    shortLabel: 'A6 បញ្ឈរ',
-    orientation: 'portrait',
-    perPage: 1,
-    sheetW: '10.5cm',
-    sheetH: '14.85cm',
-    sheetWPx: 396.85,
-    sheetHPx: 561.26,
-    pageCss: '@page { size: 105mm 148.5mm; margin: 0; }',
-    hint: 'ក្រដាស A6 បញ្ឈរ • 1 វិក្កយបត្រ/ទំព័រ (10.5cm × 14.85cm)',
+    perPage: 2,
+    cols: 1,
+    rows: 2,
+    slotW: '14.8cm',
+    slotH: '10.5cm',
+    slotWPx: 559.37,
+    slotHPx: 396.85,
+    sheetW: '14.8cm',
+    sheetH: '21cm',
+    sheetWPx: 559.37,
+    sheetHPx: 793.7,
+    pageCss: '@page { size: A5 portrait; margin: 0; }',
+    hint: 'A5 បញ្ឈរ • 2 វិក្កយបត្រ/ទំព័រ (14.8cm × 10.5cm)',
   },
 };
 
@@ -218,9 +226,25 @@ export default function PaymentPrintModal({
   const [activePageIdx, setActivePageIdx] = useState(0);
   const portalRootRef = useRef<HTMLDivElement>(null);
 
+  // Per-Textbox Font Family & Font Size customization
+  const [fieldStyles, setFieldStyles] = useState<ReceiptFieldStylesMap>({});
+  const [activeField, setActiveField] = useState<ReceiptFieldKey>('studentName');
+  const [localPcFonts, setLocalPcFonts] = useState<string[]>([]);
+  const [isLoadingPcFonts, setIsLoadingPcFonts] = useState(false);
+  const [customFieldFontInput, setCustomFieldFontInput] = useState('');
+
   const printStyle = usePrintDocumentStyle('receipt', Boolean(doc));
   const tableSelection = useTableSelection(Boolean(doc));
   const { focusRequest, requestFocus } = usePrintSidebarFocus();
+
+  const handleSelectReceiptField = useCallback(
+    (field: ReceiptFieldKey) => {
+      setActiveField(field);
+      setIsSidebarOpen(true);
+      requestFocus('doc', 'receipt-textboxes');
+    },
+    [requestFocus]
+  );
 
   const handleAreaSelected = useCallback(
     (area: PrintSelectedArea) => {
@@ -258,10 +282,83 @@ export default function PaymentPrintModal({
       if (savedPrePrinted === '1') {
         setPrePrintedOnly(true);
       }
+      const savedFieldStylesRaw = localStorage.getItem(RECEIPT_FIELD_STYLES_STORAGE_KEY);
+      if (savedFieldStylesRaw) {
+        const parsed = JSON.parse(savedFieldStylesRaw);
+        if (parsed && typeof parsed === 'object') {
+          setFieldStyles(parsed as ReceiptFieldStylesMap);
+        }
+      }
     } catch {
       // ignore storage errors
     }
   }, []);
+
+  const persistFieldStyles = (next: ReceiptFieldStylesMap) => {
+    try {
+      localStorage.setItem(RECEIPT_FIELD_STYLES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const patchReceiptFieldStyle = (
+    key: ReceiptFieldKey,
+    patch: Partial<ReceiptFieldStyle>
+  ) => {
+    setFieldStyles((prev) => {
+      const merged: ReceiptFieldStyle = { ...(prev[key] || {}), ...patch };
+      (Object.keys(merged) as Array<keyof ReceiptFieldStyle>).forEach((k) => {
+        if (merged[k] === undefined || merged[k] === '') {
+          delete merged[k];
+        }
+      });
+      const next: ReceiptFieldStylesMap = { ...prev };
+      if (Object.keys(merged).length === 0) {
+        delete next[key];
+      } else {
+        next[key] = merged;
+      }
+      persistFieldStyles(next);
+      return next;
+    });
+  };
+
+  const resetReceiptFieldStyle = (key: ReceiptFieldKey) => {
+    setFieldStyles((prev) => {
+      if (!prev[key]) return prev;
+      const next: ReceiptFieldStylesMap = { ...prev };
+      delete next[key];
+      persistFieldStyles(next);
+      return next;
+    });
+  };
+
+  const resetAllReceiptFieldStyles = () => {
+    setFieldStyles({});
+    persistFieldStyles({});
+  };
+
+  const handleLoadLocalPcFonts = async () => {
+    if (typeof window === 'undefined') return;
+    const queryFn = (window as any).queryLocalFonts;
+    if (typeof queryFn !== 'function') return;
+    setIsLoadingPcFonts(true);
+    try {
+      const list = await queryFn();
+      const set = new Set<string>();
+      for (const f of list || []) {
+        if (f && typeof f.family === 'string' && f.family.trim()) {
+          set.add(f.family.trim());
+        }
+      }
+      setLocalPcFonts(Array.from(set).sort((a, b) => a.localeCompare(b)));
+    } catch {
+      // ignore permission denial
+    } finally {
+      setIsLoadingPcFonts(false);
+    }
+  };
 
   const handleTogglePrePrintedOnly = (checked: boolean) => {
     setPrePrintedOnly(checked);
@@ -525,13 +622,13 @@ export default function PaymentPrintModal({
       );
     }
 
-    const slotW = activeSpec.orientation === 'portrait' ? '10.5cm' : '14.85cm';
-    const slotH = activeSpec.orientation === 'portrait' ? '14.85cm' : '10.5cm';
-    const singleSlotWPx = activeSpec.orientation === 'portrait' ? 396.85 : 561.26;
-    const singleSlotHPx = activeSpec.orientation === 'portrait' ? 561.26 : 396.85;
+    const slotW = activeSpec.slotW;
+    const slotH = activeSpec.slotH;
+    const singleSlotWPx = activeSpec.slotWPx;
+    const singleSlotHPx = activeSpec.slotHPx;
     const singleCardScale = Math.min(
       1.35,
-      Math.max(0.75, previewScale * (activeSpec.perPage === 4 ? 1.65 : 1.15))
+      Math.max(0.75, previewScale * (activeSpec.perPage === 4 ? 1.65 : 1.12))
     );
     const activeSingleItem =
       filteredReceiptItems[Math.min(activePageIdx, filteredReceiptItems.length - 1)];
@@ -620,6 +717,8 @@ export default function PaymentPrintModal({
                   {renderReceiptCardByTemplate(templateId, {
                     item: activeSingleItem,
                     orientation: activeSpec.orientation,
+                    slotW,
+                    slotH,
                     schoolPhone,
                     schoolAddress,
                     cashierName,
@@ -630,6 +729,9 @@ export default function PaymentPrintModal({
                     prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
                     showCutRight: false,
                     showCutBottom: false,
+                    fieldStyles,
+                    activeField,
+                    onSelectField: handleSelectReceiptField,
                   })}
                 </PrintInteractiveSheet>
               </div>
@@ -688,11 +790,10 @@ export default function PaymentPrintModal({
                   width: activeSpec.sheetW,
                   height: activeSpec.sheetH,
                   background: '#ffffff',
-                  display: activeSpec.perPage === 4 ? 'grid' : 'block',
+                  display: 'grid',
                   gridTemplateColumns:
-                    activeSpec.perPage === 4 ? `${slotW} ${slotW}` : undefined,
-                  gridTemplateRows:
-                    activeSpec.perPage === 4 ? `${slotH} ${slotH}` : undefined,
+                    activeSpec.cols === 2 ? `${slotW} ${slotW}` : slotW,
+                  gridTemplateRows: `${slotH} ${slotH}`,
                   boxShadow: '0 20px 45px rgba(0, 0, 0, 0.35)',
                   borderRadius: '4px',
                   overflow: 'hidden',
@@ -700,53 +801,36 @@ export default function PaymentPrintModal({
                   transform: previewScale < 1 ? `scale(${previewScale})` : 'none',
                 }}
               >
-                {activeSpec.perPage === 4
-                  ? [0, 1, 2, 3].map((slotIdx) => {
-                      const slotItem = pageItems[slotIdx];
-                      const isLeftCol = slotIdx % 2 === 0;
-                      const isTopRow = slotIdx < 2;
+                {Array.from({ length: activeSpec.perPage }, (_, slotIdx) => {
+                  const slotItem = pageItems[slotIdx];
+                  const isLeftCol = activeSpec.cols === 2 && slotIdx % 2 === 0;
+                  const isTopRow = slotIdx < activeSpec.cols;
 
-                      if (!slotItem) {
-                        return (
-                          <div
-                            key={`empty-${pageIdx}-${slotIdx}`}
-                            style={{
-                              width: slotW,
-                              height: slotH,
-                              boxSizing: 'border-box',
-                              background: '#ffffff',
-                              borderRight:
-                                showCutLines && isLeftCol ? '0.45pt dashed #e2e8f0' : 'none',
-                              borderBottom:
-                                showCutLines && isTopRow ? '0.45pt dashed #e2e8f0' : 'none',
-                            }}
-                          />
-                        );
-                      }
+                  if (!slotItem) {
+                    return (
+                      <div
+                        key={`empty-${pageIdx}-${slotIdx}`}
+                        style={{
+                          width: slotW,
+                          height: slotH,
+                          boxSizing: 'border-box',
+                          background: '#ffffff',
+                          borderRight:
+                            showCutLines && isLeftCol ? '0.45pt dashed #e2e8f0' : 'none',
+                          borderBottom:
+                            showCutLines && isTopRow ? '0.45pt dashed #e2e8f0' : 'none',
+                        }}
+                      />
+                    );
+                  }
 
-                      return (
-                        <React.Fragment key={slotItem.payment?.id || `slot-${pageIdx}-${slotIdx}`}>
-                          {renderReceiptCardByTemplate(templateId, {
-                            item: slotItem,
-                            orientation: activeSpec.orientation,
-                            schoolPhone,
-                            schoolAddress,
-                            cashierName,
-                            cashierSignatureUrl: effectiveSignatureUrl,
-                            headerLogoUrl,
-                            showAmount,
-                            showSignature,
-                            prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
-                            showCutRight: showCutLines && isLeftCol,
-                            showCutBottom: showCutLines && isTopRow,
-                          })}
-                        </React.Fragment>
-                      );
-                    })
-                  : pageItems[0]
-                    ? renderReceiptCardByTemplate(templateId, {
-                        item: pageItems[0],
+                  return (
+                    <React.Fragment key={slotItem.payment?.id || `slot-${pageIdx}-${slotIdx}`}>
+                      {renderReceiptCardByTemplate(templateId, {
+                        item: slotItem,
                         orientation: activeSpec.orientation,
+                        slotW,
+                        slotH,
                         schoolPhone,
                         schoolAddress,
                         cashierName,
@@ -755,10 +839,15 @@ export default function PaymentPrintModal({
                         showAmount,
                         showSignature,
                         prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
-                        showCutRight: false,
-                        showCutBottom: false,
-                      })
-                    : null}
+                        showCutRight: showCutLines && isLeftCol,
+                        showCutBottom: showCutLines && isTopRow,
+                        fieldStyles,
+                        activeField,
+                        onSelectField: handleSelectReceiptField,
+                      })}
+                    </React.Fragment>
+                  );
+                })}
               </PrintInteractiveSheet>
             </div>
           </div>
@@ -1001,6 +1090,7 @@ export default function PaymentPrintModal({
     showSignature,
     prePrintedOnly,
     sortByClass,
+    fieldStyles,
   });
 
   const applyDocOptions = (opts: Record<string, any>) => {
@@ -1018,6 +1108,11 @@ export default function PaymentPrintModal({
     if (typeof opts.showSignature === 'boolean') setShowSignature(opts.showSignature);
     if (typeof opts.prePrintedOnly === 'boolean') handleTogglePrePrintedOnly(opts.prePrintedOnly);
     if (typeof opts.sortByClass === 'boolean') setSortByClass(opts.sortByClass);
+    if (opts.fieldStyles && typeof opts.fieldStyles === 'object') {
+      const next = opts.fieldStyles as ReceiptFieldStylesMap;
+      setFieldStyles(next);
+      persistFieldStyles(next);
+    }
   };
 
   return createPortal(
@@ -1083,7 +1178,7 @@ export default function PaymentPrintModal({
                 checked={singlePageView}
                 onChange={setSinglePageView}
                 label="មើលម្ដង ១ ឈ្មោះ"
-                title="ធីកដើម្បីបង្ហាញវិក្កយបត្រជាឈ្មោះម្ដងមួយៗ (មិនដាក់ក្នុងក្រដាស A4) • ពេល Print នៅតែព្រីន A4 គ្រប់ទំព័រ"
+                title="ធីកដើម្បីបង្ហាញវិក្កយបត្រជាឈ្មោះម្ដងមួយៗ • ពេល Print នៅតែព្រីនតាមក្រដាស A4 / A5 គ្រប់ទំព័រ"
               />
             )}
 
@@ -1285,14 +1380,14 @@ export default function PaymentPrintModal({
                           type="button"
                           onClick={() => handleSelectLayout(layoutKey)}
                           style={{
-                            padding: '0.34rem 0.45rem',
+                            padding: '0.38rem 0.45rem',
                             borderRadius: '7px',
                             border: active
                               ? '1.5px solid #34d399'
                               : '1px solid rgba(255,255,255,0.18)',
                             background: active ? '#059669' : '#0f172a',
                             color: '#ffffff',
-                            fontSize: '0.73rem',
+                            fontSize: '0.74rem',
                             fontWeight: active ? 800 : 600,
                             cursor: 'pointer',
                           }}
@@ -1302,6 +1397,559 @@ export default function PaymentPrintModal({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Per-Textbox Font Family & Font Size Card */}
+                <div
+                  data-sidebar-section="receipt-textboxes"
+                  style={{
+                    background: 'rgba(30, 41, 59, 0.72)',
+                    border: '1px solid rgba(167, 139, 250, 0.3)',
+                    borderRadius: '10px',
+                    padding: '0.62rem 0.7rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.48rem',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#c4b5fd' }}>
+                      ពុម្ពអក្សរ &amp; ទំហំតាម Textbox
+                    </span>
+                    {Object.keys(fieldStyles).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={resetAllReceiptFieldStyles}
+                        style={{
+                          padding: '0.14rem 0.42rem',
+                          borderRadius: '5px',
+                          border: '1px solid rgba(248, 113, 113, 0.45)',
+                          background: 'rgba(239, 68, 68, 0.16)',
+                          color: '#fecaca',
+                          fontSize: '0.66rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        សម្អាតទាំងអស់ ({Object.keys(fieldStyles).length})
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: '0.68rem', color: '#94a3b8', lineHeight: 1.35 }}>
+                    ចុចលើប្រអប់ណាមួយលើវិក្កយបត្រ ឬជ្រើសខាងក្រោមដើម្បីប្ដូរពុម្ពអក្សរ និងទំហំដាច់ដោយឡែក៖
+                  </div>
+
+                  {/* Selectable Textbox Chips */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                      gap: '0.24rem',
+                    }}
+                  >
+                    {RECEIPT_FIELD_META.map((meta) => {
+                      const isAct = activeField === meta.key;
+                      const isCustomized = Boolean(fieldStyles[meta.key]);
+                      return (
+                        <button
+                          key={meta.key}
+                          type="button"
+                          onClick={() => setActiveField(meta.key)}
+                          title={meta.label}
+                          style={{
+                            position: 'relative',
+                            padding: '0.26rem 0.28rem',
+                            borderRadius: '6px',
+                            border: isAct
+                              ? '1.5px solid #a78bfa'
+                              : isCustomized
+                                ? '1px solid rgba(251, 191, 36, 0.55)'
+                                : '1px solid rgba(255,255,255,0.14)',
+                            background: isAct
+                              ? 'rgba(139, 92, 246, 0.28)'
+                              : isCustomized
+                                ? 'rgba(251, 191, 36, 0.1)'
+                                : '#0f172a',
+                            color: isAct ? '#ffffff' : '#e2e8f0',
+                            fontSize: '0.66rem',
+                            fontWeight: isAct || isCustomized ? 700 : 500,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            textAlign: 'center',
+                          }}
+                        >
+                          {meta.label}
+                          {isCustomized && (
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                position: 'absolute',
+                                top: '2px',
+                                right: '2px',
+                                width: '5px',
+                                height: '5px',
+                                borderRadius: '50%',
+                                background: '#fbbf24',
+                              }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const activeMeta =
+                      RECEIPT_FIELD_META.find((m) => m.key === activeField) ||
+                      RECEIPT_FIELD_META[0];
+                    const cfg = fieldStyles[activeField] || {};
+                    const curFont = cfg.fontFamily || '';
+                    const curSizePt =
+                      typeof cfg.fontSizePt === 'number'
+                        ? cfg.fontSizePt
+                        : activeMeta.defaultSizePt;
+
+                    return (
+                      <div
+                        style={{
+                          background: 'rgba(15, 23, 42, 0.72)',
+                          border: '1px solid rgba(167, 139, 250, 0.28)',
+                          borderRadius: '8px',
+                          padding: '0.48rem 0.55rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.42rem',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                          }}
+                        >
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#e9d5ff' }}>
+                            កែប្រែប្រអប់៖ {activeMeta.label}
+                          </span>
+                          {Object.keys(cfg).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => resetReceiptFieldStyle(activeField)}
+                              style={{
+                                padding: '0.12rem 0.38rem',
+                                borderRadius: '4px',
+                                border: '1px solid #475569',
+                                background: '#1e293b',
+                                color: '#cbd5e1',
+                                fontSize: '0.65rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              កំណត់ប្រអប់នេះដើម
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Font Family Selector */}
+                        <div>
+                          <div style={{ fontSize: '0.68rem', color: '#94a3b8', marginBottom: '0.18rem' }}>
+                            ពុម្ពអក្សរ (Font)
+                          </div>
+                          <select
+                            aria-label={`ពុម្ពអក្សរសម្រាប់ ${activeMeta.label}`}
+                            value={curFont}
+                            onChange={(e) =>
+                              patchReceiptFieldStyle(activeField, {
+                                fontFamily: e.target.value || undefined,
+                              })
+                            }
+                            style={{
+                              width: '100%',
+                              padding: '0.32rem 0.45rem',
+                              borderRadius: '6px',
+                              border: '1px solid #475569',
+                              background: '#0f172a',
+                              color: '#f8fafc',
+                              fontSize: '0.73rem',
+                            }}
+                          >
+                            <option value="">លំនាំដើមរបស់គំរូ (Default)</option>
+                            {curFont &&
+                              !BUILTIN_RICH_FONT_CHOICES.some((f) => f.value === curFont) &&
+                              !localPcFonts.some(
+                                (fam) => formatLocalFontFamilyCss(fam) === curFont
+                              ) && <option value={curFont}>ផ្ទាល់ខ្លួន៖ {curFont}</option>}
+                            {(['khmer_web', 'khmer_pc', 'english_web', 'english_pc'] as const).map(
+                              (grp) => {
+                                const itemsForGrp = BUILTIN_RICH_FONT_CHOICES.filter(
+                                  (f) => f.group === grp
+                                );
+                                const grpLabel =
+                                  grp === 'khmer_web'
+                                    ? 'ពុម្ពអក្សរខ្មែរ Web'
+                                    : grp === 'khmer_pc'
+                                      ? 'ពុម្ពអក្សរខ្មែរ PC (Khmer OS)'
+                                      : grp === 'english_web'
+                                        ? 'English Web'
+                                        : 'English PC';
+                                return (
+                                  <optgroup key={grp} label={grpLabel}>
+                                    {itemsForGrp.map((f) => (
+                                      <option key={f.value} value={f.value}>
+                                        {f.label}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                );
+                              }
+                            )}
+                            {localPcFonts.length > 0 && (
+                              <optgroup label={`Font ក្នុងកុំព្យូទ័រ (${localPcFonts.length})`}>
+                                {localPcFonts.map((fam) => (
+                                  <option key={fam} value={formatLocalFontFamilyCss(fam)}>
+                                    {fam} (PC)
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        </div>
+
+                        {/* Custom PC Font Input + Load Local Fonts */}
+                        <div style={{ display: 'flex', gap: '0.24rem' }}>
+                          <input
+                            type="text"
+                            value={customFieldFontInput}
+                            onChange={(e) => setCustomFieldFontInput(e.target.value)}
+                            placeholder="វាយឈ្មោះ Font PC..."
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: '0.24rem 0.42rem',
+                              borderRadius: '6px',
+                              border: '1px solid #475569',
+                              background: '#0f172a',
+                              color: '#f8fafc',
+                              fontSize: '0.7rem',
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={!customFieldFontInput.trim()}
+                            onClick={() => {
+                              if (!customFieldFontInput.trim()) return;
+                              patchReceiptFieldStyle(activeField, {
+                                fontFamily: formatLocalFontFamilyCss(customFieldFontInput.trim()),
+                              });
+                            }}
+                            style={{
+                              padding: '0.22rem 0.45rem',
+                              borderRadius: '6px',
+                              border: '1px solid #818cf8',
+                              background: 'rgba(129, 140, 248, 0.2)',
+                              color: '#e0e7ff',
+                              fontSize: '0.67rem',
+                              fontWeight: 700,
+                              cursor: customFieldFontInput.trim() ? 'pointer' : 'not-allowed',
+                            }}
+                          >
+                            ប្រើ
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLoadingPcFonts}
+                            onClick={handleLoadLocalPcFonts}
+                            title="ទាញពុម្ពអក្សរដែលមានក្នុងកុំព្យូទ័រ"
+                            style={{
+                              padding: '0.22rem 0.42rem',
+                              borderRadius: '6px',
+                              border: '1px solid #475569',
+                              background: '#0f172a',
+                              color: '#cbd5e1',
+                              fontSize: '0.66rem',
+                              cursor: isLoadingPcFonts ? 'wait' : 'pointer',
+                            }}
+                          >
+                            {isLoadingPcFonts ? '...' : 'PC Fonts'}
+                          </button>
+                        </div>
+
+                        {/* Font Size Control (Slider + +/- + Direct Input) */}
+                        <div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              fontSize: '0.68rem',
+                              color: '#cbd5e1',
+                              marginBottom: '0.18rem',
+                            }}
+                          >
+                            <span>ទំហំអក្សរ (Size)</span>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                              <span style={{ color: '#fbbf24', fontWeight: 700 }}>
+                                {cfg.fontSizePt !== undefined
+                                  ? `${cfg.fontSizePt}pt`
+                                  : `Auto (${activeMeta.defaultSizePt}pt)`}
+                              </span>
+                              {cfg.fontSizePt !== undefined && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchReceiptFieldStyle(activeField, { fontSizePt: undefined })
+                                  }
+                                  style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: '#fca5a5',
+                                    fontSize: '0.65rem',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Auto
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem' }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchReceiptFieldStyle(activeField, {
+                                  fontSizePt: Math.max(
+                                    5,
+                                    Number((curSizePt - 0.5).toFixed(1))
+                                  ),
+                                })
+                              }
+                              style={{
+                                width: '24px',
+                                height: '24px',
+                                borderRadius: '5px',
+                                border: '1px solid #475569',
+                                background: '#1e293b',
+                                color: '#f8fafc',
+                                fontWeight: 800,
+                                fontSize: '0.8rem',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                              title="បន្ថយទំហំអក្សរ 0.5pt"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="range"
+                              min={5}
+                              max={24}
+                              step={0.5}
+                              value={curSizePt}
+                              onChange={(e) =>
+                                patchReceiptFieldStyle(activeField, {
+                                  fontSizePt: Number(e.target.value),
+                                })
+                              }
+                              style={{ flex: 1, minWidth: 0 }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchReceiptFieldStyle(activeField, {
+                                  fontSizePt: Math.min(
+                                    24,
+                                    Number((curSizePt + 0.5).toFixed(1))
+                                  ),
+                                })
+                              }
+                              style={{
+                                width: '24px',
+                                height: '24px',
+                                borderRadius: '5px',
+                                border: '1px solid #475569',
+                                background: '#1e293b',
+                                color: '#f8fafc',
+                                fontWeight: 800,
+                                fontSize: '0.8rem',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                              title="បង្កើនទំហំអក្សរ 0.5pt"
+                            >
+                              +
+                            </button>
+                            <input
+                              type="number"
+                              min={5}
+                              max={24}
+                              step={0.5}
+                              value={curSizePt}
+                              onChange={(e) => {
+                                const n = Number(e.target.value);
+                                if (Number.isFinite(n) && n >= 5 && n <= 24) {
+                                  patchReceiptFieldStyle(activeField, { fontSizePt: n });
+                                }
+                              }}
+                              style={{
+                                width: '48px',
+                                padding: '0.18rem 0.25rem',
+                                borderRadius: '5px',
+                                border: '1px solid #475569',
+                                background: '#0f172a',
+                                color: '#fbbf24',
+                                fontWeight: 700,
+                                fontSize: '0.72rem',
+                                textAlign: 'center',
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Weight & Color Compact Row */}
+                        <div>
+                          <div style={{ fontSize: '0.68rem', color: '#94a3b8', marginBottom: '0.18rem' }}>
+                            កម្រាស់អក្សរ (Weight)
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.22rem' }}>
+                            {(
+                              [
+                                { w: '400', label: 'ធម្មតា' },
+                                { w: '600', label: 'មធ្យម' },
+                                { w: '700', label: 'ដិត' },
+                                { w: '800', label: 'ដិតខ្លាំង' },
+                              ] as const
+                            ).map((opt) => {
+                              const selectedMatch = cfg.fontWeight === opt.w;
+                              return (
+                                <button
+                                  key={opt.w}
+                                  type="button"
+                                  onClick={() =>
+                                    patchReceiptFieldStyle(activeField, {
+                                      fontWeight: selectedMatch ? undefined : opt.w,
+                                    })
+                                  }
+                                  style={{
+                                    padding: '0.2rem 0.22rem',
+                                    borderRadius: '5px',
+                                    border: selectedMatch
+                                      ? '1.5px solid #a78bfa'
+                                      : '1px solid #334155',
+                                    background: selectedMatch
+                                      ? 'rgba(139, 92, 246, 0.26)'
+                                      : '#1e293b',
+                                    color: selectedMatch ? '#ffffff' : '#cbd5e1',
+                                    fontSize: '0.66rem',
+                                    fontWeight: Number(opt.w),
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              marginBottom: '0.18rem',
+                            }}
+                          >
+                            <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>ពណ៌អក្សរ</span>
+                            {cfg.color && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchReceiptFieldStyle(activeField, { color: undefined })
+                                }
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: '#fca5a5',
+                                  fontSize: '0.65rem',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Auto
+                              </button>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.22rem', alignItems: 'center' }}>
+                            {RECEIPT_FIELD_COLOR_SWATCHES.map((sw) => {
+                              const act = cfg.color === sw.value;
+                              return (
+                                <button
+                                  key={sw.value}
+                                  type="button"
+                                  onClick={() =>
+                                    patchReceiptFieldStyle(activeField, { color: sw.value })
+                                  }
+                                  style={{
+                                    padding: '0.13rem 0.32rem',
+                                    borderRadius: '5px',
+                                    border: act ? '1.5px solid #38bdf8' : '1px solid #475569',
+                                    background: act ? 'rgba(56, 189, 248, 0.2)' : '#0f172a',
+                                    color: '#e2e8f0',
+                                    fontSize: '0.65rem',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.2rem',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: '8px',
+                                      height: '8px',
+                                      borderRadius: '2px',
+                                      background: sw.value,
+                                      border: '1px solid rgba(255,255,255,0.4)',
+                                    }}
+                                  />
+                                  <span>{sw.label}</span>
+                                </button>
+                              );
+                            })}
+                            <input
+                              type="color"
+                              value={cfg.color || activeMeta.defaultColor}
+                              onChange={(e) =>
+                                patchReceiptFieldStyle(activeField, { color: e.target.value })
+                              }
+                              title="ជ្រើសពណ៌ផ្ទាល់"
+                              style={{
+                                width: '22px',
+                                height: '20px',
+                                padding: 0,
+                                border: '1px solid #475569',
+                                borderRadius: '4px',
+                                background: 'transparent',
+                                cursor: 'pointer',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Display Options Card */}
@@ -1348,16 +1996,14 @@ export default function PaymentPrintModal({
                       <span>ព្រីនតែផ្នែករង្វង់ (គំរូស្រាប់)</span>
                     </label>
                   )}
-                  {activeSpec.perPage === 4 && (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#e2e8f0', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={showCutLines}
-                        onChange={(e) => setShowCutLines(e.target.checked)}
-                      />
-                      <span>បង្ហាញបន្ទាត់កាត់</span>
-                    </label>
-                  )}
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#e2e8f0', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={showCutLines}
+                      onChange={(e) => setShowCutLines(e.target.checked)}
+                    />
+                    <span>បង្ហាញបន្ទាត់កាត់</span>
+                  </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#e2e8f0', cursor: 'pointer' }}>
                     <input
                       type="checkbox"

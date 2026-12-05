@@ -1985,6 +1985,226 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 }
 
+/* Payments Page: Soft Row Highlighting (Due/Overdue = Soft Red, Upcoming = Soft Yellow) */
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue,
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming,
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal {
+  transition: background-color 0.15s ease;
+}
+
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal {
+  background-color: transparent;
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal td.pay-student-col {
+  background-color: var(--modal-bg);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal:hover {
+  background-color: rgba(148, 163, 184, 0.06);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #94a3b8 7%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal.is-checked {
+  background-color: rgba(59, 130, 246, 0.08);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-normal.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #3b82f6 9%, var(--modal-bg));
+}
+
+/* Due & Overdue: Soft Red Tint */
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue {
+  background-color: rgba(239, 68, 68, 0.085);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue td:first-child {
+  box-shadow: inset 3.5px 0 0 rgba(239, 68, 68, 0.62);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue td.pay-student-col {
+  background-color: color-mix(in srgb, #ef4444 9%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue:hover {
+  background-color: rgba(239, 68, 68, 0.135);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #ef4444 14%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue.is-checked {
+  background-color: rgba(239, 68, 68, 0.16);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #ef4444 17%, var(--modal-bg));
+}
+
+/* Upcoming: Soft Yellow Tint */
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming {
+  background-color: rgba(250, 204, 21, 0.15);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming td:first-child {
+  box-shadow: inset 3.5px 0 0 rgba(234, 179, 8, 0.78);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming td.pay-student-col {
+  background-color: color-mix(in srgb, #facc15 17%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming:hover {
+  background-color: rgba(250, 204, 21, 0.23);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #facc15 25%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming.is-checked {
+  background-color: rgba(250, 204, 21, 0.26);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #facc15 28%, var(--modal-bg));
+}
+
+/* Dark Theme Tuning for Payment Row Highlights */
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue td.pay-student-col {
+  background-color: color-mix(in srgb, #ef4444 16%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue:hover {
+  background-color: rgba(239, 68, 68, 0.21);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #ef4444 23%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue.is-checked {
+  background-color: rgba(239, 68, 68, 0.23);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-due-overdue.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #ef4444 25%, var(--modal-bg));
+}
+
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming {
+  background-color: rgba(250, 204, 21, 0.13);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming td.pay-student-col {
+  background-color: color-mix(in srgb, #eab308 15%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming:hover {
+  background-color: rgba(250, 204, 21, 0.2);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #eab308 22%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming.is-checked {
+  background-color: rgba(250, 204, 21, 0.22);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-upcoming.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #eab308 24%, var(--modal-bg));
+}
+
+/* Payment Status Badges (Light & Dark High-Contrast) */
+.pay-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.58rem;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.pay-status-pill-overdue {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+}
+.pay-status-pill-due {
+  background: rgba(239, 68, 68, 0.13);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+.pay-status-pill-upcoming {
+  background: rgba(250, 204, 21, 0.28);
+  color: #a16207;
+  border: 1px solid rgba(234, 179, 8, 0.38);
+}
+.pay-status-pill-paid {
+  background: rgba(16, 185, 129, 0.13);
+  color: #059669;
+}
+.pay-status-pill-future {
+  background: rgba(59, 130, 246, 0.12);
+  color: #2563eb;
+}
+
+[data-theme="dark"] .pay-status-pill-overdue {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+[data-theme="dark"] .pay-status-pill-due {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+[data-theme="dark"] .pay-status-pill-upcoming {
+  background: rgba(250, 204, 21, 0.2);
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.35);
+}
+[data-theme="dark"] .pay-status-pill-paid {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+[data-theme="dark"] .pay-status-pill-future {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+.pay-legend-count-red {
+  padding: 0.05rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.18);
+  color: #dc2626;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+.pay-legend-count-yellow {
+  padding: 0.05rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(234, 179, 8, 0.24);
+  color: #a16207;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+.pay-day-preset-btn {
+  min-width: 28px;
+  padding: 0.18rem 0.42rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--modal-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 0.78rem;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.pay-day-preset-btn:hover {
+  border-color: rgba(202, 138, 4, 0.6);
+  background: rgba(250, 204, 21, 0.16);
+}
+.pay-day-preset-btn.is-active {
+  border-color: rgba(202, 138, 4, 0.85);
+  background: rgba(250, 204, 21, 0.34);
+  color: #a16207;
+  font-weight: 800;
+}
+[data-theme="dark"] .pay-legend-count-red {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
+}
+[data-theme="dark"] .pay-legend-count-yellow {
+  background: rgba(250, 204, 21, 0.22);
+  color: #fde047;
+}
+[data-theme="dark"] .pay-day-preset-btn.is-active {
+  border-color: rgba(250, 204, 21, 0.65);
+  background: rgba(250, 204, 21, 0.24);
+  color: #fde047;
+}
+
 /* Global Dashboard Viewport-Sticky Table Headers (freezes when scrolled to top of screen, un-freezes smoothly when scrolling back up) */
 .dashboard-content thead[data-sticky-active="true"] th,
 .dashboard-content thead[data-sticky-active="true"] td {
@@ -2515,18 +2735,23 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
    Applied ONLY when user customizes settings via PrintStyleSidebar
    ========================================================================== */
 .print-custom-scope.print-ov-font,
-.print-custom-scope.print-ov-font *:not(svg):not(path):not(circle):not(rect):not(line):not(polygon):not(text):not(tspan):not([data-notice-var-font="true"]) {
+.print-custom-scope.print-ov-font *:not(svg):not(path):not(circle):not(rect):not(line):not(polygon):not(text):not(tspan):not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *) {
   font-family: var(--pr-font) !important;
 }
 
-.print-custom-scope.print-ov-heading-font h1,
-.print-custom-scope.print-ov-heading-font h2,
-.print-custom-scope.print-ov-heading-font h3,
-.print-custom-scope.print-ov-heading-font [data-print-heading="true"],
-.print-custom-scope.print-ov-heading-font [data-print-heading="true"] *,
-.print-custom-scope.print-ov-heading-font [style*="Moul"],
-.print-custom-scope.print-ov-heading-font [style*="Muol"] {
+.print-custom-scope.print-ov-heading-font h1:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *),
+.print-custom-scope.print-ov-heading-font h2:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *),
+.print-custom-scope.print-ov-heading-font h3:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *),
+.print-custom-scope.print-ov-heading-font [data-print-heading="true"]:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *),
+.print-custom-scope.print-ov-heading-font [data-print-heading="true"]:not([data-notice-var-font="true"]) *:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *),
+.print-custom-scope.print-ov-heading-font [style*="Moul"]:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *),
+.print-custom-scope.print-ov-heading-font [style*="Muol"]:not([data-notice-var-font="true"]):not([data-notice-var-font="true"] *) {
   font-family: var(--pr-heading-font) !important;
+}
+
+/* Per-textbox custom font on Receipt cards must cascade to nested spans/divs cleanly */
+[data-receipt-field][data-notice-var-font="true"] *:not(svg):not(svg *) {
+  font-family: inherit !important;
 }
 
 /* Body Size applies to document prose/metadata ONLY, never clobbering tables or headings */
@@ -2542,10 +2767,10 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .print-custom-scope.print-ov-font-weight div:not([style*="Moul"]):not([style*="Muol"]):not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *),
 .print-custom-scope.print-ov-font-weight strong:not([style*="Moul"]):not([style*="Muol"]):not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *),
 .print-custom-scope.print-ov-font-weight b:not([style*="Moul"]):not([style*="Muol"]):not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *),
-.print-custom-scope.print-ov-font-weight table td,
-.print-custom-scope.print-ov-font-weight table td *,
-.print-custom-scope.print-ov-font-weight table th,
-.print-custom-scope.print-ov-font-weight table th * {
+.print-custom-scope.print-ov-font-weight table td:not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *),
+.print-custom-scope.print-ov-font-weight table td:not([data-print-preserve-weight="true"]) *:not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *),
+.print-custom-scope.print-ov-font-weight table th:not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *),
+.print-custom-scope.print-ov-font-weight table th:not([data-print-preserve-weight="true"]) *:not([data-print-preserve-weight="true"]):not([data-print-preserve-weight="true"] *) {
   font-weight: var(--pr-font-weight) !important;
 }
 
@@ -2586,10 +2811,10 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 /* Table Overrides */
-.print-custom-scope.print-ov-tbl-font table tbody td,
-.print-custom-scope.print-ov-tbl-font table tbody td *,
-.print-custom-scope.print-ov-tbl-font table tfoot td,
-.print-custom-scope.print-ov-tbl-font table tfoot td * {
+.print-custom-scope.print-ov-tbl-font table tbody td:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-tbl-font table tbody td:not([data-print-no-scale="true"]) *:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-tbl-font table tfoot td:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-tbl-font table tfoot td:not([data-print-no-scale="true"]) *:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *) {
   font-size: var(--pr-tbl-font-size) !important;
 }
 
@@ -2644,16 +2869,30 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 /* Title Size placed last so it always wins over Body Size */
-.print-custom-scope.print-ov-title-size h1,
-.print-custom-scope.print-ov-title-size h2,
-.print-custom-scope.print-ov-title-size h3,
-.print-custom-scope.print-ov-title-size [data-print-heading="true"],
-.print-custom-scope.print-ov-title-size [data-print-heading="true"] * {
+.print-custom-scope.print-ov-title-size h1:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-title-size h2:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-title-size h3:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-title-size [data-print-heading="true"]:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *),
+.print-custom-scope.print-ov-title-size [data-print-heading="true"]:not([data-print-no-scale="true"]) *:not([data-print-no-scale="true"]):not([data-print-no-scale="true"] *) {
   font-size: var(--pr-title-size) !important;
 }
 
 /* Interactive Table Cell / Row / Column Selection Hover Cue & Sidebar Auto-Focus Flash (Screen Only) */
 @media screen {
+  body:not(.exporting-print-sheets) .official-receipt-slot [data-receipt-field] {
+    cursor: pointer;
+  }
+  body:not(.exporting-print-sheets) .official-receipt-slot [data-receipt-field]:hover {
+    outline: 1.5px dashed rgba(14, 165, 233, 0.88);
+    outline-offset: 1px;
+    border-radius: 3px;
+  }
+  body:not(.exporting-print-sheets) .official-receipt-slot [data-receipt-field][data-receipt-field-active="true"] {
+    outline: 1.5px solid rgba(139, 92, 246, 0.9);
+    outline-offset: 1px;
+    border-radius: 3px;
+    box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.16);
+  }
   .print-table-selectable table th,
   .print-table-selectable table td {
     cursor: cell;

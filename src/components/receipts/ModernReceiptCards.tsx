@@ -4,8 +4,11 @@ import React from 'react';
 import { formatRiels } from '@/utils/paymentBilling';
 import {
   extractReceiptDisplayData,
+  getReceiptFieldProps,
   ReceiptCardSharedProps,
+  ReceiptFieldKey,
   ReceiptTemplateId,
+  scaleFieldFontPt,
 } from '../OfficialReceiptCard';
 import ReceiptSignature from './ReceiptSignature';
 
@@ -27,19 +30,55 @@ export const RECEIPT_TEMPLATE_OPTIONS: {
 export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
   const {
     orientation = 'landscape',
+    slotW: customSlotW,
+    slotH: customSlotH,
     cashierSignatureUrl,
     showAmount = true,
     showSignature = true,
     showCutRight = false,
     showCutBottom = false,
+    fieldStyles,
+    activeField,
+    onSelectField,
   } = props;
 
   const d = extractReceiptDisplayData(props);
   const isPortrait = orientation === 'portrait';
-  const slotW = isPortrait ? '10.5cm' : '14.85cm';
-  const slotH = isPortrait ? '14.85cm' : '10.5cm';
+  const slotW = customSlotW || (isPortrait ? '10.5cm' : '14.85cm');
+  const slotH = customSlotH || (isPortrait ? '14.85cm' : '10.5cm');
   const nameSize = d.studentName.length > 20 ? '10.2pt' : d.studentName.length > 15 ? '11.2pt' : '12.2pt';
   const courseSize = d.courseName.length > 22 ? '8.6pt' : '9.6pt';
+
+  const fp = (
+    key: ReceiptFieldKey,
+    defaults?: {
+      defaultFontSize?: string;
+      defaultFontFamily?: string;
+      defaultFontWeight?: number | string;
+      defaultColor?: string;
+    }
+  ) =>
+    getReceiptFieldProps(fieldStyles, key, {
+      ...defaults,
+      activeField,
+      onSelectField,
+    });
+
+  const metaTopField = fp('metaTop', { defaultFontSize: '7.2pt', defaultFontWeight: 700, defaultColor: 'rgba(255,255,255,0.9)' });
+  const titleField = fp('title', { defaultFontSize: isPortrait ? '8pt' : '8.8pt', defaultFontWeight: 800, defaultColor: '#fde047' });
+  const receiptNoField = fp('receiptNo', { defaultFontSize: '9.6pt', defaultFontWeight: 900, defaultColor: '#b91c1c' });
+  const dateField = fp('date', { defaultFontSize: '7.8pt', defaultFontWeight: 600, defaultColor: '#e2e8f0' });
+  const labelsField = fp('labels', { defaultFontSize: '7.1pt', defaultFontWeight: 700, defaultColor: '#000000' });
+  const studentNameField = fp('studentName', { defaultFontSize: nameSize, defaultFontWeight: 800, defaultColor: '#1e3a8a' });
+  const genderField = fp('gender', { defaultFontSize: '9.6pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const enrollDayField = fp('enrollDay', { defaultFontSize: '9.6pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const shiftField = fp('shift', { defaultFontSize: '9.4pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const courseField = fp('course', { defaultFontSize: courseSize, defaultFontWeight: 800, defaultColor: '#000000' });
+  const payForField = fp('payFor', { defaultFontSize: '9.8pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const totalAmountField = fp('totalAmount', { defaultFontSize: '11pt', defaultFontWeight: 900, defaultColor: '#1e3a8a' });
+  const nextPaymentField = fp('nextPayment', { defaultFontSize: '9.8pt', defaultFontWeight: 900, defaultColor: '#9a3412' });
+  const footerNoteField = fp('footerNote', { defaultFontSize: isPortrait ? '6.6pt' : '6.8pt', defaultColor: '#000000' });
+  const cashierField = fp('cashier', { defaultFontSize: '9.2pt', defaultFontWeight: 800, defaultColor: '#0f2957' });
 
   return (
     <div
@@ -151,12 +190,11 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 BRAINSTORM INTERNATIONAL SCHOOL
               </div>
               <div
+                {...metaTopField.interactiveProps}
                 style={{
-                  fontSize: '7.2pt',
-                  fontWeight: 700,
-                  color: 'rgba(255,255,255,0.9)',
                   marginTop: '0.3mm',
                   whiteSpace: 'nowrap',
+                  ...metaTopField.style,
                 }}
               >
                 {[d.teacherShortCode, d.levelCode, d.shiftCode].filter(Boolean).join(' • ')}
@@ -167,39 +205,36 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
           <div style={{ textAlign: 'right', flexShrink: 0, lineHeight: 1.18 }}>
             <div
               data-print-heading="true"
+              {...titleField.interactiveProps}
               style={{
-                fontSize: isPortrait ? '8pt' : '8.8pt',
-                fontWeight: 800,
-                color: '#fde047',
                 letterSpacing: '0.04em',
                 whiteSpace: 'nowrap',
+                ...titleField.style,
               }}
             >
               បង្កាន់ដៃ • RECEIPT
             </div>
             <div
+              {...receiptNoField.interactiveProps}
               style={{
                 marginTop: '0.7mm',
                 display: 'inline-block',
                 padding: '0.5mm 2.4mm',
                 borderRadius: '999px',
                 background: '#ffffff',
-                color: '#b91c1c',
-                fontWeight: 900,
-                fontSize: '9.6pt',
                 letterSpacing: '0.04em',
                 whiteSpace: 'nowrap',
+                ...receiptNoField.style,
               }}
             >
               № {d.receiptNo6}
             </div>
             <div
+              {...dateField.interactiveProps}
               style={{
-                fontSize: '7.8pt',
-                fontWeight: 600,
-                color: '#e2e8f0',
                 marginTop: '0.5mm',
                 whiteSpace: 'nowrap',
+                ...dateField.style,
               }}
             >
               Date: {d.dateDash}
@@ -238,18 +273,17 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 minWidth: 0,
               }}
             >
-              <div style={{ fontSize: '7.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              <div {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
                 ឈ្មោះសិស្ស / Student&apos;s Name
               </div>
               <div
+                {...studentNameField.interactiveProps}
                 style={{
-                  fontSize: nameSize,
-                  fontWeight: 800,
-                  color: '#1e3a8a',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   lineHeight: 1.25,
+                  ...studentNameField.style,
                 }}
               >
                 {d.studentName || '-'}
@@ -265,11 +299,17 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 minWidth: 0,
               }}
             >
-              <div style={{ fontSize: '7.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                ភេទ & ថ្ងៃចូលរៀន
+              <div {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
+                ភេទ &amp; ថ្ងៃចូលរៀន
               </div>
-              <div style={{ fontSize: '9.6pt', fontWeight: 800, color: '#000000', whiteSpace: 'nowrap', lineHeight: 1.25 }}>
-                {d.shortGender || '-'} • ថ្ងៃទី {d.enrollDay || '-'}
+              <div style={{ whiteSpace: 'nowrap', lineHeight: 1.25 }}>
+                <span {...genderField.interactiveProps} style={genderField.style}>
+                  {d.shortGender || '-'}
+                </span>
+                {' • '}
+                <span {...enrollDayField.interactiveProps} style={enrollDayField.style}>
+                  ថ្ងៃទី {d.enrollDay || '-'}
+                </span>
               </div>
             </div>
 
@@ -282,10 +322,13 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 minWidth: 0,
               }}
             >
-              <div style={{ fontSize: '7.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              <div {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
                 វេនសិក្សា / Shift
               </div>
-              <div style={{ fontSize: '9.4pt', fontWeight: 800, color: '#000000', whiteSpace: 'nowrap', lineHeight: 1.25 }}>
+              <div
+                {...shiftField.interactiveProps}
+                style={{ whiteSpace: 'nowrap', lineHeight: 1.25, ...shiftField.style }}
+              >
                 {d.shiftFullKh || d.shiftCode || '-'} ({d.shiftCode || '-'})
               </div>
             </div>
@@ -300,18 +343,17 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 minWidth: 0,
               }}
             >
-              <div style={{ fontSize: '7.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              <div {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
                 វគ្គសិក្សា / Course
               </div>
               <div
+                {...courseField.interactiveProps}
                 style={{
-                  fontSize: courseSize,
-                  fontWeight: 800,
-                  color: '#000000',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   lineHeight: 1.25,
+                  ...courseField.style,
                 }}
               >
                 {d.courseName || '-'}
@@ -328,26 +370,26 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 minWidth: 0,
               }}
             >
-              <div style={{ fontSize: '7.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              <div {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
                 បង់ប្រាក់សម្រាប់ / Pay For ({d.payMethod})
               </div>
               <div
+                {...payForField.interactiveProps}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: '1.5mm',
                   lineHeight: 1.25,
+                  ...(payForField.cfg?.fontFamily ? { fontFamily: payForField.cfg.fontFamily } : {}),
                 }}
               >
                 <span
                   style={{
-                    fontSize: '9.8pt',
-                    fontWeight: 800,
-                    color: '#000000',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
+                    ...payForField.style,
                   }}
                 >
                   {d.validitySpaced || '-'}
@@ -357,9 +399,9 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                     padding: '0.2mm 2mm',
                     borderRadius: '999px',
                     background: '#dbeafe',
-                    color: '#1e40af',
-                    fontSize: '8.4pt',
-                    fontWeight: 800,
+                    color: payForField.cfg?.color || '#1e40af',
+                    fontSize: scaleFieldFontPt(fieldStyles, 'payFor', 0.85, '8.4pt'),
+                    fontWeight: payForField.cfg?.fontWeight ? Number(payForField.cfg.fontWeight) : 800,
                     whiteSpace: 'nowrap',
                     flexShrink: 0,
                   }}
@@ -373,8 +415,6 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
           {/* Highlighted Amount + Next Payment Strip */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.8mm' }}>
             <div
-              data-print-section="display"
-              title="ចុចដើម្បីកែជម្រើសបង្ហាញលើវិក្កយបត្រ"
               style={{
                 background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
                 border: '0.7pt solid #93c5fd',
@@ -386,11 +426,25 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 gap: '1.5mm',
               }}
             >
-              <div style={{ lineHeight: 1.15, whiteSpace: 'nowrap' }}>
-                <div style={{ fontSize: '7.8pt', fontWeight: 700, color: '#1e40af' }}>សរុបទឹកប្រាក់</div>
-                <div style={{ fontSize: '6.5pt', fontWeight: 600, color: '#3b82f6' }}>Total Paid</div>
+              <div
+                {...labelsField.interactiveProps}
+                style={{
+                  lineHeight: 1.15,
+                  whiteSpace: 'nowrap',
+                  ...(labelsField.cfg?.fontFamily ? { fontFamily: labelsField.cfg.fontFamily } : {}),
+                }}
+              >
+                <div style={{ fontSize: scaleFieldFontPt(fieldStyles, 'labels', 1.05, '7.8pt'), fontWeight: 700, color: labelsField.cfg?.color || '#1e40af' }}>
+                  សរុបទឹកប្រាក់
+                </div>
+                <div style={{ fontSize: scaleFieldFontPt(fieldStyles, 'labels', 0.88, '6.5pt'), fontWeight: 600, color: labelsField.cfg?.color || '#3b82f6' }}>
+                  Total Paid
+                </div>
               </div>
-              <div style={{ fontSize: '11pt', fontWeight: 900, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
+              <div
+                {...totalAmountField.interactiveProps}
+                style={{ whiteSpace: 'nowrap', ...totalAmountField.style }}
+              >
                 {showAmount && d.totalPaid > 0 ? formatRiels(d.totalPaid) : '—'}
               </div>
             </div>
@@ -407,11 +461,25 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                 gap: '1.5mm',
               }}
             >
-              <div style={{ lineHeight: 1.15, whiteSpace: 'nowrap' }}>
-                <div style={{ fontSize: '7.8pt', fontWeight: 700, color: '#9a3412' }}>ថ្ងៃបង់បន្ទាប់</div>
-                <div style={{ fontSize: '6.5pt', fontWeight: 600, color: '#c2410c' }}>Next Payment</div>
+              <div
+                {...labelsField.interactiveProps}
+                style={{
+                  lineHeight: 1.15,
+                  whiteSpace: 'nowrap',
+                  ...(labelsField.cfg?.fontFamily ? { fontFamily: labelsField.cfg.fontFamily } : {}),
+                }}
+              >
+                <div style={{ fontSize: scaleFieldFontPt(fieldStyles, 'labels', 1.05, '7.8pt'), fontWeight: 700, color: labelsField.cfg?.color || '#9a3412' }}>
+                  ថ្ងៃបង់បន្ទាប់
+                </div>
+                <div style={{ fontSize: scaleFieldFontPt(fieldStyles, 'labels', 0.88, '6.5pt'), fontWeight: 600, color: labelsField.cfg?.color || '#c2410c' }}>
+                  Next Payment
+                </div>
               </div>
-              <div style={{ fontSize: '9.8pt', fontWeight: 900, color: '#9a3412', whiteSpace: 'nowrap' }}>
+              <div
+                {...nextPaymentField.interactiveProps}
+                style={{ whiteSpace: 'nowrap', ...nextPaymentField.style }}
+              >
                 {d.nextPaymentKh}
               </div>
             </div>
@@ -429,32 +497,48 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
               paddingTop: '1.2mm',
             }}
           >
-            <div style={{ flex: 1, minWidth: 0, fontSize: isPortrait ? '6.6pt' : '6.8pt', lineHeight: 1.4, color: '#000000', letterSpacing: '-0.02em' }}>
+            <div
+              {...footerNoteField.interactiveProps}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                lineHeight: 1.4,
+                letterSpacing: '-0.02em',
+                ...footerNoteField.style,
+              }}
+            >
               <div style={{ whiteSpace: 'nowrap' }}>
-                <strong style={{ color: '#000000' }}>បញ្ជាក់៖</strong> ទឹកប្រាក់ដែលបានបង់រួចហើយ មិនអាចដកវិញ ឬផ្ទេរទៅអ្នកផ្សេងបានឡើយ។
+                <strong>បញ្ជាក់៖</strong> ទឹកប្រាក់ដែលបានបង់រួចហើយ មិនអាចដកវិញ ឬផ្ទេរទៅអ្នកផ្សេងបានឡើយ។
               </div>
               <div style={{ whiteSpace: 'nowrap' }}>
                 ការបង់ប្រាក់បន្ទាប់ត្រូវបង់មុនថ្ងៃផុតកំណត់យ៉ាងហោចណាស់ ៣ថ្ងៃ • យឺតយ៉ាវត្រូវផាកពិន័យ។
               </div>
-              <div style={{ marginTop: '0.4mm', color: '#000000', whiteSpace: 'nowrap' }}>
+              <div style={{ marginTop: '0.4mm', whiteSpace: 'nowrap' }}>
                 <strong>ទំនាក់ទំនង៖</strong> {d.phoneText}
               </div>
-              <div style={{ color: '#000000', whiteSpace: 'pre-line' }}>
+              <div style={{ whiteSpace: 'pre-line' }}>
                 <strong>អាសយដ្ឋាន៖</strong> {d.addressText}
               </div>
             </div>
 
             <div
-              data-print-section="signature"
-              title="ចុចដើម្បីកែហត្ថលេខាអ្នកទទួលប្រាក់"
+              {...cashierField.interactiveProps}
               style={{
                 width: isPortrait ? '3.9cm' : '3.5cm',
                 marginLeft: isPortrait ? 'auto' : 0,
                 flexShrink: 0,
                 textAlign: 'center',
+                ...(cashierField.cfg?.fontFamily ? { fontFamily: cashierField.cfg.fontFamily } : {}),
               }}
             >
-              <div style={{ fontSize: '8.4pt', fontWeight: 700, color: '#000000', whiteSpace: 'nowrap' }}>
+              <div
+                style={{
+                  fontSize: scaleFieldFontPt(fieldStyles, 'cashier', 0.9, '8.4pt'),
+                  fontWeight: cashierField.cfg?.fontWeight ? Number(cashierField.cfg.fontWeight) : 700,
+                  color: '#000000',
+                  whiteSpace: 'nowrap',
+                }}
+              >
                 អ្នកទទួលប្រាក់ / Cashier
               </div>
               <div
@@ -477,7 +561,7 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
                   />
                 )}
               </div>
-              <div style={{ fontSize: '9.2pt', fontWeight: 800, color: '#0f2957', marginTop: '0.4mm', whiteSpace: 'nowrap' }}>
+              <div style={{ marginTop: '0.4mm', whiteSpace: 'nowrap', ...cashierField.style }}>
                 {d.cashierText}
               </div>
             </div>
@@ -494,19 +578,55 @@ export function ModernNavyReceiptCard(props: ReceiptCardSharedProps) {
 export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
   const {
     orientation = 'landscape',
+    slotW: customSlotW,
+    slotH: customSlotH,
     cashierSignatureUrl,
     showAmount = true,
     showSignature = true,
     showCutRight = false,
     showCutBottom = false,
+    fieldStyles,
+    activeField,
+    onSelectField,
   } = props;
 
   const d = extractReceiptDisplayData(props);
   const isPortrait = orientation === 'portrait';
-  const slotW = isPortrait ? '10.5cm' : '14.85cm';
-  const slotH = isPortrait ? '14.85cm' : '10.5cm';
+  const slotW = customSlotW || (isPortrait ? '10.5cm' : '14.85cm');
+  const slotH = customSlotH || (isPortrait ? '14.85cm' : '10.5cm');
   const nameSize = d.studentName.length > 20 ? '10.4pt' : d.studentName.length > 15 ? '11.4pt' : '12.4pt';
   const courseSize = d.courseName.length > 20 ? '8.4pt' : '9.2pt';
+
+  const fp = (
+    key: ReceiptFieldKey,
+    defaults?: {
+      defaultFontSize?: string;
+      defaultFontFamily?: string;
+      defaultFontWeight?: number | string;
+      defaultColor?: string;
+    }
+  ) =>
+    getReceiptFieldProps(fieldStyles, key, {
+      ...defaults,
+      activeField,
+      onSelectField,
+    });
+
+  const receiptNoField = fp('receiptNo', { defaultFontSize: '10.6pt', defaultFontWeight: 900, defaultColor: '#0d9488' });
+  const dateField = fp('date', { defaultFontSize: '7.6pt', defaultFontWeight: 600, defaultColor: '#000000' });
+  const metaTopField = fp('metaTop', { defaultFontSize: '7.6pt', defaultFontWeight: 600, defaultColor: '#000000' });
+  const titleField = fp('title', { defaultFontSize: '7.2pt', defaultFontWeight: 700, defaultColor: '#0f766e' });
+  const studentNameField = fp('studentName', { defaultFontSize: nameSize, defaultFontWeight: 900, defaultColor: '#000000' });
+  const genderField = fp('gender', { defaultFontSize: '8.6pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const enrollDayField = fp('enrollDay', { defaultFontSize: '8.6pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const shiftField = fp('shift', { defaultFontSize: '8.2pt', defaultFontWeight: 800, defaultColor: '#0f766e' });
+  const labelsField = fp('labels', { defaultFontSize: '8.1pt', defaultFontWeight: 700, defaultColor: '#000000' });
+  const payForField = fp('payFor', { defaultFontSize: '9.4pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const courseField = fp('course', { defaultFontSize: courseSize, defaultFontWeight: 800, defaultColor: '#000000' });
+  const totalAmountField = fp('totalAmount', { defaultFontSize: '10.8pt', defaultFontWeight: 900, defaultColor: '#ffffff' });
+  const nextPaymentField = fp('nextPayment', { defaultFontSize: '10pt', defaultFontWeight: 900, defaultColor: '#991b1b' });
+  const footerNoteField = fp('footerNote', { defaultFontSize: isPortrait ? '6.6pt' : '6.8pt', defaultColor: '#000000' });
+  const cashierField = fp('cashier', { defaultFontSize: '9.2pt', defaultFontWeight: 800, defaultColor: '#0f766e' });
 
   return (
     <div
@@ -588,14 +708,28 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
             >
               បានបង់រួច • PAID
             </span>
-            <div style={{ fontSize: '10.6pt', fontWeight: 900, color: '#000000', marginTop: '0.5mm', whiteSpace: 'nowrap' }}>
-              № <span style={{ color: '#0d9488' }}>{d.receiptNo6}</span>
+            <div
+              {...receiptNoField.interactiveProps}
+              style={{
+                fontSize: scaleFieldFontPt(fieldStyles, 'receiptNo', 1, '10.6pt'),
+                fontWeight: receiptNoField.cfg?.fontWeight ? Number(receiptNoField.cfg.fontWeight) : 900,
+                color: '#000000',
+                marginTop: '0.5mm',
+                whiteSpace: 'nowrap',
+                ...(receiptNoField.cfg?.fontFamily ? { fontFamily: receiptNoField.cfg.fontFamily } : {}),
+              }}
+            >
+              № <span style={{ color: receiptNoField.cfg?.color || '#0d9488' }}>{d.receiptNo6}</span>
             </div>
-            <div style={{ fontSize: '7.6pt', fontWeight: 600, color: '#000000', whiteSpace: 'nowrap' }}>
-              {d.dateDash}{' '}
-              {[d.teacherShortCode, d.levelCode, d.shiftCode].filter(Boolean).length
-                ? `• ${[d.teacherShortCode, d.levelCode, d.shiftCode].filter(Boolean).join(' / ')}`
-                : ''}
+            <div style={{ whiteSpace: 'nowrap' }}>
+              <span {...dateField.interactiveProps} style={dateField.style}>
+                {d.dateDash}
+              </span>{' '}
+              {[d.teacherShortCode, d.levelCode, d.shiftCode].filter(Boolean).length ? (
+                <span {...metaTopField.interactiveProps} style={metaTopField.style}>
+                  • {[d.teacherShortCode, d.levelCode, d.shiftCode].filter(Boolean).join(' / ')}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -615,28 +749,37 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
           }}
         >
           <div style={{ minWidth: 0 }}>
-            <div data-print-heading="true" style={{ fontSize: '7.2pt', color: '#0f766e', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <div
+              data-print-heading="true"
+              {...titleField.interactiveProps}
+              style={{ whiteSpace: 'nowrap', ...titleField.style }}
+            >
               បង្កាន់ដៃទទួលប្រាក់ • STUDENT RECEIPT
             </div>
             <div
+              {...studentNameField.interactiveProps}
               style={{
-                fontSize: nameSize,
-                fontWeight: 900,
-                color: '#000000',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 lineHeight: 1.25,
+                ...studentNameField.style,
               }}
             >
               {d.studentName || '-'}
             </div>
           </div>
           <div style={{ textAlign: 'right', flexShrink: 0, lineHeight: 1.3, whiteSpace: 'nowrap' }}>
-            <div style={{ fontSize: '8.6pt', fontWeight: 800, color: '#000000' }}>
-              ភេទ៖ {d.shortGender || '-'} • ចូលរៀនថ្ងៃទី {d.enrollDay || '-'}
+            <div>
+              <span {...genderField.interactiveProps} style={genderField.style}>
+                ភេទ៖ {d.shortGender || '-'}
+              </span>
+              {' • '}
+              <span {...enrollDayField.interactiveProps} style={enrollDayField.style}>
+                ចូលរៀនថ្ងៃទី {d.enrollDay || '-'}
+              </span>
             </div>
-            <div style={{ fontSize: '8.2pt', color: '#0f766e', fontWeight: 800 }}>
+            <div {...shiftField.interactiveProps} style={shiftField.style}>
               វេន៖ {d.shiftFullKh || d.shiftCode || '-'} ({d.shiftCode || '-'})
             </div>
           </div>
@@ -662,18 +805,25 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
               minWidth: 0,
             }}
           >
-            <span style={{ fontSize: '8.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <span {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
               បង់សម្រាប់
             </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.4mm', minWidth: 0 }}>
+            <div
+              {...payForField.interactiveProps}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '1.4mm',
+                minWidth: 0,
+                ...(payForField.cfg?.fontFamily ? { fontFamily: payForField.cfg.fontFamily } : {}),
+              }}
+            >
               <span
                 style={{
-                  fontSize: '9.4pt',
-                  fontWeight: 800,
-                  color: '#000000',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
+                  ...payForField.style,
                 }}
               >
                 {d.validitySpaced || '-'}
@@ -683,9 +833,9 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
                   padding: '0.2mm 1.8mm',
                   borderRadius: '999px',
                   background: '#ccfbf1',
-                  color: '#0f766e',
-                  fontSize: '8.2pt',
-                  fontWeight: 800,
+                  color: payForField.cfg?.color || '#0f766e',
+                  fontSize: scaleFieldFontPt(fieldStyles, 'payFor', 0.87, '8.2pt'),
+                  fontWeight: payForField.cfg?.fontWeight ? Number(payForField.cfg.fontWeight) : 800,
                   whiteSpace: 'nowrap',
                   flexShrink: 0,
                 }}
@@ -706,17 +856,16 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
               minWidth: 0,
             }}
           >
-            <span style={{ fontSize: '8.1pt', color: '#000000', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <span {...labelsField.interactiveProps} style={{ whiteSpace: 'nowrap', ...labelsField.style }}>
               វគ្គសិក្សា
             </span>
             <span
+              {...courseField.interactiveProps}
               style={{
-                fontSize: courseSize,
-                fontWeight: 800,
-                color: '#000000',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
+                ...courseField.style,
               }}
             >
               {d.courseName || '-'}
@@ -735,10 +884,19 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
               gap: '2mm',
             }}
           >
-            <span style={{ fontSize: '8.2pt', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <span
+              {...labelsField.interactiveProps}
+              style={{
+                fontSize: scaleFieldFontPt(fieldStyles, 'labels', 1.01, '8.2pt'),
+                fontWeight: labelsField.cfg?.fontWeight ? Number(labelsField.cfg.fontWeight) : 700,
+                color: labelsField.cfg?.color || '#ffffff',
+                whiteSpace: 'nowrap',
+                ...(labelsField.cfg?.fontFamily ? { fontFamily: labelsField.cfg.fontFamily } : {}),
+              }}
+            >
               សរុបទឹកប្រាក់
             </span>
-            <span style={{ fontSize: '10.8pt', fontWeight: 900, whiteSpace: 'nowrap' }}>
+            <span {...totalAmountField.interactiveProps} style={{ whiteSpace: 'nowrap', ...totalAmountField.style }}>
               {showAmount && d.totalPaid > 0 ? formatRiels(d.totalPaid) : '—'}
             </span>
           </div>
@@ -756,10 +914,19 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
               gap: '2mm',
             }}
           >
-            <span style={{ fontSize: '8.2pt', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <span
+              {...labelsField.interactiveProps}
+              style={{
+                fontSize: scaleFieldFontPt(fieldStyles, 'labels', 1.01, '8.2pt'),
+                fontWeight: labelsField.cfg?.fontWeight ? Number(labelsField.cfg.fontWeight) : 700,
+                color: labelsField.cfg?.color || '#991b1b',
+                whiteSpace: 'nowrap',
+                ...(labelsField.cfg?.fontFamily ? { fontFamily: labelsField.cfg.fontFamily } : {}),
+              }}
+            >
               ថ្ងៃបង់បន្ទាប់
             </span>
-            <span style={{ fontSize: '10pt', fontWeight: 900, whiteSpace: 'nowrap' }}>
+            <span {...nextPaymentField.interactiveProps} style={{ whiteSpace: 'nowrap', ...nextPaymentField.style }}>
               {d.nextPaymentKh}
             </span>
           </div>
@@ -778,11 +945,20 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
             borderTop: '0.55pt solid #e2e8f0',
           }}
         >
-          <div style={{ flex: 1, minWidth: 0, fontSize: isPortrait ? '6.6pt' : '6.8pt', lineHeight: 1.4, color: '#000000', letterSpacing: '-0.02em' }}>
+          <div
+            {...footerNoteField.interactiveProps}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              lineHeight: 1.4,
+              letterSpacing: '-0.02em',
+              ...footerNoteField.style,
+            }}
+          >
             <div style={{ whiteSpace: 'nowrap' }}>
-              <strong style={{ color: '#0f766e' }}>បញ្ជាក់៖</strong> ប្រាក់ដែលបានបង់រួចហើយមិនអាចដកវិញ ឬផ្ទេរបានឡើយ • បង់មុនផុតកំណត់ ៣ថ្ងៃ។
+              <strong style={{ color: footerNoteField.cfg?.color || '#0f766e' }}>បញ្ជាក់៖</strong> ប្រាក់ដែលបានបង់រួចហើយមិនអាចដកវិញ ឬផ្ទេរបានឡើយ • បង់មុនផុតកំណត់ ៣ថ្ងៃ។
             </div>
-            <div style={{ marginTop: '0.4mm', color: '#000000', whiteSpace: 'nowrap' }}>
+            <div style={{ marginTop: '0.4mm', whiteSpace: 'nowrap' }}>
               <strong>TEL/Telegram:</strong> {d.phoneText}
             </div>
             <div style={{ whiteSpace: 'pre-line' }}>
@@ -791,16 +967,23 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
           </div>
 
           <div
-            data-print-section="signature"
-            title="ចុចដើម្បីកែហត្ថលេខាអ្នកទទួលប្រាក់"
+            {...cashierField.interactiveProps}
             style={{
               width: isPortrait ? '3.9cm' : '3.5cm',
               marginLeft: isPortrait ? 'auto' : 0,
               flexShrink: 0,
               textAlign: 'center',
+              ...(cashierField.cfg?.fontFamily ? { fontFamily: cashierField.cfg.fontFamily } : {}),
             }}
           >
-            <div style={{ fontSize: '8.4pt', fontWeight: 700, color: '#000000', whiteSpace: 'nowrap' }}>
+            <div
+              style={{
+                fontSize: scaleFieldFontPt(fieldStyles, 'cashier', 0.91, '8.4pt'),
+                fontWeight: cashierField.cfg?.fontWeight ? Number(cashierField.cfg.fontWeight) : 700,
+                color: '#000000',
+                whiteSpace: 'nowrap',
+              }}
+            >
               អ្នកទទួលប្រាក់
             </div>
             <div
@@ -822,7 +1005,7 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
                 />
               )}
             </div>
-            <div style={{ fontSize: '9.2pt', fontWeight: 800, color: '#0f766e', marginTop: '0.4mm', whiteSpace: 'nowrap' }}>
+            <div style={{ marginTop: '0.4mm', whiteSpace: 'nowrap', ...cashierField.style }}>
               {d.cashierText}
             </div>
           </div>
@@ -838,19 +1021,55 @@ export function ModernTealReceiptCard(props: ReceiptCardSharedProps) {
 export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
   const {
     orientation = 'landscape',
+    slotW: customSlotW,
+    slotH: customSlotH,
     cashierSignatureUrl,
     showAmount = true,
     showSignature = true,
     showCutRight = false,
     showCutBottom = false,
+    fieldStyles,
+    activeField,
+    onSelectField,
   } = props;
 
   const d = extractReceiptDisplayData(props);
   const isPortrait = orientation === 'portrait';
-  const slotW = isPortrait ? '10.5cm' : '14.85cm';
-  const slotH = isPortrait ? '14.85cm' : '10.5cm';
+  const slotW = customSlotW || (isPortrait ? '10.5cm' : '14.85cm');
+  const slotH = customSlotH || (isPortrait ? '14.85cm' : '10.5cm');
   const cellBorder = '0.6pt solid #94a3b8';
   const nameSize = d.studentName.length > 20 ? '10pt' : d.studentName.length > 15 ? '11pt' : '11.8pt';
+
+  const fp = (
+    key: ReceiptFieldKey,
+    defaults?: {
+      defaultFontSize?: string;
+      defaultFontFamily?: string;
+      defaultFontWeight?: number | string;
+      defaultColor?: string;
+    }
+  ) =>
+    getReceiptFieldProps(fieldStyles, key, {
+      ...defaults,
+      activeField,
+      onSelectField,
+    });
+
+  const metaTopField = fp('metaTop', { defaultFontSize: '8.2pt', defaultFontWeight: 800, defaultColor: '#1e40af' });
+  const dateField = fp('date', { defaultFontSize: '8.4pt', defaultFontWeight: 700, defaultColor: '#1e40af' });
+  const titleField = fp('title', { defaultFontSize: '9pt', defaultFontWeight: 800, defaultColor: '#ffffff' });
+  const receiptNoField = fp('receiptNo', { defaultFontSize: '9.6pt', defaultFontWeight: 900, defaultColor: '#b91c1c' });
+  const labelsField = fp('labels', { defaultFontSize: '8.8pt', defaultFontWeight: 700, defaultColor: '#1e3a8a' });
+  const studentNameField = fp('studentName', { defaultFontSize: nameSize, defaultFontWeight: 800, defaultColor: '#1e3a8a' });
+  const genderField = fp('gender', { defaultFontSize: '9.2pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const enrollDayField = fp('enrollDay', { defaultFontSize: '9.2pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const courseField = fp('course', { defaultFontSize: d.courseName.length > 18 ? '8.2pt' : '8.8pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const shiftField = fp('shift', { defaultFontSize: d.courseName.length > 18 ? '8.2pt' : '8.8pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const payForField = fp('payFor', { defaultFontSize: '9.2pt', defaultFontWeight: 800, defaultColor: '#000000' });
+  const totalAmountField = fp('totalAmount', { defaultFontSize: '10.2pt', defaultFontWeight: 900, defaultColor: '#1e3a8a' });
+  const nextPaymentField = fp('nextPayment', { defaultFontSize: isPortrait ? '10pt' : '9.6pt', defaultFontWeight: 900, defaultColor: '#9a3412' });
+  const footerNoteField = fp('footerNote', { defaultFontSize: isPortrait ? '6.6pt' : '6.8pt', defaultColor: '#000000' });
+  const cashierField = fp('cashier', { defaultFontSize: '9.2pt', defaultFontWeight: 800, defaultColor: '#9b3a24' });
 
   return (
     <div
@@ -917,20 +1136,19 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
           {/* Centered Header Banner + Ribbon Title */}
           <div style={{ position: 'relative', zIndex: 1 }}>
             <div
+              {...metaTopField.interactiveProps}
               style={{
                 position: 'absolute',
                 top: 0,
                 right: 0,
-                fontSize: '8.2pt',
-                fontWeight: 800,
-                color: '#1e40af',
                 textAlign: 'right',
                 lineHeight: 1.2,
                 whiteSpace: 'nowrap',
+                ...metaTopField.style,
               }}
             >
               <div>{[d.teacherShortCode, d.levelCode].filter(Boolean).join(' • ')}</div>
-              {d.shiftCode && <div style={{ color: '#000000' }}>{d.shiftCode}</div>}
+              {d.shiftCode && <div style={{ color: metaTopField.cfg?.color || '#000000' }}>{d.shiftCode}</div>}
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'center', paddingRight: '1.4cm' }}>
@@ -962,26 +1180,25 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
                 whiteSpace: 'nowrap',
               }}
             >
-              <span style={{ fontSize: '8.4pt', fontWeight: 700, color: '#1e40af' }}>
+              <span {...dateField.interactiveProps} style={dateField.style}>
                 Date: <em style={{ fontStyle: 'italic' }}>{d.dateDash}</em>
               </span>
 
               <span
                 data-print-heading="true"
+                {...titleField.interactiveProps}
                 style={{
                   padding: '0.5mm 3.5mm',
                   borderRadius: '999px',
                   background: 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%)',
-                  color: '#ffffff',
-                  fontSize: '9pt',
-                  fontWeight: 800,
                   letterSpacing: '0.02em',
+                  ...titleField.style,
                 }}
               >
                 បង្កាន់ដៃទទួលប្រាក់ • RECEIPT
               </span>
 
-              <span style={{ fontSize: '9.6pt', fontWeight: 900, color: '#b91c1c' }}>
+              <span {...receiptNoField.interactiveProps} style={receiptNoField.style}>
                 № {d.receiptNo6}
               </span>
             </div>
@@ -1004,29 +1221,28 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
             <tbody>
               <tr>
                 <td
+                  {...labelsField.interactiveProps}
                   style={{
                     border: cellBorder,
                     background: '#eff6ff',
                     padding: '1.3mm 1.8mm',
-                    fontWeight: 700,
-                    color: '#1e3a8a',
                     width: isPortrait ? '34%' : '20%',
                     whiteSpace: 'nowrap',
+                    ...labelsField.style,
                   }}
                 >
                   ឈ្មោះសិស្ស
                 </td>
                 <td
                   colSpan={isPortrait ? 1 : 3}
+                  {...studentNameField.interactiveProps}
                   style={{
                     border: cellBorder,
                     padding: '1.3mm 2mm',
-                    fontWeight: 800,
-                    fontSize: nameSize,
-                    color: '#1e3a8a',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
+                    ...studentNameField.style,
                   }}
                 >
                   {d.studentName || '-'}
@@ -1035,13 +1251,13 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
 
               <tr>
                 <td
+                  {...labelsField.interactiveProps}
                   style={{
                     border: cellBorder,
                     background: '#eff6ff',
                     padding: '1.3mm 1.8mm',
-                    fontWeight: 700,
-                    color: '#1e3a8a',
                     whiteSpace: 'nowrap',
+                    ...labelsField.style,
                   }}
                 >
                   ភេទ / ចូលរៀន
@@ -1050,42 +1266,49 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
                   style={{
                     border: cellBorder,
                     padding: '1.3mm 2mm',
-                    fontWeight: 800,
-                    fontSize: '9.2pt',
                     whiteSpace: 'nowrap',
                     width: isPortrait ? '66%' : '30%',
                   }}
                 >
-                  {d.shortGender || '-'} • ថ្ងៃទី {d.enrollDay || '-'}
+                  <span {...genderField.interactiveProps} style={genderField.style}>
+                    {d.shortGender || '-'}
+                  </span>
+                  {' • '}
+                  <span {...enrollDayField.interactiveProps} style={enrollDayField.style}>
+                    ថ្ងៃទី {d.enrollDay || '-'}
+                  </span>
                 </td>
                 {!isPortrait && (
                   <>
                     <td
+                      {...labelsField.interactiveProps}
                       style={{
                         border: cellBorder,
                         background: '#eff6ff',
                         padding: '1.3mm 1.8mm',
-                        fontWeight: 700,
-                        color: '#1e3a8a',
                         width: '17%',
                         whiteSpace: 'nowrap',
+                        ...labelsField.style,
                       }}
                     >
-                      វគ្គ & វេន
+                      វគ្គ &amp; វេន
                     </td>
                     <td
                       style={{
                         border: cellBorder,
                         padding: '1.3mm 2mm',
-                        fontWeight: 800,
-                        fontSize: d.courseName.length > 18 ? '8.2pt' : '8.8pt',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         width: '33%',
                       }}
                     >
-                      {d.courseName || '-'} ({d.shiftFullKh || d.shiftCode || '-'})
+                      <span {...courseField.interactiveProps} style={courseField.style}>
+                        {d.courseName || '-'}
+                      </span>{' '}
+                      <span {...shiftField.interactiveProps} style={shiftField.style}>
+                        ({d.shiftFullKh || d.shiftCode || '-'})
+                      </span>
                     </td>
                   </>
                 )}
@@ -1094,55 +1317,58 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
               {isPortrait && (
                 <tr>
                   <td
+                    {...labelsField.interactiveProps}
                     style={{
                       border: cellBorder,
                       background: '#eff6ff',
                       padding: '1.3mm 1.8mm',
-                      fontWeight: 700,
-                      color: '#1e3a8a',
                       whiteSpace: 'nowrap',
+                      ...labelsField.style,
                     }}
                   >
-                    វគ្គ & វេន
+                    វគ្គ &amp; វេន
                   </td>
                   <td
                     style={{
                       border: cellBorder,
                       padding: '1.3mm 2mm',
-                      fontWeight: 800,
-                      fontSize: '9pt',
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {d.courseName || '-'} ({d.shiftFullKh || d.shiftCode || '-'})
+                    <span {...courseField.interactiveProps} style={courseField.style}>
+                      {d.courseName || '-'}
+                    </span>{' '}
+                    <span {...shiftField.interactiveProps} style={shiftField.style}>
+                      ({d.shiftFullKh || d.shiftCode || '-'})
+                    </span>
                   </td>
                 </tr>
               )}
 
               <tr>
                 <td
+                  {...labelsField.interactiveProps}
                   style={{
                     border: cellBorder,
                     background: '#eff6ff',
                     padding: '1.3mm 1.8mm',
-                    fontWeight: 700,
-                    color: '#1e3a8a',
                     whiteSpace: 'nowrap',
+                    ...labelsField.style,
                   }}
                 >
                   បង់សម្រាប់
                 </td>
                 <td
+                  {...payForField.interactiveProps}
                   style={{
                     border: cellBorder,
                     padding: '1.3mm 2mm',
-                    fontWeight: 800,
-                    fontSize: '9.2pt',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
+                    ...payForField.style,
                   }}
                 >
                   {d.validitySpaced || '-'}
@@ -1151,25 +1377,25 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
                 {!isPortrait && (
                   <>
                     <td
+                      {...labelsField.interactiveProps}
                       style={{
                         border: cellBorder,
                         background: '#eff6ff',
                         padding: '1.3mm 1.8mm',
-                        fontWeight: 700,
-                        color: '#1e3a8a',
                         whiteSpace: 'nowrap',
+                        ...labelsField.style,
                       }}
                     >
                       ចំនួនខែបង់
                     </td>
                     <td
+                      {...payForField.interactiveProps}
                       style={{
                         border: cellBorder,
                         padding: '1.3mm 2mm',
-                        fontWeight: 800,
-                        fontSize: '9.2pt',
-                        color: '#1e40af',
+                        color: payForField.cfg?.color || '#1e40af',
                         whiteSpace: 'nowrap',
+                        ...payForField.style,
                       }}
                     >
                       {d.monthsPaid} ខែ ({d.payMethod})
@@ -1180,26 +1406,26 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
 
               <tr>
                 <td
+                  {...labelsField.interactiveProps}
                   style={{
                     border: cellBorder,
                     background: '#dbeafe',
                     padding: '1.4mm 1.8mm',
-                    fontWeight: 800,
-                    color: '#1e3a8a',
                     whiteSpace: 'nowrap',
+                    ...labelsField.style,
+                    fontWeight: labelsField.cfg?.fontWeight ? Number(labelsField.cfg.fontWeight) : 800,
                   }}
                 >
                   សរុបទឹកប្រាក់
                 </td>
                 <td
+                  {...totalAmountField.interactiveProps}
                   style={{
                     border: cellBorder,
                     background: '#eff6ff',
                     padding: '1.4mm 2mm',
-                    fontWeight: 900,
-                    fontSize: '10.2pt',
-                    color: '#1e3a8a',
                     whiteSpace: 'nowrap',
+                    ...totalAmountField.style,
                   }}
                 >
                   {showAmount && d.totalPaid > 0 ? formatRiels(d.totalPaid) : ''}
@@ -1207,26 +1433,27 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
                 {!isPortrait && (
                   <>
                     <td
+                      {...labelsField.interactiveProps}
                       style={{
                         border: cellBorder,
                         background: '#fed7aa',
                         padding: '1.4mm 1.8mm',
-                        fontWeight: 800,
-                        color: '#9a3412',
                         whiteSpace: 'nowrap',
+                        ...labelsField.style,
+                        color: labelsField.cfg?.color || '#9a3412',
+                        fontWeight: labelsField.cfg?.fontWeight ? Number(labelsField.cfg.fontWeight) : 800,
                       }}
                     >
                       ថ្ងៃបង់បន្ទាប់
                     </td>
                     <td
+                      {...nextPaymentField.interactiveProps}
                       style={{
                         border: cellBorder,
                         background: '#ffedd5',
                         padding: '1.4mm 2mm',
-                        fontWeight: 900,
-                        fontSize: '9.6pt',
-                        color: '#9a3412',
                         whiteSpace: 'nowrap',
+                        ...nextPaymentField.style,
                       }}
                     >
                       {d.nextPaymentKh}
@@ -1238,26 +1465,27 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
               {isPortrait && (
                 <tr>
                   <td
+                    {...labelsField.interactiveProps}
                     style={{
                       border: cellBorder,
                       background: '#fed7aa',
                       padding: '1.4mm 1.8mm',
-                      fontWeight: 800,
-                      color: '#9a3412',
                       whiteSpace: 'nowrap',
+                      ...labelsField.style,
+                      color: labelsField.cfg?.color || '#9a3412',
+                      fontWeight: labelsField.cfg?.fontWeight ? Number(labelsField.cfg.fontWeight) : 800,
                     }}
                   >
                     ថ្ងៃបង់បន្ទាប់
                   </td>
                   <td
+                    {...nextPaymentField.interactiveProps}
                     style={{
                       border: cellBorder,
                       background: '#ffedd5',
                       padding: '1.4mm 2mm',
-                      fontWeight: 900,
-                      fontSize: '10pt',
-                      color: '#9a3412',
                       whiteSpace: 'nowrap',
+                      ...nextPaymentField.style,
                     }}
                   >
                     {d.nextPaymentKh}
@@ -1280,9 +1508,18 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
               marginTop: '0.8mm',
             }}
           >
-            <div style={{ flex: 1, minWidth: 0, fontSize: isPortrait ? '6.6pt' : '6.8pt', lineHeight: 1.4, color: '#000000', letterSpacing: '-0.02em' }}>
+            <div
+              {...footerNoteField.interactiveProps}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                lineHeight: 1.4,
+                letterSpacing: '-0.02em',
+                ...footerNoteField.style,
+              }}
+            >
               <div style={{ whiteSpace: 'nowrap' }}>
-                <strong style={{ color: '#1e3a8a', textDecoration: 'underline' }}>បញ្ជាក់៖</strong>{' '}
+                <strong style={{ color: footerNoteField.cfg?.color || '#1e3a8a', textDecoration: 'underline' }}>បញ្ជាក់៖</strong>{' '}
                 ទឹកប្រាក់ដែលបានបង់រួចហើយ មិនអាចដកវិញ ឬផ្ទេរទៅអ្នកផ្សេងបានឡើយ។
               </div>
               <div style={{ whiteSpace: 'nowrap' }}>
@@ -1297,16 +1534,24 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
             </div>
 
             <div
-              data-print-section="signature"
-              title="ចុចដើម្បីកែហត្ថលេខាអ្នកទទួលប្រាក់"
+              {...cashierField.interactiveProps}
               style={{
                 width: isPortrait ? '3.9cm' : '3.5cm',
                 marginLeft: isPortrait ? 'auto' : 0,
                 flexShrink: 0,
                 textAlign: 'center',
+                ...(cashierField.cfg?.fontFamily ? { fontFamily: cashierField.cfg.fontFamily } : {}),
               }}
             >
-              <div style={{ fontSize: '8.6pt', fontWeight: 800, color: '#1e3a8a', marginBottom: '0.5mm', whiteSpace: 'nowrap' }}>
+              <div
+                style={{
+                  fontSize: scaleFieldFontPt(fieldStyles, 'cashier', 0.93, '8.6pt'),
+                  fontWeight: cashierField.cfg?.fontWeight ? Number(cashierField.cfg.fontWeight) : 800,
+                  color: '#1e3a8a',
+                  marginBottom: '0.5mm',
+                  whiteSpace: 'nowrap',
+                }}
+              >
                 អ្នកទទួលប្រាក់
               </div>
               <div
@@ -1331,7 +1576,7 @@ export function ModernRoyalReceiptCard(props: ReceiptCardSharedProps) {
                     />
                   </div>
                 )}
-                <span style={{ fontSize: '9.2pt', fontWeight: 800, color: '#9b3a24', whiteSpace: 'nowrap' }}>
+                <span style={{ whiteSpace: 'nowrap', ...cashierField.style }}>
                   {d.cashierText}
                 </span>
               </div>
