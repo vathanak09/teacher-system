@@ -32,6 +32,11 @@ interface MobileBottomNavProps {
   styleTheme: StyleThemeKey;
   onChangeStyleTheme: (style: StyleThemeKey) => void;
   onLogout: () => void;
+  isRealAdmin?: boolean;
+  isSwitchedToTeacher?: boolean;
+  switchedTeacherName?: string;
+  onQuickSwitchRole?: () => void;
+  onOpenRoleSwitchModal?: () => void;
 }
 
 const CATEGORY_ORDER: NavCategoryKey[] = ['core', 'management', 'resources', 'system'];
@@ -54,6 +59,11 @@ export default function MobileBottomNav({
   styleTheme,
   onChangeStyleTheme,
   onLogout,
+  isRealAdmin = false,
+  isSwitchedToTeacher = false,
+  switchedTeacherName = '',
+  onQuickSwitchRole,
+  onOpenRoleSwitchModal,
 }: MobileBottomNavProps) {
   const primaryPaths = getPrimaryMobilePaths(role);
   const primaryItems = primaryPaths
@@ -205,6 +215,43 @@ export default function MobileBottomNav({
 
             {/* Scrollable Body */}
             <div className="mobile-sheet-body">
+              {isRealAdmin && (
+                <div className={`mobile-role-switch-card ${isSwitchedToTeacher ? 'is-teacher-mode' : ''}`}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {isSwitchedToTeacher
+                        ? `កំពុងប្រើជារបៀបគ្រូ (${switchedTeacherName || userName || 'គ្រូ'})`
+                        : 'របៀបប្រើប្រាស់ Admin ↔ គ្រូបង្រៀន'}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '0.1rem' }}>
+                      {isSwitchedToTeacher
+                        ? 'ចុចត្រឡប់ទៅ Admin ឬប្តូរទៅគណនីគ្រូផ្សេងទៀត'
+                        : 'ប្តូរទៅគ្រូសម្រាប់បង្រៀនថ្នាក់ខ្លួន ឬសាកល្បងមុខងារគ្រូ'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexShrink: 0, flexWrap: 'wrap' }}>
+                    {onQuickSwitchRole && (
+                      <button
+                        type="button"
+                        onClick={onQuickSwitchRole}
+                        className={`mobile-role-switch-btn primary ${isSwitchedToTeacher ? 'is-restore' : ''}`}
+                      >
+                        {isSwitchedToTeacher ? 'ត្រឡប់ទៅ Admin' : 'ប្តូរទៅគ្រូ'}
+                      </button>
+                    )}
+                    {onOpenRoleSwitchModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenRoleSwitchModal}
+                        className="mobile-role-switch-btn secondary"
+                      >
+                        ជ្រើសគ្រូ
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Categorized Large App Grid Tiles */}
               {CATEGORY_ORDER.map((cat) => {
                 const items = allowedLinks.filter((item) => item.category === cat);

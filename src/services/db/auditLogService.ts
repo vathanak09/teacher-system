@@ -32,6 +32,7 @@ import {
   type AuditLogEntry,
   type AuditStorageTarget,
 } from '@/utils/auditLogTypes';
+import { resolveAuditActorFromStorage } from '@/utils/roleSwitchSession';
 
 const AUDIT_COLLECTION = 'auditLogs';
 const lastMutationMap = new Map<string, number>();
@@ -46,14 +47,7 @@ export function getCurrentAuditActor(): AuditActorInfo {
   if (typeof window === 'undefined') {
     return { actorId: 'system', actorName: 'System', actorRole: 'system' };
   }
-  try {
-    const actorId = (window.localStorage.getItem('userId') || '').trim() || 'system';
-    const actorName = (window.localStorage.getItem('userName') || '').trim() || 'System';
-    const actorRole = (window.localStorage.getItem('userRole') || '').trim() || 'system';
-    return { actorId, actorName, actorRole };
-  } catch {
-    return { actorId: 'system', actorName: 'System', actorRole: 'system' };
-  }
+  return resolveAuditActorFromStorage(window.localStorage);
 }
 
 function stripUndefinedForFirestore(value: unknown): any {

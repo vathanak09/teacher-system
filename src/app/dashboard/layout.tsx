@@ -1,7 +1,7 @@
 "use client";
 import { convertDriveImageLink } from '../../utils/driveLink';
 
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { teacherService } from '@/services/db';
@@ -9,7 +9,19 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { ConfirmProvider } from '@/components/ConfirmDialog';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import DashboardStickyTableHeaders from '@/components/DashboardStickyTableHeaders';
+import AdminRoleSwitchModal from '@/components/AdminRoleSwitchModal';
 import { useBackClose } from '@/utils/useBackClose';
+import {
+  clearAllSessionStorage,
+  findOwnTeacherProfile,
+  getSavedDefaultTeacherId,
+  hydrateRoleSession,
+  restoreAdminFromTeacher,
+  SESSION_STORAGE_KEYS,
+  switchAdminToTeacher,
+  type RoleSessionSnapshot,
+  type SwitchTeacherTarget,
+} from '@/utils/roleSwitchSession';
 import {
   NAV_CATEGORY_LABELS,
   NAV_LINKS,
@@ -34,6 +46,16 @@ function syncBodyAppearanceClasses(color: string, styleTheme: StyleThemeKey) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<string | null>(null);
   const [userName, setUserName] = useState<string | null>(null);
+  const [isRealAdmin, setIsRealAdmin] = useState(false);
+  const [isSwitchedToTeacher, setIsSwitchedToTeacher] = useState(false);
+  const [actualUserId, setActualUserId] = useState('');
+  const [actualUserName, setActualUserName] = useState('');
+  const [switchedTeacherProfileId, setSwitchedTeacherProfileId] = useState('');
+  const [switchedTeacherName, setSwitchedTeacherName] = useState('');
+  const [savedDefaultTeacherId, setSavedDefaultTeacherId] = useState('');
+  const [allTeachers, setAllTeachers] = useState<any[]>([]);
+  const [isRoleSwitchModalOpen, setIsRoleSwitchModalOpen] = useState(false);
+  const [sessionVersion, setSessionVersion] = useState(0);
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [themeColor, setThemeColor] = useState<string>('ocean');
   const [styleTheme, setStyleTheme] = useState<StyleThemeKey>('classic');
@@ -46,16 +68,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
 
-  useEffect(() => {
-    const storedRole = localStorage.getItem('userRole');
-    const storedName = localStorage.getItem('userName');
-
-    if (!storedRole) {
-      router.push('/');
+  const applySessionSnapshotToState = (snap: RoleSessionSnapshot) => {
+    setRole(snap.role || null);
+    setUserName(snap.userName || null);
+    setIsRealAdmin(snap.isRealAdmin);
+    setIsSwitchedToTeacher(snap.isSwitchedToTeacher);
+    setActualUserId(snap.actualUserId);
+    setActualUserName(snap.actualUserName);
+    setSwitchedTeacherProfileId(snap.switchedTeacherProfileId);
+    setSwitchedTeacherName(snap.switchedTeacherName);
+    if (snap.actualUserId && typeof window !== 'undefined') {
+      setSavedDefaultTeacherId(getSavedDefaultTeacherId(window.localStorage, snap.actualUserId));
     } else {
-      setRole(storedRole);
-      setUserName(storedName);
+      setSavedDefaultTeacherId('');
     }
+  };
+
+  useEffect(() => {
+    const snap = hydrateRoleSession(window.localStorage);
+
+    if (!snap.role) {
+      router.push('/');
+      return;
+    }
+    applySessionSnapshotToState(snap);
 
     const savedTheme = localStorage.getItem('theme') as 'dark' | 'light';
     if (savedTheme) {
@@ -77,28 +113,69 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const savedCollapsed = localStorage.getItem('sidebarCollapsed') === 'true';
     setSidebarCollapsed(savedCollapsed);
 
-    // Fetch user profile from teachers collection if applicable
-    const userId = localStorage.getItem('userId');
-    const currentRole = localStorage.getItem('userRole');
-    if (currentRole === 'teacher' || currentRole === 'admin') {
+    if (snap.role === 'teacher' || snap.role === 'admin' || snap.isRealAdmin) {
       const unsubscribe = teacherService.subscribeAll((teachers) => {
-        let foundProfile = null;
-        teachers.forEach((data: any) => {
-          if (data.linkedUserId === userId || data.fullName === storedName) {
-            foundProfile = data;
-          }
-        });
-        if (foundProfile) {
-          setUserPhoto((foundProfile as any).photo || null);
-          localStorage.setItem('teacherProfileId', (foundProfile as any).id);
-        } else {
-          setUserPhoto(null);
-          localStorage.removeItem('teacherProfileId');
-        }
+        setAllTeachers(teachers);
       });
       return () => unsubscribe();
     }
   }, [router]);
+
+  const ownAdminTeacherProfile = useMemo(() => {
+    if (!isRealAdmin) return null;
+    return findOwnTeacherProfile(
+      allTeachers,
+      actualUserId,
+      actualUserName,
+      savedDefaultTeacherId
+    );
+  }, [isRealAdmin, allTeachers, actualUserId, actualUserName, savedDefaultTeacherId]);
+
+  useEffect(() => {
+    if (!role || role === 'student') {
+      setUserPhoto(null);
+      return;
+    }
+    if (isSwitchedToTeacher) {
+      if (switchedTeacherProfileId && switchedTeacherProfileId !== '__self__') {
+        const matched = allTeachers.find((t: any) => t?.id === switchedTeacherProfileId);
+        setUserPhoto(matched?.photo || null);
+      } else {
+        setUserPhoto(ownAdminTeacherProfile?.photo || null);
+      }
+      return;
+    }
+
+    const activeUid = typeof window !== 'undefined' ? window.localStorage.getItem('userId') || '' : '';
+    const activeName = userName || '';
+    const foundProfile = allTeachers.find(
+      (data: any) =>
+        (activeUid && data?.linkedUserId === activeUid) ||
+        (activeName && data?.fullName === activeName)
+    );
+    if (foundProfile) {
+      setUserPhoto(foundProfile.photo || null);
+      localStorage.setItem(SESSION_STORAGE_KEYS.teacherProfileId, foundProfile.id);
+      if (isRealAdmin) {
+        localStorage.setItem(SESSION_STORAGE_KEYS.actualTeacherProfileId, foundProfile.id);
+      }
+    } else if (isRealAdmin && ownAdminTeacherProfile) {
+      setUserPhoto(ownAdminTeacherProfile.photo || null);
+      localStorage.setItem(SESSION_STORAGE_KEYS.teacherProfileId, ownAdminTeacherProfile.id);
+      localStorage.setItem(SESSION_STORAGE_KEYS.actualTeacherProfileId, ownAdminTeacherProfile.id);
+    } else {
+      setUserPhoto(null);
+      localStorage.removeItem(SESSION_STORAGE_KEYS.teacherProfileId);
+    }
+  }, [
+    role,
+    isRealAdmin,
+    isSwitchedToTeacher,
+    switchedTeacherProfileId,
+    allTeachers,
+    userName,
+    ownAdminTeacherProfile,
+  ]);
 
   // Reveal bars cleanly when changing pages or opening mobile menu
   useEffect(() => {
@@ -168,11 +245,55 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     localStorage.setItem('sidebarCollapsed', String(next));
   };
 
+  const handleSwitchToTeacher = (target: SwitchTeacherTarget, rememberAsDefault = false) => {
+    if (!isRealAdmin) return;
+    const nextSnap = switchAdminToTeacher(window.localStorage, target, { rememberAsDefault });
+    applySessionSnapshotToState(nextSnap);
+    setIsRoleSwitchModalOpen(false);
+    setMobileMenuOpen(false);
+
+    const teacherAllowedOnPath =
+      pathname.startsWith('/dashboard/view/') ||
+      NAV_LINKS.some((link) => link.roles.includes('teacher') && isNavPathActive(pathname, link.path));
+
+    if (!teacherAllowedOnPath) {
+      router.push('/dashboard');
+    }
+    setSessionVersion((v) => v + 1);
+  };
+
+  const handleQuickSwitchToTeacher = () => {
+    if (!isRealAdmin) return;
+    if (ownAdminTeacherProfile) {
+      handleSwitchToTeacher(
+        {
+          id: ownAdminTeacherProfile.id,
+          fullName: ownAdminTeacherProfile.fullName || actualUserName || 'គ្រូបង្រៀន',
+          linkedUserId: ownAdminTeacherProfile.linkedUserId || actualUserId,
+          photo: ownAdminTeacherProfile.photo,
+        },
+        false
+      );
+      return;
+    }
+    setMobileMenuOpen(false);
+    setIsRoleSwitchModalOpen(true);
+  };
+
+  const handleRestoreAdmin = () => {
+    if (!isRealAdmin) return;
+    const nextSnap = restoreAdminFromTeacher(
+      window.localStorage,
+      ownAdminTeacherProfile?.id || null
+    );
+    applySessionSnapshotToState(nextSnap);
+    setIsRoleSwitchModalOpen(false);
+    setMobileMenuOpen(false);
+    setSessionVersion((v) => v + 1);
+  };
+
   const handleLogout = () => {
-    localStorage.removeItem('userRole');
-    localStorage.removeItem('userName');
-    localStorage.removeItem('userId');
-    localStorage.removeItem('teacherProfileId');
+    clearAllSessionStorage(window.localStorage);
     router.push('/');
   };
 
@@ -223,7 +344,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
+            {isRealAdmin && (
+              <button
+                type="button"
+                onClick={isSwitchedToTeacher ? handleRestoreAdmin : handleQuickSwitchToTeacher}
+                className={`mobile-header-role-pill ${isSwitchedToTeacher ? 'is-teacher-mode' : ''}`}
+                title={
+                  isSwitchedToTeacher
+                    ? 'ត្រឡប់ទៅរបៀប Admin'
+                    : 'ប្តូរទៅប្រើជារបៀបគ្រូបង្រៀន'
+                }
+              >
+                <span>{isSwitchedToTeacher ? 'Admin' : 'គ្រូ'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleTheme}
@@ -328,7 +463,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </button>
             </div>
 
-            <div className="user-profile">
+            <div className="user-profile" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.55rem' }}>
               <Link
                 href={role === 'student' ? '/dashboard' : '/dashboard/teachers'}
                 title={userName || ''}
@@ -354,6 +489,64 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   </div>
                 )}
               </Link>
+
+              {isRealAdmin && (
+                <div style={{ display: 'flex', gap: '0.35rem', justifyContent: sidebarCollapsed ? 'center' : 'flex-start' }}>
+                  <button
+                    type="button"
+                    onClick={isSwitchedToTeacher ? handleRestoreAdmin : handleQuickSwitchToTeacher}
+                    title={isSwitchedToTeacher ? 'ត្រឡប់ទៅ Admin' : 'ប្តូរទៅជាគ្រូបង្រៀន'}
+                    style={{
+                      flex: sidebarCollapsed ? undefined : 1,
+                      padding: sidebarCollapsed ? '0.38rem' : '0.35rem 0.55rem',
+                      borderRadius: '8px',
+                      border: isSwitchedToTeacher
+                        ? '1px solid rgba(251, 191, 36, 0.55)'
+                        : '1px solid rgba(255, 255, 255, 0.22)',
+                      background: isSwitchedToTeacher
+                        ? 'rgba(245, 158, 11, 0.25)'
+                        : 'rgba(255, 255, 255, 0.12)',
+                      color: '#ffffff',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.3rem',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
+                      <polyline points="23 4 23 10 17 10" />
+                      <polyline points="1 20 1 14 7 14" />
+                      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                    </svg>
+                    {!sidebarCollapsed && (
+                      <span>{isSwitchedToTeacher ? 'ត្រឡប់ទៅ Admin' : 'ប្តូរទៅគ្រូ'}</span>
+                    )}
+                  </button>
+                  {!sidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => setIsRoleSwitchModalOpen(true)}
+                      title="ជ្រើសរើសគណនីគ្រូសម្រាប់ Test"
+                      style={{
+                        padding: '0.35rem 0.5rem',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(255, 255, 255, 0.22)',
+                        background: 'rgba(255, 255, 255, 0.12)',
+                        color: '#ffffff',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ▾
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <nav className="nav-menu">
@@ -404,7 +597,67 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <main className="dashboard-main" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
             <div className="top-header no-print">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                {isRealAdmin && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                      border: isSwitchedToTeacher
+                        ? '1px solid rgba(245, 158, 11, 0.55)'
+                        : '1px solid rgba(139, 92, 246, 0.4)',
+                      background: isSwitchedToTeacher
+                        ? 'rgba(245, 158, 11, 0.14)'
+                        : 'rgba(139, 92, 246, 0.12)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={isSwitchedToTeacher ? handleRestoreAdmin : handleQuickSwitchToTeacher}
+                      style={{
+                        padding: '0.42rem 0.75rem',
+                        border: 'none',
+                        background: 'transparent',
+                        color: isSwitchedToTeacher ? '#d97706' : '#7c3aed',
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <polyline points="23 4 23 10 17 10" />
+                        <polyline points="1 20 1 14 7 14" />
+                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                      </svg>
+                      <span>{isSwitchedToTeacher ? 'ត្រឡប់ទៅ Admin' : 'ប្តូរទៅគ្រូ'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsRoleSwitchModalOpen(true)}
+                      title="ជ្រើសរើសប្រវត្តិរូបគ្រូបង្រៀន"
+                      style={{
+                        padding: '0.42rem 0.58rem',
+                        border: 'none',
+                        borderLeft: isSwitchedToTeacher
+                          ? '1px solid rgba(245, 158, 11, 0.35)'
+                          : '1px solid rgba(139, 92, 246, 0.25)',
+                        background: 'transparent',
+                        color: isSwitchedToTeacher ? '#d97706' : '#7c3aed',
+                        fontWeight: 700,
+                        fontSize: '0.78rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {isSwitchedToTeacher ? 'ប្តូរគ្រូ ▾' : '▾'}
+                    </button>
+                  </div>
+                )}
                 <CustomSelectDropdown
                   value={styleTheme}
                   onChange={(val) => handleStyleThemeChange(val as StyleThemeKey)}
@@ -442,9 +695,76 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </button>
               </div>
             </div>
+            {isRealAdmin && isSwitchedToTeacher && (
+              <div className="admin-role-switch-banner no-print">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0, flexWrap: 'wrap' }}>
+                  <span className="admin-role-switch-pill">
+                    របៀបគ្រូបង្រៀន
+                  </span>
+                  <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    កំពុងប្រើក្នុងនាម៖ {switchedTeacherName || userName || actualUserName}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      padding: '0.14rem 0.5rem',
+                      borderRadius: '999px',
+                      background:
+                        ownAdminTeacherProfile && ownAdminTeacherProfile.id === switchedTeacherProfileId
+                          ? 'rgba(139, 92, 246, 0.16)'
+                          : 'rgba(14, 165, 233, 0.14)',
+                      color:
+                        ownAdminTeacherProfile && ownAdminTeacherProfile.id === switchedTeacherProfileId
+                          ? '#7c3aed'
+                          : '#0284c7',
+                    }}
+                  >
+                    {ownAdminTeacherProfile && ownAdminTeacherProfile.id === switchedTeacherProfileId
+                      ? 'ថ្នាក់របស់ខ្ញុំ'
+                      : 'សាកល្បង (Test)'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => setIsRoleSwitchModalOpen(true)}
+                    style={{
+                      padding: '0.35rem 0.7rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--main-bg)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ប្តូរគ្រូផ្សេង
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestoreAdmin}
+                    style={{
+                      padding: '0.35rem 0.8rem',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #f59e0b, #ea580c)',
+                      color: '#ffffff',
+                      fontSize: '0.76rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ត្រឡប់ទៅ Admin
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="dashboard-content">
               <DashboardStickyTableHeaders />
-              {children}
+              <React.Fragment key={sessionVersion}>{children}</React.Fragment>
             </div>
           </main>
         </div>
@@ -468,6 +788,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           styleTheme={styleTheme}
           onChangeStyleTheme={handleStyleThemeChange}
           onLogout={handleLogout}
+          isRealAdmin={isRealAdmin}
+          isSwitchedToTeacher={isSwitchedToTeacher}
+          switchedTeacherName={switchedTeacherName}
+          onQuickSwitchRole={isSwitchedToTeacher ? handleRestoreAdmin : handleQuickSwitchToTeacher}
+          onOpenRoleSwitchModal={() => {
+            setMobileMenuOpen(false);
+            setIsRoleSwitchModalOpen(true);
+          }}
+        />
+        <AdminRoleSwitchModal
+          isOpen={isRoleSwitchModalOpen}
+          onClose={() => setIsRoleSwitchModalOpen(false)}
+          teachers={allTeachers}
+          actualAdminName={actualUserName}
+          actualAdminUserId={actualUserId}
+          ownTeacherProfile={ownAdminTeacherProfile}
+          savedDefaultTeacherId={savedDefaultTeacherId}
+          isSwitchedToTeacher={isSwitchedToTeacher}
+          activeSwitchedTeacherId={switchedTeacherProfileId}
+          onSelectTeacher={handleSwitchToTeacher}
+          onRestoreAdmin={handleRestoreAdmin}
         />
       </div>
     </ConfirmProvider>

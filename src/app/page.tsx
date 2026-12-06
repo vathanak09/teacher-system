@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { settingsService } from '@/services/db';
+import { initializeLoginSession } from '@/utils/roleSwitchSession';
 
 const DEFAULT_FALLBACK_USERS = [
   { id: "1", username: "admin1", password: "123", role: "admin", name: "Admin User" },
@@ -104,9 +105,11 @@ export default function LoginPage() {
 
       if (userByUsername) {
         if (String(userByUsername.password ?? '') === password) {
-          localStorage.setItem('userRole', userByUsername.role);
-          localStorage.setItem('userName', userByUsername.name);
-          localStorage.setItem('userId', userByUsername.id);
+          initializeLoginSession(localStorage, {
+            id: String(userByUsername.id || ''),
+            name: String(userByUsername.name || ''),
+            role: String(userByUsername.role || ''),
+          });
           router.push('/dashboard');
           return;
         }
