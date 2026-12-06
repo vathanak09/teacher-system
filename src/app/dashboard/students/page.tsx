@@ -28,6 +28,7 @@ import { useConfirm, useConfirmWithReason } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import EntityAuditHistoryModal from '@/components/audit/EntityAuditHistoryModal';
 import { useBackClose } from '@/utils/useBackClose';
+import StudentIdCardPrintModal from '@/components/students/StudentIdCardPrintModal';
 
 function InlineDateCellEditor({
   initialValue,
@@ -134,11 +135,13 @@ export default function StudentsPage() {
   const [fullScreenPhoto, setFullScreenPhoto] = useState<string | null>(null);
   const [studentEditReason, setStudentEditReason] = useState('');
   const [historyModalStudent, setHistoryModalStudent] = useState<any | null>(null);
+  const [isCardPrintModalOpen, setIsCardPrintModalOpen] = useState(false);
 
   useBackClose(isStudentModalOpen, () => setIsStudentModalOpen(false), 'students:student-modal');
   useBackClose(isSyncSettingsModalOpen, () => setIsSyncSettingsModalOpen(false), 'students:sync-settings');
   useBackClose(Boolean(historyModalStudent), () => setHistoryModalStudent(null), 'students:history');
   useBackClose(Boolean(fullScreenPhoto), () => setFullScreenPhoto(null), 'students:photo-lightbox');
+  useBackClose(isCardPrintModalOpen, () => setIsCardPrintModalOpen(false), 'students:id-card-print');
   const studentModalOpenedAtRef = useRef<number>(0);
   const inlineCellOpenedAtRef = useRef<number>(0);
   const hoverTimeout = useRef<NodeJS.Timeout | null>(null);
@@ -1418,6 +1421,49 @@ export default function StudentsPage() {
           <button onClick={handleOpenAddStudent} className="btn btn-primary" disabled={isStudentTableLocked} style={{ padding: '0.45rem 0.75rem', display: 'flex', alignItems: 'center', opacity: isStudentTableLocked ? 0.6 : 1 }} title="បន្ថែមសិស្ស">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCardPrintModalOpen(true)}
+            className="btn"
+            style={{
+              padding: '0.45rem 0.78rem',
+              background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(14, 165, 233, 0.16))',
+              border: '1px solid rgba(37, 99, 235, 0.35)',
+              color: '#1d4ed8',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.38rem',
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+            }}
+            title="រៀបចំ និងព្រីនកាតសិស្ស (75×103mm លើកាតស្រាប់ ឬ ឌីហ្សាញថ្មី មុខ-ក្រោយ)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="2" />
+              <circle cx="8" cy="10" r="2.2" />
+              <path d="M5.5 16c.6-1.4 4.4-1.4 5 0" />
+              <line x1="14" y1="9" x2="19" y2="9" />
+              <line x1="14" y1="13" x2="19" y2="13" />
+            </svg>
+            <span>ព្រីនកាតសិស្ស</span>
+            {selectedStudentIds.length > 0 && (
+              <span
+                style={{
+                  background: '#1d4ed8',
+                  color: '#ffffff',
+                  borderRadius: '999px',
+                  padding: '0.05rem 0.42rem',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  lineHeight: 1.35,
+                }}
+              >
+                {selectedStudentIds.length}
+              </span>
+            )}
+          </button>
           
           {selectedStudentIds.length > 0 && (
             <button 
@@ -2197,6 +2243,14 @@ export default function StudentsPage() {
         entityId={historyModalStudent?.id}
         studentId={historyModalStudent?.id}
         canRestore={role === 'admin'}
+      />
+
+      <StudentIdCardPrintModal
+        isOpen={isCardPrintModalOpen}
+        onClose={() => setIsCardPrintModalOpen(false)}
+        allStudents={students}
+        classesData={classesData}
+        initialSelectedIds={selectedStudentIds}
       />
   
 </>

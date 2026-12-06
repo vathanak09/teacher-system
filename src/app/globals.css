@@ -2702,6 +2702,13 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     page-break-after: always !important;
     break-after: page !important;
     overflow: hidden !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-receipt-a4 .receipt-a4-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   body.printing-receipt-a4 .print-custom-scope.print-ov-page-pad .receipt-a4-sheet:not([data-print-grid="true"]):not(:has([data-print-page-pad="true"])),
