@@ -21,16 +21,45 @@ import {
 } from 'firebase/firestore';
 import { IDataService, WhereFilterOp, OrderByDirection } from './types';
 import { SharedStream, subscribeToSharedStream } from './sharedStream';
+import { recordAuditLog } from './auditLogService';
+import type { AuditActionMeta, AuditStorageTarget } from '@/utils/auditLogTypes';
 
 export class FirebaseDataService<T extends { id?: string }> implements IDataService<T> {
   private collectionName: string;
   private dbInstance: ReturnType<typeof getFirestore>;
+  private storageTarget: AuditStorageTarget;
   private listStreams = new Map<string, SharedStream<T[]>>();
   private docStreams = new Map<string, SharedStream<T | null>>();
 
-  constructor(collectionName: string, customDb?: ReturnType<typeof getFirestore>) {
+  constructor(
+    collectionName: string,
+    customDb?: ReturnType<typeof getFirestore>,
+    storageTarget?: AuditStorageTarget
+  ) {
     this.collectionName = collectionName;
     this.dbInstance = customDb || db;
+    this.storageTarget = storageTarget || (customDb ? 'studentFirestore' : 'primaryFirestore');
+  }
+
+  private async safeGetBeforeSnapshot(id: string): Promise<Record<string, any> | null> {
+    if (!id) return null;
+    try {
+      const warmDoc = this.docStreams.get(`doc:${id}`);
+      if (warmDoc?.hasData && warmDoc.unsubscribeSource) {
+        return warmDoc.latestData ? { ...(warmDoc.latestData as any) } : null;
+      }
+      for (const stream of this.listStreams.values()) {
+        if (stream.hasData && stream.unsubscribeSource && Array.isArray(stream.latestData)) {
+          const found = stream.latestData.find((item) => item?.id === id);
+          if (found) return { ...(found as any) };
+        }
+      }
+      const docRef = doc(this.dbInstance, this.collectionName, id);
+      const snap = await getDoc(docRef);
+      return snap.exists() ? { ...snap.data(), id: snap.id } : null;
+    } catch {
+      return null;
+    }
   }
 
   private get collectionRef(): CollectionReference<DocumentData> {
@@ -207,28 +236,71 @@ export class FirebaseDataService<T extends { id?: string }> implements IDataServ
     return data;
   }
 
-  async add(data: any, id?: string): Promise<string> {
+  async add(data: any, id?: string, auditMeta?: AuditActionMeta): Promise<string> {
     const timestamp = new Date().toISOString();
     const dataWithTimestamp = { ...data, updatedAt: timestamp, createdAt: data.createdAt || timestamp };
     if (id) {
+      const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
       const docRef = doc(this.dbInstance, this.collectionName, id);
       await setDoc(docRef, dataWithTimestamp, { merge: true });
+      void recordAuditLog({
+        module: this.collectionName,
+        storageTarget: this.storageTarget,
+        collectionPath: this.collectionName,
+        entityId: id,
+        action: before ? 'update' : 'create',
+        before,
+        after: dataWithTimestamp,
+        meta: auditMeta,
+      });
       return id;
     } else {
       const docRef = await addDoc(this.collectionRef, dataWithTimestamp);
+      void recordAuditLog({
+        module: this.collectionName,
+        storageTarget: this.storageTarget,
+        collectionPath: this.collectionName,
+        entityId: docRef.id,
+        action: 'create',
+        before: null,
+        after: dataWithTimestamp,
+        meta: auditMeta,
+      });
       return docRef.id;
     }
   }
 
-  async update(id: string, data: any): Promise<void> {
+  async update(id: string, data: any, auditMeta?: AuditActionMeta): Promise<void> {
+    const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
     const timestamp = new Date().toISOString();
     const dataWithTimestamp = { ...data, updatedAt: timestamp };
     const docRef = doc(this.dbInstance, this.collectionName, id);
     await updateDoc(docRef, dataWithTimestamp);
+    void recordAuditLog({
+      module: this.collectionName,
+      storageTarget: this.storageTarget,
+      collectionPath: this.collectionName,
+      entityId: id,
+      action: 'update',
+      before,
+      after: data,
+      meta: auditMeta,
+    });
   }
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, auditMeta?: AuditActionMeta): Promise<void> {
+    const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
     const docRef = doc(this.dbInstance, this.collectionName, id);
     await deleteDoc(docRef);
+    void recordAuditLog({
+      module: this.collectionName,
+      storageTarget: this.storageTarget,
+      collectionPath: this.collectionName,
+      entityId: id,
+      action: 'delete',
+      before,
+      after: null,
+      meta: auditMeta,
+    });
   }
 }

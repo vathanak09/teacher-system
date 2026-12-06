@@ -281,6 +281,20 @@ export const NAV_LINKS: NavItem[] = [
     ),
   },
   {
+    name: 'ប្រវត្តិកែប្រែ (Audit Log)',
+    shortName: 'ប្រវត្តិកែ',
+    path: '/dashboard/audit-logs',
+    roles: ['admin'],
+    category: 'system',
+    tint: '#7c3aed',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <polyline points="12 6 12 12 16 14" />
+      </svg>
+    ),
+  },
+  {
     name: 'ការកំណត់',
     shortName: 'កំណត់',
     path: '/dashboard/settings',

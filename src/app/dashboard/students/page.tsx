@@ -24,8 +24,9 @@ import {
 import SearchClearButton from '@/components/SearchClearButton';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
-import { useConfirm } from '@/components/ConfirmDialog';
+import { useConfirm, useConfirmWithReason } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import EntityAuditHistoryModal from '@/components/audit/EntityAuditHistoryModal';
 
 function InlineDateCellEditor({
   initialValue,
@@ -88,6 +89,7 @@ function InlineDateCellEditor({
 export default function StudentsPage() {
   const router = useRouter();
   const confirmDialog = useConfirm();
+  const confirmWithReason = useConfirmWithReason();
   const [role, setRole] = useState('');
   
   // Student States
@@ -129,6 +131,10 @@ export default function StudentsPage() {
   const [editingCell, setEditingCell] = useState<{ id: string, field: string, value: string } | null>(null);
   const [hoveredPhotoId, setHoveredPhotoId] = useState<string | null>(null);
   const [fullScreenPhoto, setFullScreenPhoto] = useState<string | null>(null);
+  const [studentEditReason, setStudentEditReason] = useState('');
+  const [historyModalStudent, setHistoryModalStudent] = useState<any | null>(null);
+  const studentModalOpenedAtRef = useRef<number>(0);
+  const inlineCellOpenedAtRef = useRef<number>(0);
   const hoverTimeout = useRef<NodeJS.Timeout | null>(null);
 
   const handleMouseEnterPhoto = (id: string) => {
@@ -163,13 +169,28 @@ export default function StudentsPage() {
   const handleCellClick = (e: React.MouseEvent, student: any, field: string) => {
     e.stopPropagation();
     if (role !== 'admin' || isStudentTableLocked) return;
+    inlineCellOpenedAtRef.current = Date.now();
     setEditingCell({ id: student.id, field, value: student[field] || '' });
   };
 
   const handleCellSave = async () => {
     if (!editingCell) return;
     try {
-      await studentService.update(editingCell.id, { [editingCell.field]: editingCell.field === 'fee' ? editingCell.value.trim() !== '' && !isNaN(Number(editingCell.value)) ? Number(editingCell.value) : 0 : editingCell.value });
+      const editDurationMs = inlineCellOpenedAtRef.current
+        ? Date.now() - inlineCellOpenedAtRef.current
+        : undefined;
+      await studentService.update(
+        editingCell.id,
+        {
+          [editingCell.field]:
+            editingCell.field === 'fee'
+              ? editingCell.value.trim() !== '' && !isNaN(Number(editingCell.value))
+                ? Number(editingCell.value)
+                : 0
+              : editingCell.value,
+        },
+        { editDurationMs, source: 'inline_table_edit' }
+      );
       setEditingCell(null);
     } catch (error) {
       console.error('Error updating cell', error);
@@ -194,7 +215,13 @@ export default function StudentsPage() {
                   [field]: val,
                   ...(field === 'enrollDate' ? buildEnrollDateBillingPatch(student, val) : {}),
                 };
-                await studentService.update(student.id, patch);
+                const editDurationMs = inlineCellOpenedAtRef.current
+                  ? Date.now() - inlineCellOpenedAtRef.current
+                  : undefined;
+                await studentService.update(student.id, patch, {
+                  editDurationMs,
+                  source: 'inline_table_edit',
+                });
                 setEditingCell(null);
               } catch (error) {
                 console.error('Error updating date cell', error);
@@ -230,19 +257,34 @@ export default function StudentsPage() {
               onChange={async (newClassId) => {
                 try {
                   const selectedClass = classesData.find((c: any) => c.id === newClassId);
-                  await studentService.update(student.id, {
-                    className: selectedClass ? (selectedClass.classCode || selectedClass.className || '') : '',
-                    teacherName: selectedClass ? (selectedClass.teacherName || '') : '',
-                  });
+                  const editDurationMs = inlineCellOpenedAtRef.current
+                    ? Date.now() - inlineCellOpenedAtRef.current
+                    : undefined;
+                  await studentService.update(
+                    student.id,
+                    {
+                      className: selectedClass ? (selectedClass.classCode || selectedClass.className || '') : '',
+                      teacherName: selectedClass ? (selectedClass.teacherName || '') : '',
+                    },
+                    { editDurationMs, source: 'inline_table_edit' }
+                  );
                   if (newClassId !== currentClassId) {
                     if (matchedClass) {
                       const updatedPrevIds = (matchedClass.studentIds || []).filter((id: string) => id !== student.id);
-                      await classService.update(matchedClass.id, { studentIds: updatedPrevIds });
+                      await classService.update(
+                        matchedClass.id,
+                        { studentIds: updatedPrevIds },
+                        { studentId: student.id, studentName: student.fullName, source: 'inline_table_edit' }
+                      );
                     }
                     if (selectedClass) {
                       const currentIds = selectedClass.studentIds || [];
                       if (!currentIds.includes(student.id)) {
-                        await classService.update(selectedClass.id, { studentIds: [...currentIds, student.id] });
+                        await classService.update(
+                          selectedClass.id,
+                          { studentIds: [...currentIds, student.id] },
+                          { studentId: student.id, studentName: student.fullName, source: 'inline_table_edit' }
+                        );
                       }
                     }
                   }
@@ -279,7 +321,14 @@ export default function StudentsPage() {
               searchable={mergedOptions.length > 6}
               onChange={async (val) => {
                 try {
-                  await studentService.update(editingCell.id, { [editingCell.field]: val });
+                  const editDurationMs = inlineCellOpenedAtRef.current
+                    ? Date.now() - inlineCellOpenedAtRef.current
+                    : undefined;
+                  await studentService.update(
+                    editingCell.id,
+                    { [editingCell.field]: val },
+                    { editDurationMs, source: 'inline_table_edit' }
+                  );
                   setEditingCell(null);
                 } catch (error) {
                   console.error('Error updating cell', error);
@@ -477,6 +526,8 @@ export default function StudentsPage() {
   // Student CRUD Functions
   const handleOpenAddStudent = () => {
     if (isStudentTableLocked) return;
+    studentModalOpenedAtRef.current = Date.now();
+    setStudentEditReason('');
     setStudentEditId(null);
     
     // Auto-generate next largest student ID (Format: BS####)
@@ -550,6 +601,8 @@ export default function StudentsPage() {
 
   const handleOpenEditStudent = (student: any) => {
     if (role !== 'admin') return;
+    studentModalOpenedAtRef.current = Date.now();
+    setStudentEditReason('');
     setStudentEditId(student.id);
     setStudentIdField(student.studentId || '');
     setStudentFullNameField(student.fullName || '');
@@ -654,11 +707,24 @@ export default function StudentsPage() {
       phoneNum: studentPhoneNumField
     };
 
+    const editDurationMs = studentModalOpenedAtRef.current
+      ? Date.now() - studentModalOpenedAtRef.current
+      : undefined;
+    const trimmedReason = studentEditReason.trim() || undefined;
+
     let savedStudentDocId = studentEditId;
     if (studentEditId) {
-      await studentService.update(studentEditId, studentData);
+      await studentService.update(studentEditId, studentData, {
+        editDurationMs,
+        reason: trimmedReason,
+        source: 'student_modal',
+      });
     } else {
-      savedStudentDocId = await studentService.add(studentData);
+      savedStudentDocId = await studentService.add(studentData, undefined, {
+        editDurationMs,
+        reason: trimmedReason,
+        source: 'student_modal',
+      });
     }
 
     if (savedStudentDocId && studentClassIdField !== initialStudentClassId) {
@@ -682,9 +748,18 @@ export default function StudentsPage() {
 
   const handleDeleteStudent = async (id: string) => {
     if (isStudentTableLocked) return;
-    if (await confirmDialog({ title: 'បញ្ជាក់ការលុបសិស្ស', message: 'តើអ្នកពិតជាចង់លុបទិន្នន័យសិស្សនេះមែនទេ?', confirmText: 'លុបទិន្នន័យ', variant: 'danger' })) {
+    const { confirmed, reason } = await confirmWithReason({
+      title: 'បញ្ជាក់ការលុបសិស្ស',
+      message: 'តើអ្នកពិតជាចង់លុបទិន្នន័យសិស្សនេះមែនទេ?',
+      confirmText: 'លុបទិន្នន័យ',
+      variant: 'danger',
+      reasonLabel: 'មូលហេតុនៃការលុប',
+      requireReason: true,
+      quickReasons: ['សិស្សឈប់រៀន', 'ទិន្នន័យស្ទួន', 'បញ្ចូលច្រឡំ', 'សំណើគ្រប់គ្រង'],
+    });
+    if (confirmed) {
       const studentToDelete = students.find(s => s.id === id);
-      
+
       // Update classes that contain this student to preserve their final data
       classesData.forEach(c => {
         if (c.studentIds && c.studentIds.includes(id)) {
@@ -696,31 +771,42 @@ export default function StudentsPage() {
           }
         }
       });
-      
-      studentService.delete(id);
+
+      await studentService.delete(id, { reason, source: 'student_delete' });
     }
   };
 
   const handleBulkDelete = async () => {
     if (isStudentTableLocked) return;
     if (selectedStudentIds.length === 0) return;
-    if (await confirmDialog({ title: 'បញ្ជាក់ការលុបសិស្សច្រើននាក់', message: `តើអ្នកពិតជាចង់លុបទិន្នន័យសិស្សទាំង ${selectedStudentIds.length} នាក់នេះមែនទេ?`, confirmText: 'លុបទាំងអស់', variant: 'danger' })) {
-      selectedStudentIds.forEach(id => {
-        const studentToDelete = students.find(s => s.id === id);
-        
-        classesData.forEach(c => {
-          if (c.studentIds && c.studentIds.includes(id)) {
-            const deletedData = c.deletedStudentsData || [];
-            if (studentToDelete) {
-              classService.update(c.id, {
-                deletedStudentsData: [...deletedData, studentToDelete]
-              });
+    const { confirmed, reason } = await confirmWithReason({
+      title: 'បញ្ជាក់ការលុបសិស្សច្រើននាក់',
+      message: `តើអ្នកពិតជាចង់លុបទិន្នន័យសិស្សទាំង ${selectedStudentIds.length} នាក់នេះមែនទេ?`,
+      confirmText: 'លុបទាំងអស់',
+      variant: 'danger',
+      reasonLabel: 'មូលហេតុនៃការលុប',
+      requireReason: true,
+      quickReasons: ['សិស្សឈប់រៀន', 'ទិន្នន័យស្ទួន', 'បញ្ចូលច្រឡំ', 'សំណើគ្រប់គ្រង'],
+    });
+    if (confirmed) {
+      await Promise.all(
+        selectedStudentIds.map(async (id) => {
+          const studentToDelete = students.find(s => s.id === id);
+
+          classesData.forEach(c => {
+            if (c.studentIds && c.studentIds.includes(id)) {
+              const deletedData = c.deletedStudentsData || [];
+              if (studentToDelete) {
+                classService.update(c.id, {
+                  deletedStudentsData: [...deletedData, studentToDelete]
+                });
+              }
             }
-          }
-        });
-        
-        studentService.delete(id);
-      });
+          });
+
+          await studentService.delete(id, { reason, source: 'student_bulk_delete' });
+        })
+      );
       setSelectedStudentIds([]);
     }
   };
@@ -1705,6 +1791,20 @@ export default function StudentsPage() {
                 {/* Actions */}
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <div style={{ display: 'flex', gap: '0.28rem', justifyContent: 'flex-end' }}>
+                    {role === 'admin' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHistoryModalStudent(student);
+                        }}
+                        className="btn"
+                        style={{ padding: '0.28rem', background: 'rgba(124, 58, 237, 0.1)', color: '#7c3aed', border: 'none', cursor: 'pointer' }}
+                        title="ប្រវត្តិកែប្រែ & បង់ប្រាក់"
+                      >
+                        <AppIcon name="clock" size={13} />
+                      </button>
+                    )}
                     <button 
                       onClick={(e) => { e.stopPropagation(); handleOpenEditStudent(student); }} 
                       className="btn" 
@@ -1982,6 +2082,20 @@ export default function StudentsPage() {
             )}
 
             </div>
+            {studentEditId && (
+              <div style={{ marginBottom: '0.85rem' }}>
+                <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  មូលហេតុនៃការកែប្រែ (ស្រេចចិត្ត - សម្រាប់ Audit Log)
+                </label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={studentEditReason}
+                  onChange={(e) => setStudentEditReason(e.target.value)}
+                  placeholder="ឧ. កែថ្លៃសិក្សាតាមការព្រមព្រៀង ឬ ប្តូរវេនសិក្សា..."
+                />
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
               <button className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }} onClick={() => setIsStudentModalOpen(false)}>បោះបង់</button>
               <button className="btn btn-primary" onClick={handleSaveStudent} style={{ padding: '0.75rem 2rem' }}>រក្សាទុក</button>
@@ -2068,6 +2182,16 @@ export default function StudentsPage() {
         </div>,
         document.body
       )}
+
+      <EntityAuditHistoryModal
+        isOpen={Boolean(historyModalStudent)}
+        onClose={() => setHistoryModalStudent(null)}
+        title={`ប្រវត្តិកែប្រែ៖ ${historyModalStudent?.fullName || ''}`}
+        subtitle={`អត្តលេខ៖ ${historyModalStudent?.studentId || '-'} | ថ្នាក់៖ ${historyModalStudent?.className || '-'}`}
+        entityId={historyModalStudent?.id}
+        studentId={historyModalStudent?.id}
+        canRestore={role === 'admin'}
+      />
   
 </>
   );

@@ -18,6 +18,8 @@ import {
 } from 'firebase/database';
 import { IDataService, OrderByDirection, WhereFilterOp } from './types';
 import { SharedStream, subscribeToSharedStream } from './sharedStream';
+import { recordAuditLog } from './auditLogService';
+import type { AuditActionMeta } from '@/utils/auditLogTypes';
 
 /**
  * Firebase RTDB rejects objects containing undefined values anywhere in the tree.
@@ -105,6 +107,30 @@ export class RtdbDataService<T extends { id?: string }> implements IDataService<
   constructor(path: string, customRtdb?: Database) {
     this.path = path;
     this.rtdbInstance = customRtdb || studentRtdb;
+  }
+
+  private async safeGetBeforeSnapshot(id: string): Promise<Record<string, any> | null> {
+    if (!id) return null;
+    try {
+      const warmDoc = this.docStreams.get(`doc:${id}`);
+      if (warmDoc?.hasData && warmDoc.unsubscribeSource) {
+        return warmDoc.latestData ? { ...(warmDoc.latestData as any) } : null;
+      }
+      for (const stream of this.listStreams.values()) {
+        if (stream.hasData && stream.unsubscribeSource && Array.isArray(stream.latestData)) {
+          const found = stream.latestData.find((item) => item?.id === id);
+          if (found) return { ...(found as any) };
+        }
+      }
+      const snapshot = await get(ref(this.rtdbInstance, `${this.path}/${id}`));
+      if (snapshot.exists()) {
+        const val = snapshot.val();
+        return val && typeof val === 'object' ? { ...val, id: snapshot.key } : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   private get collectionRef() {
@@ -295,7 +321,7 @@ export class RtdbDataService<T extends { id?: string }> implements IDataService<
     }
   }
 
-  async add(data: any, id?: string): Promise<string> {
+  async add(data: any, id?: string, auditMeta?: AuditActionMeta): Promise<string> {
     const timestamp = new Date().toISOString();
     const payload = sanitizeForRtdb({
       ...data,
@@ -304,25 +330,70 @@ export class RtdbDataService<T extends { id?: string }> implements IDataService<
     });
 
     if (id) {
+      const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
       await update(ref(this.rtdbInstance, `${this.path}/${id}`), payload);
+      void recordAuditLog({
+        module: this.path,
+        storageTarget: 'studentRtdb',
+        collectionPath: this.path,
+        entityId: id,
+        action: before ? 'update' : 'create',
+        before,
+        after: payload,
+        meta: auditMeta,
+      });
       return id;
     }
 
     const newRef = push(this.collectionRef);
-    await set(newRef, { ...payload, id: newRef.key });
-    return newRef.key!;
+    const createdId = newRef.key!;
+    const createdPayload = { ...payload, id: createdId };
+    await set(newRef, createdPayload);
+    void recordAuditLog({
+      module: this.path,
+      storageTarget: 'studentRtdb',
+      collectionPath: this.path,
+      entityId: createdId,
+      action: 'create',
+      before: null,
+      after: createdPayload,
+      meta: auditMeta,
+    });
+    return createdId;
   }
 
-  async update(id: string, data: any): Promise<void> {
+  async update(id: string, data: any, auditMeta?: AuditActionMeta): Promise<void> {
+    const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
     const timestamp = new Date().toISOString();
     const payload = sanitizeForRtdb({
       ...data,
       updatedAt: timestamp,
     });
     await update(ref(this.rtdbInstance, `${this.path}/${id}`), payload);
+    void recordAuditLog({
+      module: this.path,
+      storageTarget: 'studentRtdb',
+      collectionPath: this.path,
+      entityId: id,
+      action: 'update',
+      before,
+      after: data,
+      meta: auditMeta,
+    });
   }
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, auditMeta?: AuditActionMeta): Promise<void> {
+    const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
     await remove(ref(this.rtdbInstance, `${this.path}/${id}`));
+    void recordAuditLog({
+      module: this.path,
+      storageTarget: 'studentRtdb',
+      collectionPath: this.path,
+      entityId: id,
+      action: 'delete',
+      before,
+      after: null,
+      meta: auditMeta,
+    });
   }
 }

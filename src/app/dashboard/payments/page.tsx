@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
@@ -16,7 +16,8 @@ import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown, { MultiSortOption, SortRule } from '@/components/MultiSortDropdown';
 import { usePersistedSortRules } from '@/utils/multiSort';
 import SearchClearButton from '@/components/SearchClearButton';
-import { useConfirm } from '@/components/ConfirmDialog';
+import { useConfirm, useConfirmWithReason } from '@/components/ConfirmDialog';
+import EntityAuditHistoryModal from '@/components/audit/EntityAuditHistoryModal';
 import PaymentPrintModal, { PrintDocPayload } from '@/components/PaymentPrintModal';
 import GeneralInvoiceModal from '@/components/GeneralInvoiceModal';
 import DueNoticePrintModal, {
@@ -120,6 +121,7 @@ function compareSortValues(valA: string | number, valB: string | number): number
 export default function PaymentsPage() {
   const router = useRouter();
   const confirmDialog = useConfirm();
+  const confirmWithReason = useConfirmWithReason();
 
   const [role, setRole] = useState('');
   const [schoolName, setSchoolName] = useState('សាលាអន្តរជាតិប្រេនស្តម');
@@ -256,6 +258,12 @@ export default function PaymentsPage() {
     mode?: DueNoticeModalMode;
   } | null>(null);
   const [historyStudentBilling, setHistoryStudentBilling] = useState<StudentBillingInfo | null>(null);
+  const [auditHistoryTarget, setAuditHistoryTarget] = useState<{
+    studentId: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
+  const paymentModalOpenedAtRef = useRef<number>(0);
 
   // Sticky & auto-compact / manually resizable Student Name column across all payment tabs
   const [scrolledRightTabs, setScrolledRightTabs] = useState<Partial<Record<ActiveTab, boolean>>>({});
@@ -1390,6 +1398,7 @@ export default function PaymentsPage() {
   };
 
   const openRecordPaymentModal = (billing?: StudentBillingInfo) => {
+    paymentModalOpenedAtRef.current = Date.now();
     const todayStr = toISODateString(new Date());
     setPayReceiptNo(generateNextReceiptNo());
     setPayDate(todayStr);
@@ -1508,13 +1517,25 @@ export default function PaymentsPage() {
         printBatchId: '',
       };
 
-      const savedId = await paymentService.add(payload);
-      await studentService.update(student.id, {
-        nextPaymentDate: payValidUntil,
-        dueNoticePrintCount: 0,
-        dueNoticeCycleKey: payValidUntil,
-        lastDueNoticePrintedAt: '',
+      const editDurationMs = paymentModalOpenedAtRef.current
+        ? Date.now() - paymentModalOpenedAtRef.current
+        : undefined;
+      const savedId = await paymentService.add(payload, undefined, {
+        editDurationMs,
+        studentId: student.id,
+        studentName: student.fullName,
+        source: 'payment_modal',
       });
+      await studentService.update(
+        student.id,
+        {
+          nextPaymentDate: payValidUntil,
+          dueNoticePrintCount: 0,
+          dueNoticeCycleKey: payValidUntil,
+          lastDueNoticePrintedAt: '',
+        },
+        { source: 'payment_recorded' }
+      );
 
       setIsPaymentModalOpen(false);
       showToast(`បានកត់ត្រាវិក្កយបត្រ ${receiptNo} និងដាក់ចូលបញ្ជី «ត្រូវ Print» រួចរាល់!`);
@@ -1543,17 +1564,26 @@ export default function PaymentsPage() {
   };
 
   const handleDeletePayment = async (paymentRecord: any) => {
-    const ok = await confirmDialog({
+    const { confirmed, reason } = await confirmWithReason({
       title: 'បញ្ជាក់ការលុបវិក្កយបត្រ',
       message: `តើអ្នកពិតជាចង់លុបវិក្កយបត្រ "${paymentRecord.receiptNo || ''}" មែនទេ? ថ្ងៃបង់ប្រាក់បន្ទាប់របស់សិស្សនឹងត្រូវគណនាត្រឡប់វិញដោយស្វ័យប្រវត្តិ។`,
       confirmText: 'លុបវិក្កយបត្រ',
       variant: 'danger',
+      reasonLabel: 'មូលហេតុនៃការលុបវិក្កយបត្រ',
+      requireReason: true,
+      quickReasons: ['កត់ច្រឡំចំនួនប្រាក់', 'កត់ច្រឡំសិស្ស', 'វិក្កយបត្រស្ទួន', 'លុបដើម្បីកែថ្មី'],
     });
-    if (!ok) return;
+    if (!confirmed) return;
 
     try {
-      await paymentService.delete(paymentRecord.id);
-      const studentDocId = paymentRecord.studentDocId || paymentRecord.studentId;
+      const targetStudentId = paymentRecord.studentDocId || paymentRecord.studentId;
+      await paymentService.delete(paymentRecord.id, {
+        reason,
+        studentId: targetStudentId,
+        studentName: paymentRecord.studentName,
+        source: 'payment_delete',
+      });
+      const studentDocId = targetStudentId;
       const student = students.find((s) => s.id === studentDocId);
       if (student) {
         const remaining = payments
@@ -1574,9 +1604,16 @@ export default function PaymentsPage() {
         const realignedFallback = student.enrollDate
           ? realignNextPaymentDateOnEnrollChange(rawFallback, student.enrollDate) || rawFallback
           : rawFallback;
-        await studentService.update(student.id, {
-          nextPaymentDate: realignedFallback,
-        });
+        await studentService.update(
+          student.id,
+          {
+            nextPaymentDate: realignedFallback,
+          },
+          {
+            reason: `កែថ្ងៃបង់ប្រាក់ក្រោយលុបវិក្កយបត្រ ${paymentRecord.receiptNo || ''}: ${reason}`,
+            source: 'payment_deleted',
+          }
+        );
       }
       showToast('បានលុបវិក្កយបត្រដោយជោគជ័យ!');
     } catch (error) {
@@ -1775,6 +1812,27 @@ export default function PaymentsPage() {
             <AppIcon name="printer" size={16} />
             Print A4 ({pendingQueueTotalCount})
           </button>
+
+          {role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard/audit-logs')}
+              className="btn btn-outline"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.55rem 0.9rem',
+                borderColor: 'rgba(124, 58, 237, 0.38)',
+                color: '#7c3aed',
+                fontWeight: 700,
+              }}
+              title="បើកមើលកំណត់ត្រាការកែប្រែ & លុបទាំងអស់"
+            >
+              <AppIcon name="clock" size={16} />
+              ប្រវត្តិកែប្រែ (Log)
+            </button>
+          )}
 
           <button
             type="button"
@@ -4298,13 +4356,41 @@ export default function PaymentsPage() {
                     {formatDMYSlash(historyStudentBilling.enrollDateStr) || '-'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setHistoryStudentBilling(null)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0.25rem' }}
-                >
-                  <AppIcon name="x" size={20} />
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  {role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAuditHistoryTarget({
+                          studentId: historyStudentBilling.student.id,
+                          title: `ប្រវត្តិកែប្រែ៖ ${historyStudentBilling.student.fullName}`,
+                          subtitle: `អត្តលេខ៖ ${historyStudentBilling.student.studentId || '-'} | ថ្នាក់៖ ${historyStudentBilling.classCode || '-'}`,
+                        })
+                      }
+                      className="btn btn-outline"
+                      style={{
+                        padding: '0.32rem 0.65rem',
+                        fontSize: '0.8rem',
+                        borderColor: 'rgba(124, 58, 237, 0.35)',
+                        color: '#7c3aed',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.32rem',
+                      }}
+                      title="មើលប្រវត្តិកែប្រែ និងលុបទាក់ទងនឹងសិស្សនេះ"
+                    >
+                      <AppIcon name="clock" size={14} />
+                      ប្រវត្តិកែប្រែ
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHistoryStudentBilling(null)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0.25rem' }}
+                  >
+                    <AppIcon name="x" size={20} />
+                  </button>
+                </div>
               </div>
 
               {historyStudentBilling.studentPayments.length === 0 ? (
@@ -4741,6 +4827,16 @@ export default function PaymentsPage() {
         onSaved={(name) => showToast(`បានរក្សាទុកព័ត៌មានសិស្ស «${name}» រួចរាល់!`)}
         onError={(msg) => showToast(msg, 'error')}
         onClose={() => setEditingStudentModal(null)}
+      />
+
+      <EntityAuditHistoryModal
+        isOpen={Boolean(auditHistoryTarget)}
+        onClose={() => setAuditHistoryTarget(null)}
+        title={auditHistoryTarget?.title || 'ប្រវត្តិកែប្រែ'}
+        subtitle={auditHistoryTarget?.subtitle}
+        entityId={auditHistoryTarget?.studentId}
+        studentId={auditHistoryTarget?.studentId}
+        canRestore={role === 'admin'}
       />
     </div>
   );

@@ -1,3 +1,5 @@
+import type { AuditActionMeta } from '@/utils/auditLogTypes';
+
 export type WhereFilterOp =
   | '<'
   | '<='
@@ -57,15 +59,15 @@ export interface IDataService<T> {
    * Add a new document. If id is provided, it sets the document with that ID.
    * Otherwise, it generates an auto-ID.
    */
-  add(data: any, id?: string): Promise<string>;
+  add(data: any, id?: string, auditMeta?: AuditActionMeta): Promise<string>;
 
   /**
    * Update an existing document.
    */
-  update(id: string, data: any): Promise<void>;
+  update(id: string, data: any, auditMeta?: AuditActionMeta): Promise<void>;
 
   /**
    * Delete a document.
    */
-  delete(id: string): Promise<void>;
+  delete(id: string, auditMeta?: AuditActionMeta): Promise<void>;
 }
