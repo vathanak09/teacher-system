@@ -19,6 +19,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 // 15 Icons
 const ICONS = [
@@ -160,6 +161,21 @@ export default function ClassesPage() {
   const classColumnDropdownRef = useRef<HTMLDivElement>(null);
   const classStripRef = useRef<HTMLDivElement>(null);
   const classCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useBackClose(Boolean(viewingClass), () => setViewingClass(null), 'classes:detail');
+  useBackClose(isClassModalOpen, () => setIsClassModalOpen(false), 'classes:class-modal');
+  useBackClose(isPhotoPrintOpen, () => setIsPhotoPrintOpen(false), 'classes:photo-print');
+  useBackClose(
+    isEditStudentModalOpen,
+    () => {
+      setIsEditStudentModalOpen(false);
+      setEditStudentData(null);
+    },
+    'classes:edit-student'
+  );
+  useBackClose(isRecordModalOpen, () => setIsRecordModalOpen(false), 'classes:record-modal');
+  useBackClose(isTaskModalOpen, () => setIsTaskModalOpen(false), 'classes:task-modal');
+  useBackClose(Boolean(fullScreenPhoto), () => setFullScreenPhoto(null), 'classes:photo-lightbox');
 
   useEffect(() => {
     setEnrolledStudentSearch('');

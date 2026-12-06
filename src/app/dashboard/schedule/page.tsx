@@ -30,6 +30,7 @@ import {
   doesStudentBelongToClass,
   normalizeScheduleRecord,
 } from '@/components/schedule/scheduleModel';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function SchedulePage() {
   const confirmDialog = useConfirm();
@@ -66,6 +67,10 @@ export default function SchedulePage() {
   } | null>(null);
 
   const [rowsModalSchedule, setRowsModalSchedule] = useState<ScheduleRecord | null>(null);
+
+  useBackClose(isFormModalOpen, () => setIsFormModalOpen(false), 'schedule:form-modal');
+  useBackClose(Boolean(cellModalState), () => setCellModalState(null), 'schedule:cell-modal');
+  useBackClose(Boolean(rowsModalSchedule), () => setRowsModalSchedule(null), 'schedule:rows-modal');
 
   const showToast = (msg: string) => {
     setToastMsg(msg);

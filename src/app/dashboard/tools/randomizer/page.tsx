@@ -8,6 +8,7 @@ import confetti from 'canvas-confetti';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function RandomizerPage() {
   const confirmDialog = useConfirm();
@@ -28,6 +29,8 @@ export default function RandomizerPage() {
   const [history, setHistory] = useState<string[]>([]);
   const [removeWinner, setRemoveWinner] = useState(false);
   const [winnerPopup, setWinnerPopup] = useState<string | null>(null);
+
+  useBackClose(Boolean(winnerPopup), () => setWinnerPopup(null), 'randomizer:winner-popup');
   
   // Mobile Sidebar Toggle
   const [showSidebar, setShowSidebar] = useState(true);

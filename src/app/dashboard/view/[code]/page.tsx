@@ -23,6 +23,7 @@ import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
 import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
 import { extractFormattedTextForPrint } from '@/utils/postRichTextExtractor';
+import { useBackClose } from '@/utils/useBackClose';
 
 function renderContentWithEmbeds(html: string, embeddedCodes?: string[]) {
   if (!html) return '';
@@ -61,6 +62,8 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
   const [userName, setUserName] = useState<string>('');
   const [availableTags, setAvailableTags] = useState<any[]>([]);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+
+  useBackClose(isPrintModalOpen, () => setIsPrintModalOpen(false), 'view:print-modal');
   const [viewAsTextMode, setViewAsTextMode] = useState(false);
   const [viewAsTextHtml, setViewAsTextHtml] = useState('');
   const htmlIframeRef = useRef<HTMLIFrameElement | null>(null);

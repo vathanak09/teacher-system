@@ -24,6 +24,7 @@ import {
   hasSavedPrintPages,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 type PostCategory = 'lessons' | 'methodologies';
 
@@ -63,6 +64,8 @@ export default function LessonsAndMethodologiesPage() {
 
   // Print preview modal state
   const [printModalPost, setPrintModalPost] = useState<any | null>(null);
+
+  useBackClose(Boolean(printModalPost), () => setPrintModalPost(null), 'lessons:print-modal');
 
   const getService = (collName: PostCategory) =>
     collName === 'lessons' ? lessonService : methodologyService;

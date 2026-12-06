@@ -9,6 +9,7 @@ import SchoolInfoSettingsPanel, {
   DEFAULT_SCHOOL_PROFILE,
   SchoolProfileInfo,
 } from '@/components/settings/SchoolInfoSettingsPanel';
+import { useBackClose } from '@/utils/useBackClose';
 
 type SettingsTab = 'school' | 'users' | 'studentOptions' | 'tags';
 type OptionCategoryKey = 'gender' | 'level' | 'shift' | 'status' | 'address' | 'transport';
@@ -153,6 +154,11 @@ export default function SettingsPage() {
   // School Info States
   const [schoolProfile, setSchoolProfile] = useState<SchoolProfileInfo>(DEFAULT_SCHOOL_PROFILE);
   const [isSavingSchoolInfo, setIsSavingSchoolInfo] = useState(false);
+
+  useBackClose(isOptionModalOpen, () => setIsOptionModalOpen(false), 'settings:option-modal');
+  useBackClose(isGroupModalOpen, () => setIsGroupModalOpen(false), 'settings:group-modal');
+  useBackClose(isTagModalOpen, () => setIsTagModalOpen(false), 'settings:tag-modal');
+  useBackClose(isUserModalOpen, () => setIsUserModalOpen(false), 'settings:user-modal');
 
   const showToast = (msg: string) => {
     setToastMessage(msg);

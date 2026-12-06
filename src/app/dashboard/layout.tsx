@@ -9,6 +9,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { ConfirmProvider } from '@/components/ConfirmDialog';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import DashboardStickyTableHeaders from '@/components/DashboardStickyTableHeaders';
+import { useBackClose } from '@/utils/useBackClose';
 import {
   NAV_CATEGORY_LABELS,
   NAV_LINKS,
@@ -104,6 +105,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     setBarsHidden(false);
     lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
   }, [pathname, mobileMenuOpen]);
+
+  useBackClose(mobileMenuOpen, () => setMobileMenuOpen(false), 'layout:mobile-menu');
 
   // Smooth auto-hide header & bottom bar when scrolling down; reveal on scroll up or top
   useEffect(() => {

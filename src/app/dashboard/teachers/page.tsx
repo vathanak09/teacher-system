@@ -18,6 +18,7 @@ import { convertDriveImageLink } from '@/utils/driveLink';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function TeachersPage() {
   const confirmDialog = useConfirm();
@@ -42,6 +43,10 @@ export default function TeachersPage() {
   const [teacherEditId, setTeacherEditId] = useState<string | null>(null);
   const [detailTeacher, setDetailTeacher] = useState<any | null>(null);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
+
+  useBackClose(Boolean(detailTeacher), () => setDetailTeacher(null), 'teachers:detail');
+  useBackClose(isTeacherModalOpen, () => setIsTeacherModalOpen(false), 'teachers:modal');
+  useBackClose(Boolean(previewPhotoUrl), () => setPreviewPhotoUrl(null), 'teachers:photo-preview');
 
   // Form Fields
   const [teacherIdField, setTeacherIdField] = useState('');

@@ -14,6 +14,7 @@ import {
 } from '@/services/db';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
+import { useBackClose } from '@/utils/useBackClose';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
 import {
   ActiveExamNotice,
@@ -258,6 +259,8 @@ export default function DashboardPage() {
     }
     setExamPopupOpen(false);
   }, [activeExamNotice]);
+
+  useBackClose(examPopupOpen, handleDismissExamNoticeTemp, 'dashboard:exam-popup');
 
   const enrichedClasses = useMemo(
     () =>

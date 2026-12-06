@@ -36,6 +36,7 @@ import {
 } from '@/components/receipts/DueNoticeCard';
 import { AppIcon } from '@/components/AppIcons';
 import { isStudentActive } from '@/components/dashboard/dashboardMetrics';
+import { useBackClose } from '@/utils/useBackClose';
 import {
   addMonthsWithAnniversary,
   computeStudentBillingInfo,
@@ -264,6 +265,16 @@ export default function PaymentsPage() {
     subtitle?: string;
   } | null>(null);
   const paymentModalOpenedAtRef = useRef<number>(0);
+
+  useBackClose(isPaymentModalOpen, () => setIsPaymentModalOpen(false), 'payments:payment-modal');
+  useBackClose(Boolean(printDoc), () => setPrintDoc(null), 'payments:print-doc');
+  useBackClose(isGeneralInvoiceOpen, () => setIsGeneralInvoiceOpen(false), 'payments:general-invoice');
+  useBackClose(Boolean(dueNoticeModalState), () => setDueNoticeModalState(null), 'payments:due-notice');
+  useBackClose(Boolean(historyStudentBilling), () => setHistoryStudentBilling(null), 'payments:student-history');
+  useBackClose(Boolean(auditHistoryTarget), () => setAuditHistoryTarget(null), 'payments:audit-history');
+  useBackClose(Boolean(editingStudentModal), () => setEditingStudentModal(null), 'payments:edit-student');
+  useBackClose(isSyncSettingsOpen, () => setIsSyncSettingsOpen(false), 'payments:sync-settings');
+  useBackClose(isBatchPrintCountOpen, () => setIsBatchPrintCountOpen(false), 'payments:batch-print-count');
 
   // Sticky & auto-compact / manually resizable Student Name column across all payment tabs
   const [scrolledRightTabs, setScrolledRightTabs] = useState<Partial<Record<ActiveTab, boolean>>>({});

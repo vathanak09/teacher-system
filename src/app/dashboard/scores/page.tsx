@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { classService, studentService, scoreService, scoreCoefficientService, settingsService, teacherService } from '@/services/db';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
+import { useBackClose } from '@/utils/useBackClose';
 import SearchClearButton from '@/components/SearchClearButton';
 import { usePortalMenuPosition } from '@/utils/usePortalMenuPosition';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -797,6 +798,43 @@ export default function ScoresPage() {
   const [isAssignLevelOpen, setIsAssignLevelOpen] = useState(false);
   const [assignInitialLevel, setAssignInitialLevel] = useState<string>('');
   const [assignInitialScoreIds, setAssignInitialScoreIds] = useState<string[]>([]);
+
+  useBackClose(Boolean(selectedClassId), () => setSelectedClassId(null), 'scores:class');
+  useBackClose(
+    Boolean(isCompactViewport && (mobileBarOpen || touchSelectMode || tapExtendPending)),
+    () => {
+      setMobileBarOpen(false);
+      setTouchSelectMode(false);
+      setTapExtendPending(false);
+      setCellSelection(null);
+    },
+    'scores:mobile-clipboard-bar'
+  );
+  useBackClose(isCreateFinalExamOpen, () => setIsCreateFinalExamOpen(false), 'scores:create-final-exam');
+  useBackClose(isSettingsModalOpen, () => setIsSettingsModalOpen(false), 'scores:settings');
+  useBackClose(isAdminDefaultColsOpen, () => setIsAdminDefaultColsOpen(false), 'scores:admin-default-cols');
+  useBackClose(isExtraDataModalOpen, () => setIsExtraDataModalOpen(false), 'scores:extra-data');
+  useBackClose(isGuideOpen, () => setIsGuideOpen(false), 'scores:guide');
+  useBackClose(isMonthlyResultOpen, () => setIsMonthlyResultOpen(false), 'scores:monthly-result');
+  useBackClose(isCertificateModalOpen, () => setIsCertificateModalOpen(false), 'scores:certificate');
+  useBackClose(isHonorRollOpen, () => setIsHonorRollOpen(false), 'scores:honor-roll');
+  useBackClose(
+    isStudentReportOpen,
+    () => {
+      setIsStudentReportOpen(false);
+      setStudentReportInitialStudentId(null);
+    },
+    'scores:student-report'
+  );
+  useBackClose(
+    isCoeffModalOpen,
+    () => {
+      setIsCoeffModalOpen(false);
+      setCoeffTargetLevel(null);
+    },
+    'scores:coeff'
+  );
+  useBackClose(isAssignLevelOpen, () => setIsAssignLevelOpen(false), 'scores:assign-level');
 
   const suggestedLevelsForModal = useMemo(() => {
     const set = new Set<string>();

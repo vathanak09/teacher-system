@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { courseService } from '@/services/db';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function CoursesPage() {
   const confirmDialog = useConfirm();
@@ -10,6 +11,8 @@ export default function CoursesPage() {
   const [courses, setCourses] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
+
+  useBackClose(isModalOpen, () => setIsModalOpen(false), 'courses:modal');
 
   const [name, setName] = useState('');
   const [teacher, setTeacher] = useState('');

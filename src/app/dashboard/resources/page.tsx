@@ -2,12 +2,15 @@
 import React, { useState, useEffect } from 'react';
 import { resourceService } from '@/services/db';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function ResourcesPage() {
   const confirmDialog = useConfirm();
   const [resources, setResources] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useBackClose(isModalOpen, () => setIsModalOpen(false), 'resources:modal');
   
   const [currentUser, setCurrentUser] = useState({ id: '', role: '', name: '' });
 

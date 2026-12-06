@@ -62,6 +62,7 @@ import {
 } from '@/components/teacher-tracking/CustomColumnCell';
 import ScreenshotReportBoard from '@/components/teacher-tracking/ScreenshotReportBoard';
 import ExamNoticeModal from '@/components/teacher-tracking/ExamNoticeModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 const TRACKING_TEMPLATE_LS_KEY = 'bsis_teacher_tracking_template_v1';
 
@@ -146,6 +147,10 @@ export default function TeacherTrackingPage() {
   const [hideFullscreenToolbar, setHideFullscreenToolbar] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [isExamNoticeOpen, setIsExamNoticeOpen] = useState(false);
+
+  useBackClose(isColEditorOpen, () => setIsColEditorOpen(false), 'teacher-tracking:col-editor');
+  useBackClose(isExamNoticeOpen, () => setIsExamNoticeOpen(false), 'teacher-tracking:exam-notice');
+  useBackClose(isFullscreenShot, () => setIsFullscreenShot(false), 'teacher-tracking:fullscreen-shot');
   const [adminName, setAdminName] = useState('Admin');
   const [schoolName, setSchoolName] = useState(() =>
     typeof window !== 'undefined'

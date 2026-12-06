@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackClose } from '@/utils/useBackClose';
 
 export interface ConfirmOptions {
   title?: string;
@@ -98,6 +99,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     },
     [dialog, reasonInput]
   );
+
+  useBackClose(Boolean(dialog?.open), () => closeWith(false), 'global:confirm-dialog');
 
   const confirm = useCallback<ConfirmFn>(
     (options) => {

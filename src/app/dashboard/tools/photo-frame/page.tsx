@@ -11,6 +11,7 @@ import DriveUploadSetupModal from '@/components/photo-frame/DriveUploadSetupModa
 import SaveDesignAsFrameModal from '@/components/photo-frame/SaveDesignAsFrameModal';
 import AlignmentPanel from '@/components/photo-frame/AlignmentPanel';
 import { createZipBlob, ZipInputFile } from '@/utils/zipBuilder';
+import { useBackClose } from '@/utils/useBackClose';
 import {
   ASPECT_RATIO_OPTIONS,
   AlignAction,
@@ -101,6 +102,10 @@ export default function PhotoFrameStudioPage() {
   const [hasEnvDriveConfig, setHasEnvDriveConfig] = useState(false);
   const [isDriveSetupOpen, setIsDriveSetupOpen] = useState(false);
   const [isSaveDesignOpen, setIsSaveDesignOpen] = useState(false);
+
+  useBackClose(isTemplateModalOpen, () => setIsTemplateModalOpen(false), 'photo-frame:template-modal');
+  useBackClose(isDriveSetupOpen, () => setIsDriveSetupOpen(false), 'photo-frame:drive-setup');
+  useBackClose(isSaveDesignOpen, () => setIsSaveDesignOpen(false), 'photo-frame:save-design');
 
   // Default overlay & lighting blueprint applied automatically to newly added photos
   const [blueprintOverlays, setBlueprintOverlays] = useState<OverlayLayer[]>([]);

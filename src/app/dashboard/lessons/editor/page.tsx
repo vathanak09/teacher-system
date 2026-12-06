@@ -40,6 +40,7 @@ import {
   stripUndefinedDeep,
 } from '@/components/print-doc/printDocTypes';
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
+import { useBackClose } from '@/utils/useBackClose';
 
 type PostCategory = 'lessons' | 'methodologies';
 
@@ -113,6 +114,8 @@ function LessonEditorPageInner() {
   const [googleDocNameInput, setGoogleDocNameInput] = useState('');
   const [googleDocModeInput, setGoogleDocModeInput] = useState<GoogleDocDisplayMode>('preview');
   const [previewGoogleDocId, setPreviewGoogleDocId] = useState<string | null>(null);
+
+  useBackClose(Boolean(previewGoogleDocId), () => setPreviewGoogleDocId(null), 'lesson-editor:google-doc-preview');
   const [coverPhotoField, setCoverPhotoField] = useState('');
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [isUploadSuccess, setIsUploadSuccess] = useState(false);

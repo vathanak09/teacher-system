@@ -27,6 +27,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm, useConfirmWithReason } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import EntityAuditHistoryModal from '@/components/audit/EntityAuditHistoryModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 function InlineDateCellEditor({
   initialValue,
@@ -133,6 +134,11 @@ export default function StudentsPage() {
   const [fullScreenPhoto, setFullScreenPhoto] = useState<string | null>(null);
   const [studentEditReason, setStudentEditReason] = useState('');
   const [historyModalStudent, setHistoryModalStudent] = useState<any | null>(null);
+
+  useBackClose(isStudentModalOpen, () => setIsStudentModalOpen(false), 'students:student-modal');
+  useBackClose(isSyncSettingsModalOpen, () => setIsSyncSettingsModalOpen(false), 'students:sync-settings');
+  useBackClose(Boolean(historyModalStudent), () => setHistoryModalStudent(null), 'students:history');
+  useBackClose(Boolean(fullScreenPhoto), () => setFullScreenPhoto(null), 'students:photo-lightbox');
   const studentModalOpenedAtRef = useRef<number>(0);
   const inlineCellOpenedAtRef = useRef<number>(0);
   const hoverTimeout = useRef<NodeJS.Timeout | null>(null);

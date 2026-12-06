@@ -10,6 +10,7 @@ import { CLASS_COLORS, CLASS_ICONS } from '@/constants/classAppearance';
 import { convertDriveImageLink } from '@/utils/driveLink';
 import { AppIcon } from '@/components/AppIcons';
 import AttendancePrintModal from '@/components/attendance/AttendancePrintModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 const DEFAULT_ATTENDANCE_SORTS: SortRule[] = [
   { field: 'level', order: 'asc' },
@@ -33,6 +34,9 @@ export default function AttendancePage() {
 
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+
+  useBackClose(Boolean(selectedClassId), () => setSelectedClassId(null), 'attendance:class');
+  useBackClose(isPrintModalOpen, () => setIsPrintModalOpen(false), 'attendance:print-modal');
 
   // Date selection
   const nowRef = useMemo(() => new Date(), []);

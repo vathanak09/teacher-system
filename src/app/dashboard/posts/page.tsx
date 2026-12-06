@@ -23,6 +23,7 @@ import {
   hasSavedPrintPages,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function PostsManagementPage() {
   const confirmDialog = useConfirm();
@@ -34,6 +35,8 @@ export default function PostsManagementPage() {
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [printModalPost, setPrintModalPost] = useState<any | null>(null);
+
+  useBackClose(Boolean(printModalPost), () => setPrintModalPost(null), 'posts:print-modal');
   const [migratingLegacy, setMigratingLegacy] = useState<boolean>(false);
   const [migrationStatus, setMigrationStatus] = useState<string>('');
   

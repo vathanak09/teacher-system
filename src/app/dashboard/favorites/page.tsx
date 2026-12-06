@@ -21,6 +21,7 @@ import {
   hasSavedPrintPages,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import { useBackClose } from '@/utils/useBackClose';
 
 export default function FavoritesPage() {
   const router = useRouter();
@@ -58,6 +59,9 @@ export default function FavoritesPage() {
   // Read post state
   const [selectedPost, setSelectedPost] = useState<any>(null);
   const [printModalPost, setPrintModalPost] = useState<any | null>(null);
+
+  useBackClose(isReadModalOpen, () => setIsReadModalOpen(false), 'favorites:read-modal');
+  useBackClose(Boolean(printModalPost), () => setPrintModalPost(null), 'favorites:print-modal');
 
   // --- Caching Logic ---
   useEffect(() => {
