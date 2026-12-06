@@ -2300,6 +2300,63 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   outline-offset: -2px;
 }
 
+.scores-entry-table.is-touch-select-mode {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.scores-entry-table.is-touch-select-mode input {
+  caret-color: transparent;
+  cursor: cell;
+}
+
+.score-cell-drag-handle {
+  position: absolute;
+  right: -10px;
+  bottom: -10px;
+  width: 22px;
+  height: 22px;
+  z-index: 18;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: crosshair;
+}
+
+.score-cell-drag-handle::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+}
+
+.score-clipboard-dock {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  width: max-content;
+  max-width: min(94vw, 760px);
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 18px;
+  padding: 0.55rem 0.78rem;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  transition: bottom 0.14s ease;
+}
+
 /* Scores Table: Per-Header Score/Evaluation Mode Toggle & Evaluation Dropdown */
 .score-col-mode-btn {
   display: inline-flex;
@@ -2382,6 +2439,34 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   .dashboard-main table th .score-col-mode-btn {
     padding: 0.1rem 0.26rem !important;
     font-size: 0.58rem !important;
+  }
+
+  .score-clipboard-dock {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    transform: none;
+    max-width: none;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    border-radius: 16px;
+    padding: 0.55rem 0.68rem;
+  }
+
+  .score-cell-drag-handle {
+    right: -11px;
+    bottom: -11px;
+    width: 26px;
+    height: 26px;
+  }
+
+  .score-cell-drag-handle::after {
+    width: 12px;
+    height: 12px;
+  }
+
+  .scores-entry-table tbody td input {
+    font-size: 16px !important;
+    min-height: 30px;
   }
 }
 

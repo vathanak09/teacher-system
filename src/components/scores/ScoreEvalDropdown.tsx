@@ -15,6 +15,7 @@ export interface ScoreEvalDropdownProps {
   onChange: (value: string) => void;
   title?: string;
   disabled?: boolean;
+  onBeforeToggle?: () => boolean;
 }
 
 export default function ScoreEvalDropdown({
@@ -22,6 +23,7 @@ export default function ScoreEvalDropdown({
   onChange,
   title,
   disabled = false,
+  onBeforeToggle,
 }: ScoreEvalDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const normalizedVal = normalizeEvaluationValue(value);
@@ -185,8 +187,12 @@ export default function ScoreEvalDropdown({
         title={title || (normalizedVal ? normalizedVal : 'ជ្រើសរើសការវាយតម្លៃ')}
         className={`score-eval-trigger${normalizedVal ? ' has-value' : ''}${isOpen ? ' is-open' : ''}`}
         onClick={(e) => {
+          if (disabled) return;
+          if (onBeforeToggle && onBeforeToggle() === false) {
+            return;
+          }
           e.stopPropagation();
-          if (!disabled) setIsOpen((prev) => !prev);
+          setIsOpen((prev) => !prev);
         }}
         style={{
           color: visual.color,

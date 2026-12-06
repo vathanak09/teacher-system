@@ -15,6 +15,18 @@ import StudentReportCardModal from '@/components/scores/StudentReportCardModal';
 import AssignScoreLevelModal, { AssignableScoreStudent } from '@/components/scores/AssignScoreLevelModal';
 import ScoreEvalDropdown from '@/components/scores/ScoreEvalDropdown';
 import AdminDefaultColumnsModal from '@/components/scores/AdminDefaultColumnsModal';
+import ScoreMobileClipboardBar from '@/components/scores/ScoreMobileClipboardBar';
+import {
+  ScoreCellRange,
+  computeTargetPasteBounds,
+  copyTextWithFallback,
+  extendRangeToColumn,
+  extendRangeToRow,
+  normalizeNumericPasteToken,
+  normalizeScoreCellRange,
+  parseScoreClipboardMatrix,
+  serializeScoreMatrixToTsv,
+} from '@/components/scores/scoreCellClipboard';
 import { AppIcon } from '@/components/AppIcons';
 import {
   ActiveScoreSubjectColumn,
@@ -184,26 +196,29 @@ export default function ScoresPage() {
   const [allScores, setAllScores] = useState<any[]>([]); // Global scores for computing progress
   const scoreTableContainerRef = useRef<HTMLDivElement>(null);
 
-  // Excel / Google Sheets-style Hold-and-Drag Multi-Cell Selection + Copy/Paste
+  // Excel / Google Sheets-style Hold-and-Drag Multi-Cell Selection + Mobile Copy/Paste
   type EditableScoreCol =
     | { kind: 'trait'; key: TraitFieldKey; label: string }
     | { kind: 'subject_eval'; key: string; label: string }
     | { kind: 'subject_num'; key: string; label: string };
-  interface ScoreCellRange {
-    groupKey: string;
-    startRow: number;
-    startCol: number;
-    endRow: number;
-    endCol: number;
-  }
   const [cellSelection, setCellSelection] = useState<ScoreCellRange | null>(null);
   const [isDraggingCells, setIsDraggingCells] = useState(false);
   const [copiedRange, setCopiedRange] = useState<ScoreCellRange | null>(null);
   const [copiedMatrix, setCopiedMatrix] = useState<string[][] | null>(null);
   const [cellActionToast, setCellActionToast] = useState<string>('');
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
+  const [touchSelectMode, setTouchSelectMode] = useState(false);
+  const [tapExtendPending, setTapExtendPending] = useState(false);
+  const [lastUndoEdits, setLastUndoEdits] = useState<
+    Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> | null
+  >(null);
   const cellDragAnchorRef = useRef<{ groupKey: string; row: number; col: number } | null>(null);
   const didDragCellsRef = useRef<boolean>(false);
   const suppressDropdownClickRef = useRef<boolean>(false);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const isTouchDraggingRef = useRef<boolean>(false);
+  const touchDragAnchorRef = useRef<{ groupKey: string; row: number; col: number } | null>(null);
   const renderedGroupRowsRef = useRef<Record<string, any[]>>({});
   const cellToastTimerRef = useRef<number | null>(null);
   const [selectedClassIdsFilter, setSelectedClassIdsFilter] = useState<string[] | null>(() => {
@@ -1941,8 +1956,17 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
   };
 
   useEffect(() => {
+    const syncCompact = () => {
+      if (typeof window !== 'undefined') {
+        setIsCompactViewport(window.innerWidth <= 860);
+      }
+    };
+    syncCompact();
+    window.addEventListener('resize', syncCompact);
     return () => {
+      window.removeEventListener('resize', syncCompact);
       if (cellToastTimerRef.current) window.clearTimeout(cellToastTimerRef.current);
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
     };
   }, []);
 
@@ -1951,16 +1975,12 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     setCellSelection(null);
     setCopiedRange(null);
     setIsDraggingCells(false);
+    setTapExtendPending(false);
+    setLastUndoEdits(null);
     cellDragAnchorRef.current = null;
+    touchDragAnchorRef.current = null;
+    isTouchDraggingRef.current = false;
   }, [selectedClassId, selectedMonth]);
-
-  const normalizeCellRange = (rng: ScoreCellRange) => ({
-    groupKey: rng.groupKey,
-    r1: Math.min(rng.startRow, rng.endRow),
-    r2: Math.max(rng.startRow, rng.endRow),
-    c1: Math.min(rng.startCol, rng.endCol),
-    c2: Math.max(rng.startCol, rng.endCol),
-  });
 
   const getEditableCellValue = (rec: any, col: EditableScoreCol): string => {
     if (!rec || !col) return '';
@@ -1969,18 +1989,9 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     return String(getColumnNumericValue(rec, col.key) ?? '');
   };
 
-  const parseClipboardMatrix = (text: string): string[][] => {
-    const cleaned = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const lines = cleaned.split('\n');
-    // Drop a single trailing empty line added by Excel/Sheets copy
-    while (lines.length > 1 && lines[lines.length - 1] === '') {
-      lines.pop();
-    }
-    return lines.map((line) => line.split('\t').map((cell) => cell.trim()));
-  };
-
   const applyBatchCellUpdates = async (
-    edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }>
+    edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }>,
+    options: { recordUndo?: boolean } = { recordUndo: true }
   ): Promise<{ applied: number; skipped: number }> => {
     if (edits.length === 0) return { applied: 0, skipped: 0 };
 
@@ -1991,6 +2002,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
 
     const changedIds = new Set<string>();
     const numericChangedIds = new Set<string>();
+    const undoEntries: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> = [];
     let applied = 0;
     let skipped = 0;
 
@@ -1998,6 +2010,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       const rec = recordMap.get(edit.scoreId);
       if (!rec) continue;
       const raw = String(edit.rawValue ?? '').trim();
+      const prevRaw = getEditableCellValue(rec, edit.col);
 
       if (edit.col.kind === 'trait') {
         const norm = raw === '' ? '' : normalizeEvaluationValue(raw);
@@ -2005,6 +2018,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           skipped += 1;
           continue;
         }
+        undoEntries.push({ scoreId: rec.id, col: edit.col, rawValue: prevRaw });
         rec[edit.col.key] = norm;
         rec.traitsEdited = { ...(rec.traitsEdited || {}), [edit.col.key]: true };
         changedIds.add(rec.id);
@@ -2015,16 +2029,18 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           skipped += 1;
           continue;
         }
+        undoEntries.push({ scoreId: rec.id, col: edit.col, rawValue: prevRaw });
         rec.evalValues = { ...(rec.evalValues || {}), [edit.col.key]: norm };
         changedIds.add(rec.id);
         applied += 1;
       } else {
-        // Numeric subject column: allow empty string or valid numeric string
-        const normalizedNum = raw.replace(/,/g, '');
+        // Numeric subject column: convert Khmer digits & commas, validate decimal
+        const normalizedNum = normalizeNumericPasteToken(raw);
         if (normalizedNum !== '' && !/^-?\d*(\.\d*)?$/.test(normalizedNum)) {
           skipped += 1;
           continue;
         }
+        undoEntries.push({ scoreId: rec.id, col: edit.col, rawValue: prevRaw });
         rec[edit.col.key] = normalizedNum;
         changedIds.add(rec.id);
         numericChangedIds.add(rec.id);
@@ -2033,6 +2049,10 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     }
 
     if (changedIds.size === 0) return { applied: 0, skipped };
+
+    if (options.recordUndo !== false && undoEntries.length > 0) {
+      setLastUndoEdits(undoEntries);
+    }
 
     // First pass: recompute totalScore for all records with numeric edits
     numericChangedIds.forEach((id) => {
@@ -2082,7 +2102,13 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     await Promise.all(
       Array.from(changedIds).map((id) => {
         const rec = recordMap.get(id);
-        return rec ? scoreService.update(id, rec) : Promise.resolve();
+        return rec
+          ? scoreService.update(id, rec, {
+              studentId: rec.studentDocId || rec.studentId,
+              studentName: rec.fullName,
+              source: options.recordUndo === false ? 'score_batch_undo' : 'score_batch_paste',
+            })
+          : Promise.resolve();
       })
     );
 
@@ -2092,7 +2118,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
   const handleCopySelectedCells = (explicitRange?: ScoreCellRange | null) => {
     const rng = explicitRange || cellSelection;
     if (!rng) return;
-    const { groupKey, r1, r2, c1, c2 } = normalizeCellRange(rng);
+    const { groupKey, r1, r2, c1, c2 } = normalizeScoreCellRange(rng);
     const groupRows = renderedGroupRowsRef.current[groupKey] || [];
     if (groupRows.length === 0 || editableScoreCols.length === 0) return;
 
@@ -2112,22 +2138,26 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     setCopiedMatrix(matrix);
     setCopiedRange({ groupKey, startRow: r1, startCol: c1, endRow: r2, endCol: c2 });
 
-    const tsv = matrix.map((r) => r.join('\t')).join('\n');
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(tsv).catch(() => {});
-    }
+    const tsv = serializeScoreMatrixToTsv(matrix);
+    void copyTextWithFallback(tsv);
 
     const totalCells = matrix.length * (matrix[0]?.length || 0);
     if (totalCells === 1) {
       const single = matrix[0][0];
       showCellToast(
         single
-          ? `បាន Copy «${single}» — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V`
-          : 'បាន Copy ប្រអប់ទទេ — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V'
+          ? isCompactViewport
+            ? `បាន Copy «${single}» — ជ្រើសប្រអប់រួចចុច Paste`
+            : `បាន Copy «${single}» — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V`
+          : isCompactViewport
+            ? 'បាន Copy ប្រអប់ទទេ — ជ្រើសប្រអប់រួចចុច Paste'
+            : 'បាន Copy ប្រអប់ទទេ — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V'
       );
     } else {
       showCellToast(
-        `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ជ្រើសគោលដៅ រួចចុច Ctrl+V`
+        isCompactViewport
+          ? `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ជ្រើសគោលដៅរួចចុច Paste`
+          : `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ជ្រើសគោលដៅ រួចចុច Ctrl+V`
       );
     }
   };
@@ -2137,30 +2167,23 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     targetRange: ScoreCellRange
   ) => {
     if (!matrix.length || !matrix[0]?.length) return;
-    const { groupKey, r1, r2, c1, c2 } = normalizeCellRange(targetRange);
-    const groupRows = renderedGroupRowsRef.current[groupKey] || [];
-    if (groupRows.length === 0 || editableScoreCols.length === 0) return;
+    const rawGroupRows = renderedGroupRowsRef.current[targetRange.groupKey] || [];
+    if (rawGroupRows.length === 0 || editableScoreCols.length === 0) return;
+
+    const { groupKey, r1, r2, c1, c2 } = computeTargetPasteBounds(
+      matrix,
+      targetRange,
+      rawGroupRows.length,
+      editableScoreCols.length
+    );
 
     const srcRows = matrix.length;
     const srcCols = matrix[0].length;
-    const selRows = r2 - r1 + 1;
-    const selCols = c2 - c1 + 1;
-
-    // If pasting a multi-cell block onto a single selected cell, expand automatically from that anchor cell
-    const destR2 =
-      selRows === 1 && selCols === 1 && (srcRows > 1 || srcCols > 1)
-        ? Math.min(groupRows.length - 1, r1 + srcRows - 1)
-        : Math.min(groupRows.length - 1, r2);
-    const destC2 =
-      selRows === 1 && selCols === 1 && (srcRows > 1 || srcCols > 1)
-        ? Math.min(editableScoreCols.length - 1, c1 + srcCols - 1)
-        : Math.min(editableScoreCols.length - 1, c2);
-
     const edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> = [];
-    for (let r = r1; r <= destR2; r++) {
-      const rec = groupRows[r];
+    for (let r = r1; r <= r2; r++) {
+      const rec = rawGroupRows[r];
       if (!rec?.id) continue;
-      for (let c = c1; c <= destC2; c++) {
+      for (let c = c1; c <= c2; c++) {
         const col = editableScoreCols[c];
         if (!col) continue;
         const srcRow = matrix[(r - r1) % srcRows];
@@ -2170,7 +2193,8 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     }
 
     const { applied, skipped } = await applyBatchCellUpdates(edits);
-    setCellSelection({ groupKey, startRow: r1, startCol: c1, endRow: destR2, endCol: destC2 });
+    setCellSelection({ groupKey, startRow: r1, startCol: c1, endRow: r2, endCol: c2 });
+    setTapExtendPending(false);
 
     if (applied > 0) {
       showCellToast(
@@ -2183,9 +2207,69 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     }
   };
 
+  const handleFillDownSelectedCells = async () => {
+    if (!cellSelection) return;
+    const { groupKey, r1, r2, c1, c2 } = normalizeScoreCellRange(cellSelection);
+    const groupRows = renderedGroupRowsRef.current[groupKey] || [];
+    if (groupRows.length === 0 || editableScoreCols.length === 0) return;
+
+    const destR2 = r2 > r1 ? Math.min(groupRows.length - 1, r2) : groupRows.length - 1;
+    if (destR2 <= r1) {
+      showCellToast('គ្មានជួរខាងក្រោមសម្រាប់ចាក់តម្លៃបន្តទេ!');
+      return;
+    }
+
+    const srcRec = groupRows[r1];
+    if (!srcRec) return;
+
+    const edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> = [];
+    for (let r = r1 + 1; r <= destR2; r++) {
+      const targetRec = groupRows[r];
+      if (!targetRec?.id) continue;
+      for (let c = c1; c <= c2; c++) {
+        const col = editableScoreCols[c];
+        if (!col) continue;
+        edits.push({
+          scoreId: targetRec.id,
+          col,
+          rawValue: getEditableCellValue(srcRec, col),
+        });
+      }
+    }
+
+    const { applied } = await applyBatchCellUpdates(edits);
+    setCellSelection({ groupKey, startRow: r1, startCol: c1, endRow: destR2, endCol: c2 });
+    setTapExtendPending(false);
+    if (applied > 0) {
+      showCellToast(`បានចាក់តម្លៃចុះក្រោម ${applied} ប្រអប់រួចរាល់!`);
+    }
+  };
+
+  const handleSelectColumnRange = (fromCurrentDown: boolean) => {
+    if (!cellSelection) return;
+    const groupRows = renderedGroupRowsRef.current[cellSelection.groupKey] || [];
+    if (groupRows.length === 0) return;
+    setCellSelection(extendRangeToColumn(cellSelection, groupRows.length, fromCurrentDown));
+    setTapExtendPending(false);
+  };
+
+  const handleSelectRowRange = () => {
+    if (!cellSelection || editableScoreCols.length === 0) return;
+    setCellSelection(extendRangeToRow(cellSelection, editableScoreCols.length));
+    setTapExtendPending(false);
+  };
+
+  const handleUndoLastCellBatch = async () => {
+    if (!lastUndoEdits || lastUndoEdits.length === 0) return;
+    const undoPayload = lastUndoEdits;
+    setLastUndoEdits(null);
+    await applyBatchCellUpdates(undoPayload, { recordUndo: false });
+    showCellToast('បានត្រឡប់ការកែប្រែក្រោយគេវិញរួចរាល់!');
+  };
+
   const handleClearSelectedCells = async () => {
     if (!cellSelection) return;
-    const { groupKey, r1, r2, c1, c2 } = normalizeCellRange(cellSelection);
+    const { groupKey, r1, r2, c1, c2 } = normalizeScoreCellRange(cellSelection);
     const groupRows = renderedGroupRowsRef.current[groupKey] || [];
     const edits: Array<{ scoreId: string; col: EditableScoreCol; rawValue: string }> = [];
     for (let r = r1; r <= r2; r++) {
@@ -2203,6 +2287,49 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     }
   };
 
+  const resolveCellFromPoint = (
+    clientX: number,
+    clientY: number
+  ): { groupKey: string; row: number; col: number } | null => {
+    if (typeof document === 'undefined') return null;
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    const cellEl = el?.closest<HTMLElement>('[data-score-cell="1"]');
+    if (!cellEl) return null;
+    const groupKey = cellEl.dataset.scoreGroup;
+    const row = Number(cellEl.dataset.scoreRow);
+    const col = Number(cellEl.dataset.scoreCol);
+    if (!groupKey || !Number.isFinite(row) || !Number.isFinite(col)) return null;
+    return { groupKey, row, col };
+  };
+
+  const clearPendingLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const applyTapSelection = (groupKey: string, row: number, col: number) => {
+    if (tapExtendPending && cellSelection && cellSelection.groupKey === groupKey) {
+      setCellSelection({
+        groupKey,
+        startRow: cellSelection.startRow,
+        startCol: cellSelection.startCol,
+        endRow: row,
+        endCol: col,
+      });
+      setTapExtendPending(false);
+      return;
+    }
+    setCellSelection({
+      groupKey,
+      startRow: row,
+      startCol: col,
+      endRow: row,
+      endCol: col,
+    });
+  };
+
   const handleCellMouseDown = (
     e: React.MouseEvent,
     groupKey: string,
@@ -2210,7 +2337,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     col: number
   ) => {
     if (e.button !== 0) return;
-    if (e.shiftKey && cellSelection && cellSelection.groupKey === groupKey) {
+    if ((e.shiftKey || tapExtendPending) && cellSelection && cellSelection.groupKey === groupKey) {
       e.preventDefault();
       if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
         document.activeElement.blur();
@@ -2222,7 +2349,20 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
         endRow: row,
         endCol: col,
       });
+      if (tapExtendPending) {
+        setTapExtendPending(false);
+        suppressDropdownClickRef.current = true;
+        window.setTimeout(() => {
+          suppressDropdownClickRef.current = false;
+        }, 120);
+      }
       return;
+    }
+    if (touchSelectMode) {
+      e.preventDefault();
+      if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
     }
     cellDragAnchorRef.current = { groupKey, row, col };
     didDragCellsRef.current = false;
@@ -2257,7 +2397,90 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     }
   };
 
-  // Global mouseup to finalize drag selection + click-outside cleanup
+  const startCornerHandleMouseDrag = (
+    e: React.MouseEvent,
+    groupKey: string,
+    anchorRow: number,
+    anchorCol: number
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    cellDragAnchorRef.current = { groupKey, row: anchorRow, col: anchorCol };
+    didDragCellsRef.current = true;
+    setIsDraggingCells(true);
+  };
+
+  const startCornerHandleTouchDrag = (
+    e: React.TouchEvent,
+    groupKey: string,
+    anchorRow: number,
+    anchorCol: number
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearPendingLongPress();
+    if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    isTouchDraggingRef.current = true;
+    touchDragAnchorRef.current = { groupKey, row: anchorRow, col: anchorCol };
+    suppressDropdownClickRef.current = true;
+    setTapExtendPending(false);
+    setIsDraggingCells(true);
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      // ignore unsupported vibration
+    }
+  };
+
+  const handleCellTouchStart = (
+    e: React.TouchEvent,
+    groupKey: string,
+    row: number,
+    col: number
+  ) => {
+    if (e.touches.length !== 1) {
+      clearPendingLongPress();
+      return;
+    }
+    const touch = e.touches[0];
+    touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+
+    if (tapExtendPending && cellSelection && cellSelection.groupKey === groupKey) {
+      // Finalize tap-to-extend cleanly without stealing scroll before touchend
+      return;
+    }
+
+    clearPendingLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      isTouchDraggingRef.current = true;
+      touchDragAnchorRef.current = { groupKey, row, col };
+      suppressDropdownClickRef.current = true;
+      if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      setIsDraggingCells(true);
+      setCellSelection({
+        groupKey,
+        startRow: row,
+        startCol: col,
+        endRow: row,
+        endCol: col,
+      });
+      try {
+        navigator.vibrate?.(18);
+      } catch {
+        // ignore unsupported vibration
+      }
+    }, 380);
+  };
+
+  // Global mouse/touch drag finalization, edge auto-scroll & outside-tap cleanup
   useEffect(() => {
     const onWindowMouseUp = () => {
       if (!cellDragAnchorRef.current) return;
@@ -2271,19 +2494,91 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       setIsDraggingCells(false);
     };
 
-    const onWindowMouseDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
+    const onWindowOutsidePointer = (target: HTMLElement | null) => {
       if (!target) return;
       if (scoreTableContainerRef.current?.contains(target)) return;
       if (target.closest('[data-score-selection-bar="true"]')) return;
+      if (target.closest('[data-score-select-toggle="true"]')) return;
+      setTapExtendPending(false);
       setCellSelection(null);
+    };
+
+    const onWindowMouseDown = (e: MouseEvent) => {
+      onWindowOutsidePointer(e.target as HTMLElement | null);
+    };
+
+    const onWindowTouchStart = (e: TouchEvent) => {
+      onWindowOutsidePointer(e.target as HTMLElement | null);
+    };
+
+    const onWindowTouchMove = (e: TouchEvent) => {
+      if (isTouchDraggingRef.current) {
+        if (e.touches.length !== 1) return;
+        const touch = e.touches[0];
+        if (e.cancelable) e.preventDefault();
+
+        const anchor = touchDragAnchorRef.current;
+        const hit = resolveCellFromPoint(touch.clientX, touch.clientY);
+        if (anchor && hit && hit.groupKey === anchor.groupKey) {
+          setCellSelection({
+            groupKey: anchor.groupKey,
+            startRow: anchor.row,
+            startCol: anchor.col,
+            endRow: hit.row,
+            endCol: hit.col,
+          });
+        }
+
+        // Gentle edge auto-scroll so large mobile tables drag smoothly across off-screen cells
+        const hitCellEl = (
+          document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null
+        )?.closest<HTMLElement>('.scores-table-scroll-wrap');
+        if (hitCellEl) {
+          const rect = hitCellEl.getBoundingClientRect();
+          if (touch.clientX < rect.left + 44) hitCellEl.scrollLeft -= 14;
+          else if (touch.clientX > rect.right - 44) hitCellEl.scrollLeft += 14;
+        }
+        if (touch.clientY < 80) window.scrollBy(0, -14);
+        else if (touch.clientY > window.innerHeight - 150) window.scrollBy(0, 14);
+        return;
+      }
+
+      if (longPressTimerRef.current && touchStartPosRef.current && e.touches.length === 1) {
+        const touch = e.touches[0];
+        const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
+        const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
+        if (dx > 10 || dy > 10) {
+          clearPendingLongPress();
+        }
+      }
+    };
+
+    const onWindowTouchEnd = () => {
+      clearPendingLongPress();
+      touchStartPosRef.current = null;
+      if (isTouchDraggingRef.current) {
+        isTouchDraggingRef.current = false;
+        touchDragAnchorRef.current = null;
+        setIsDraggingCells(false);
+        window.setTimeout(() => {
+          suppressDropdownClickRef.current = false;
+        }, 120);
+      }
     };
 
     window.addEventListener('mouseup', onWindowMouseUp);
     window.addEventListener('mousedown', onWindowMouseDown);
+    window.addEventListener('touchstart', onWindowTouchStart, { passive: true });
+    window.addEventListener('touchmove', onWindowTouchMove, { passive: false });
+    window.addEventListener('touchend', onWindowTouchEnd);
+    window.addEventListener('touchcancel', onWindowTouchEnd);
     return () => {
       window.removeEventListener('mouseup', onWindowMouseUp);
       window.removeEventListener('mousedown', onWindowMouseDown);
+      window.removeEventListener('touchstart', onWindowTouchStart);
+      window.removeEventListener('touchmove', onWindowTouchMove);
+      window.removeEventListener('touchend', onWindowTouchEnd);
+      window.removeEventListener('touchcancel', onWindowTouchEnd);
     };
   }, []);
 
@@ -2323,7 +2618,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       );
       if (isExternalInput) return;
 
-      const { r1, r2, c1, c2 } = normalizeCellRange(sel);
+      const { r1, r2, c1, c2 } = normalizeScoreCellRange(sel);
       const isMultiCell = r2 > r1 || c2 > c1;
       const isFocusedScoreInput = Boolean(activeEl && activeEl.tagName === 'INPUT' && isInsideScoreTable);
       const mod = e.ctrlKey || e.metaKey;
@@ -2367,7 +2662,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       if (isExternalInput) return;
 
       const clipText = e.clipboardData?.getData('text/plain') || '';
-      const matrix = clipText ? parseClipboardMatrix(clipText) : fallbackMatrix;
+      const matrix = clipText ? parseScoreClipboardMatrix(clipText) : fallbackMatrix;
       if (!matrix || matrix.length === 0) return;
 
       e.preventDefault();
@@ -2391,7 +2686,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     e.preventDefault();
     e.stopPropagation();
     const pasteText = e.clipboardData.getData('text/plain') || '';
-    const matrix = pasteText ? parseClipboardMatrix(pasteText) : copiedMatrix;
+    const matrix = pasteText ? parseScoreClipboardMatrix(pasteText) : copiedMatrix;
     if (!matrix || matrix.length === 0) return;
 
     const targetRange: ScoreCellRange =
@@ -4210,6 +4505,34 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
             )}
           </div>
 
+          <button
+            type="button"
+            data-score-select-toggle="true"
+            onClick={() => {
+              const next = !touchSelectMode;
+              setTouchSelectMode(next);
+              if (!next) {
+                setTapExtendPending(false);
+              }
+            }}
+            style={{
+              padding: '0.5rem 0.9rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              background: touchSelectMode ? '#4f46e5' : 'var(--bg-secondary)',
+              border: touchSelectMode ? '1px solid #6366f1' : '1px solid var(--border-color)',
+              borderRadius: '8px',
+              color: touchSelectMode ? '#ffffff' : 'var(--text-primary)',
+              cursor: 'pointer',
+              fontWeight: 700,
+            }}
+            title="បើក ឬបិទរបៀបជ្រើសប្រអប់ដើម្បី Copy / Paste លើទូរស័ព្ទ (មិនលោត Keyboard)"
+          >
+            <AppIcon name="copy" size={15} />
+            <span>{touchSelectMode ? '✓ កំពុងជ្រើស Copy/Paste' : 'ជ្រើស Copy/Paste'}</span>
+          </button>
+
           <button onClick={() => fileInputRef.current?.click()} style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#10b981', border: 'none', borderRadius: '8px', color: 'white', cursor: 'pointer', fontWeight: '500' }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
             បញ្ចូល (Import)
@@ -4270,11 +4593,11 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           const groupTotal = sortedScores.length;
           const activeSelBounds =
             cellSelection && cellSelection.groupKey === group.levelKey
-              ? normalizeCellRange(cellSelection)
+              ? normalizeScoreCellRange(cellSelection)
               : null;
           const activeCopiedBounds =
             copiedRange && copiedRange.groupKey === group.levelKey
-              ? normalizeCellRange(copiedRange)
+              ? normalizeScoreCellRange(copiedRange)
               : null;
 
           const getCellSelectionMeta = (rowIdx: number, editableColIdx: number) => {
@@ -4292,6 +4615,12 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 editableColIdx >= activeCopiedBounds.c1 &&
                 editableColIdx <= activeCopiedBounds.c2
             );
+            const isBottomRight = Boolean(
+              inSel &&
+                activeSelBounds &&
+                rowIdx === activeSelBounds.r2 &&
+                editableColIdx === activeSelBounds.c2
+            );
             let boxShadow: string | undefined;
             if (inSel && activeSelBounds) {
               const shadows: string[] = [];
@@ -4307,7 +4636,23 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
             ]
               .filter(Boolean)
               .join(' ');
-            return { className, boxShadow, inSel };
+            return { className, boxShadow, inSel, isBottomRight };
+          };
+
+          const renderCornerHandle = (isBottomRight: boolean) => {
+            if (!isBottomRight || !activeSelBounds) return null;
+            return (
+              <span
+                className="score-cell-drag-handle no-print"
+                title="អូសដើម្បីពង្រីកការជ្រើស"
+                onMouseDown={(e) =>
+                  startCornerHandleMouseDrag(e, group.levelKey, activeSelBounds.r1, activeSelBounds.c1)
+                }
+                onTouchStart={(e) =>
+                  startCornerHandleTouchDrag(e, group.levelKey, activeSelBounds.r1, activeSelBounds.c1)
+                }
+              />
+            );
           };
           const groupFemale = sortedScores.filter((r: any) => (r.displayGender || r.gender) === 'ស្រី').length;
           const groupMale = groupTotal - groupFemale;
@@ -4425,10 +4770,11 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 style={{
                   overflowX: 'auto',
                   position: 'relative',
+                  paddingBottom: '12px',
                 }}
               >
                 <table
-                  className={`scores-entry-table${isDraggingCells ? ' is-dragging-cells' : ''}`}
+                  className={`scores-entry-table${isDraggingCells ? ' is-dragging-cells' : ''}${touchSelectMode ? ' is-touch-select-mode' : ''}`}
                   onClickCapture={(e) => {
                     if (suppressDropdownClickRef.current) {
                       e.preventDefault();
@@ -4622,9 +4968,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                             return (
                               <td
                                 key={trait.key}
+                                data-score-cell="1"
+                                data-score-group={group.levelKey}
+                                data-score-row={index}
+                                data-score-col={traitIdx}
                                 className={selMeta.className}
                                 onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, traitIdx)}
                                 onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, traitIdx)}
+                                onTouchStart={(e) => handleCellTouchStart(e, group.levelKey, index, traitIdx)}
                                 style={{
                                   padding: '0.2rem',
                                   textAlign: 'center',
@@ -4635,6 +4986,13 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                               >
                                 <ScoreEvalDropdown
                                   value={traitVal}
+                                  onBeforeToggle={() => {
+                                    if (touchSelectMode || tapExtendPending || suppressDropdownClickRef.current) {
+                                      applyTapSelection(group.levelKey, index, traitIdx);
+                                      return false;
+                                    }
+                                    return true;
+                                  }}
                                   onChange={(nextVal) =>
                                     handleTraitChange(scoreRec, trait.key, nextVal)
                                   }
@@ -4644,6 +5002,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                       : `${trait.labelKh}${traitVal ? `: ${traitVal}` : ''}`
                                   }
                                 />
+                                {renderCornerHandle(selMeta.isBottomRight)}
                               </td>
                             );
                           })}
@@ -4664,9 +5023,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                               return (
                                 <td
                                   key={col.key}
+                                  data-score-cell="1"
+                                  data-score-group={group.levelKey}
+                                  data-score-row={index}
+                                  data-score-col={editableColIdx}
                                   className={selMeta.className}
                                   onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, editableColIdx)}
                                   onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, editableColIdx)}
+                                  onTouchStart={(e) => handleCellTouchStart(e, group.levelKey, index, editableColIdx)}
                                   style={{
                                     padding: '0.2rem',
                                     textAlign: 'center',
@@ -4678,11 +5042,19 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                 >
                                   <ScoreEvalDropdown
                                     value={evalVal}
+                                    onBeforeToggle={() => {
+                                      if (touchSelectMode || tapExtendPending || suppressDropdownClickRef.current) {
+                                        applyTapSelection(group.levelKey, index, editableColIdx);
+                                        return false;
+                                      }
+                                      return true;
+                                    }}
                                     onChange={(nextVal) =>
                                       handleSubjectEvalChange(scoreRec, col.key, nextVal)
                                     }
                                     title={`${col.label}${evalVal ? `: ${evalVal}` : ''}`}
                                   />
+                                  {renderCornerHandle(selMeta.isBottomRight)}
                                 </td>
                               );
                             }
@@ -4690,9 +5062,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                             return (
                               <td
                                 key={col.key}
+                                data-score-cell="1"
+                                data-score-group={group.levelKey}
+                                data-score-row={index}
+                                data-score-col={editableColIdx}
                                 className={selMeta.className}
                                 onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, editableColIdx)}
                                 onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, editableColIdx)}
+                                onTouchStart={(e) => handleCellTouchStart(e, group.levelKey, index, editableColIdx)}
                                 style={{
                                   padding: '0.2rem',
                                   textAlign: 'center',
@@ -4709,12 +5086,18 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                 <input
                                   type="text"
                                   inputMode="decimal"
+                                  readOnly={touchSelectMode}
                                   data-score-col={colIndex}
                                   value={getColumnNumericValue(scoreRec, col.key)}
                                   onChange={(e) => handleScoreChange(scoreRec, col.key, e.target.value)}
                                   onPaste={(e) => handlePaste(e, index, editableColIdx, group.levelKey)}
                                   onKeyDown={(e) => handleScoreCellKeyDown(e, colIndex)}
                                   onFocus={(e) => {
+                                    if (touchSelectMode) {
+                                      e.currentTarget.blur();
+                                      applyTapSelection(group.levelKey, index, editableColIdx);
+                                      return;
+                                    }
                                     setCellSelection({
                                       groupKey: group.levelKey,
                                       startRow: index,
@@ -4725,7 +5108,9 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                     e.currentTarget.style.borderColor = '#3b82f6';
                                     e.currentTarget.style.background = 'var(--modal-bg, #ffffff)';
                                     e.currentTarget.style.boxShadow = '0 0 0 2px rgba(59, 130, 246, 0.22)';
-                                    e.currentTarget.select();
+                                    if (!isDraggingCells) {
+                                      e.currentTarget.select();
+                                    }
                                   }}
                                   onBlur={(e) => {
                                     e.currentTarget.style.borderColor = 'transparent';
@@ -4745,6 +5130,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                   }}
                                   placeholder=""
                                 />
+                                {renderCornerHandle(selMeta.isBottomRight)}
                               </td>
                             );
                           })}
@@ -4825,154 +5211,84 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           );
         };
 
-        const selBounds = cellSelection ? normalizeCellRange(cellSelection) : null;
+        const selBounds = cellSelection ? normalizeScoreCellRange(cellSelection) : null;
         const selRowsCount = selBounds ? selBounds.r2 - selBounds.r1 + 1 : 0;
         const selColsCount = selBounds ? selBounds.c2 - selBounds.c1 + 1 : 0;
         const selCellsTotal = selRowsCount * selColsCount;
-        const showFloatingBar = Boolean(
-          selCellsTotal > 1 || copiedMatrix || cellActionToast
-        );
+        const showFloatingBar =
+          isCompactViewport || touchSelectMode || tapExtendPending
+            ? Boolean(
+                selCellsTotal >= 1 ||
+                  copiedMatrix ||
+                  cellActionToast ||
+                  lastUndoEdits ||
+                  touchSelectMode ||
+                  tapExtendPending
+              )
+            : Boolean(selCellsTotal > 1 || copiedMatrix || cellActionToast || lastUndoEdits);
 
-        const floatingBar = showFloatingBar ? (
-          <div
-            data-score-selection-bar="true"
-            className="no-print"
-            style={{
-              position: 'fixed',
-              bottom: '18px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 70,
-              background: '#0f172a',
-              color: '#f8fafc',
-              border: '1px solid #334155',
-              borderRadius: '999px',
-              padding: '0.38rem 0.65rem',
-              boxShadow: '0 10px 28px rgba(15, 23, 42, 0.38)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.42rem',
-              flexWrap: 'wrap',
-              maxWidth: '95vw',
-              fontSize: '0.78rem',
-              fontWeight: 700,
+        let activeCellSummary = '';
+        if (selBounds && selCellsTotal === 1) {
+          const srcRec = renderedGroupRowsRef.current[selBounds.groupKey]?.[selBounds.r1];
+          const srcCol = editableScoreCols[selBounds.c1];
+          if (srcRec && srcCol) {
+            const stuLabel = srcRec.displayFullName || srcRec.fullName || 'សិស្ស';
+            const valStr = getEditableCellValue(srcRec, srcCol);
+            activeCellSummary = valStr
+              ? `${stuLabel} · ${srcCol.label} (${valStr})`
+              : `${stuLabel} · ${srcCol.label}`;
+          }
+        }
+
+        const floatingBar = (
+          <ScoreMobileClipboardBar
+            visible={showFloatingBar}
+            isCompactViewport={isCompactViewport}
+            touchSelectMode={touchSelectMode}
+            tapExtendPending={tapExtendPending}
+            hasSelection={Boolean(cellSelection)}
+            selRowsCount={selRowsCount}
+            selColsCount={selColsCount}
+            selCellsTotal={selCellsTotal}
+            activeCellSummary={activeCellSummary}
+            copiedMatrix={copiedMatrix}
+            canUndo={Boolean(lastUndoEdits && lastUndoEdits.length > 0)}
+            toastMessage={cellActionToast}
+            onToggleTouchSelectMode={() => {
+              const next = !touchSelectMode;
+              setTouchSelectMode(next);
+              if (!next) setTapExtendPending(false);
             }}
-          >
-            {selCellsTotal > 0 && (
-              <span style={{ color: '#93c5fd', paddingLeft: '0.25rem' }}>
-                បានជ្រើស {selCellsTotal} ប្រអប់{selCellsTotal > 1 ? ` (${selRowsCount}×${selColsCount})` : ''}
-              </span>
-            )}
-
-            {cellSelection && (
-              <button
-                type="button"
-                onClick={() => handleCopySelectedCells(cellSelection)}
-                style={{
-                  padding: '0.24rem 0.62rem',
-                  borderRadius: '999px',
-                  border: '1px solid #3b82f6',
-                  background: 'rgba(59, 130, 246, 0.2)',
-                  color: '#bfdbfe',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.28rem',
-                }}
-                title="ចម្លងប្រអប់ដែលបានជ្រើស (Ctrl+C)"
-              >
-                <AppIcon name="copy" size={12} />
-                <span>Copy</span>
-              </button>
-            )}
-
-            {copiedMatrix && cellSelection && (
-              <button
-                type="button"
-                onClick={() => void handlePasteMatrixIntoRange(copiedMatrix, cellSelection)}
-                style={{
-                  padding: '0.24rem 0.66rem',
-                  borderRadius: '999px',
-                  border: 'none',
-                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                  color: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.28rem',
-                }}
-                title="បិទភ្ជាប់ទិន្នន័យចូលប្រអប់ដែលបានជ្រើស (Ctrl+V)"
-              >
-                <AppIcon name="clipboard-check" size={12} />
-                <span>
-                  Paste
-                  {copiedMatrix.length === 1 && copiedMatrix[0]?.length === 1 && copiedMatrix[0][0]
-                    ? ` «${copiedMatrix[0][0]}»`
-                    : ` (${copiedMatrix.length}×${copiedMatrix[0]?.length || 1})`}
-                </span>
-              </button>
-            )}
-
-            {selCellsTotal > 1 && (
-              <button
-                type="button"
-                onClick={() => void handleClearSelectedCells()}
-                style={{
-                  padding: '0.24rem 0.56rem',
-                  borderRadius: '999px',
-                  border: '1px solid rgba(239, 68, 68, 0.45)',
-                  background: 'rgba(239, 68, 68, 0.16)',
-                  color: '#fca5a5',
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.24rem',
-                }}
-                title="សម្អាតទិន្នន័យក្នុងប្រអប់ដែលបានជ្រើស (Delete)"
-              >
-                <AppIcon name="trash" size={12} />
-                <span>សម្អាត</span>
-              </button>
-            )}
-
-            {cellActionToast && (
-              <span style={{ color: '#6ee7b7', fontSize: '0.74rem', padding: '0 0.2rem' }}>
-                ✓ {cellActionToast}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setCellSelection(null);
-                setCopiedRange(null);
-                setCopiedMatrix(null);
-                setCellActionToast('');
-              }}
-              style={{
-                width: '22px',
-                height: '22px',
-                borderRadius: '999px',
-                border: '1px solid #475569',
-                background: '#1e293b',
-                color: '#cbd5e1',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
-              title="បិទ (Esc)"
-            >
-              <AppIcon name="x" size={12} />
-            </button>
-          </div>
-        ) : null;
+            onToggleTapExtend={() => setTapExtendPending((v) => !v)}
+            onSelectDown={() => handleSelectColumnRange(true)}
+            onSelectFullColumn={() => handleSelectColumnRange(false)}
+            onSelectFullRow={handleSelectRowRange}
+            onCopy={() => handleCopySelectedCells(cellSelection)}
+            onPasteInternal={() => {
+              if (copiedMatrix && cellSelection) {
+                void handlePasteMatrixIntoRange(copiedMatrix, cellSelection);
+              }
+            }}
+            onPasteExternalText={(rawText) => {
+              if (!cellSelection) return;
+              const matrix = parseScoreClipboardMatrix(rawText);
+              if (matrix.length > 0) {
+                void handlePasteMatrixIntoRange(matrix, cellSelection);
+              }
+            }}
+            onFillDown={() => void handleFillDownSelectedCells()}
+            onClear={() => void handleClearSelectedCells()}
+            onUndo={() => void handleUndoLastCellBatch()}
+            onClose={() => {
+              setCellSelection(null);
+              setCopiedRange(null);
+              setCopiedMatrix(null);
+              setTapExtendPending(false);
+              setTouchSelectMode(false);
+              setCellActionToast('');
+            }}
+          />
+        );
 
         if (computedScores.isSplitByLevel && computedScores.groups.length > 0) {
           return (
