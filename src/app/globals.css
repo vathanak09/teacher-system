@@ -2266,11 +2266,15 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .scores-entry-table.is-dragging-cells {
   user-select: none !important;
   -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
   cursor: cell !important;
 }
 .scores-entry-table.is-dragging-cells input,
 .scores-entry-table.is-dragging-cells button {
   cursor: cell !important;
+}
+.scores-entry-table tbody td[data-score-cell="1"] {
+  -webkit-touch-callout: none;
 }
 .scores-entry-table tbody tr[data-score-row="1"] {
   --score-row-bg: var(--modal-bg, #ffffff);

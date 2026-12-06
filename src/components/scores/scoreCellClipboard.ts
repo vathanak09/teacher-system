@@ -114,6 +114,30 @@ export function extendRangeToRow(sel: ScoreCellRange, totalCols: number): ScoreC
   };
 }
 
+export function shouldShowScoreClipboardBar(params: {
+  isCompactViewport: boolean;
+  mobileBarOpen: boolean;
+  touchSelectMode: boolean;
+  tapExtendPending: boolean;
+  selCellsTotal: number;
+  hasCopiedMatrix: boolean;
+  hasToast: boolean;
+  hasUndo: boolean;
+}): boolean {
+  if (params.isCompactViewport) {
+    return Boolean(params.mobileBarOpen || params.touchSelectMode || params.tapExtendPending);
+  }
+  return Boolean(
+    params.selCellsTotal > 1 ||
+      params.hasCopiedMatrix ||
+      params.hasToast ||
+      params.hasUndo ||
+      params.touchSelectMode ||
+      params.tapExtendPending ||
+      params.mobileBarOpen
+  );
+}
+
 /**
  * Copies plain text to system clipboard using Async Clipboard API with a hidden textarea
  * `execCommand('copy')` fallback so non-HTTPS LAN / mobile browsers still copy cleanly.

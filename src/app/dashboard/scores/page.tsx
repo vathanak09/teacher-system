@@ -26,6 +26,7 @@ import {
   normalizeScoreCellRange,
   parseScoreClipboardMatrix,
   serializeScoreMatrixToTsv,
+  shouldShowScoreClipboardBar,
 } from '@/components/scores/scoreCellClipboard';
 import { AppIcon } from '@/components/AppIcons';
 import {
@@ -207,6 +208,7 @@ export default function ScoresPage() {
   const [copiedMatrix, setCopiedMatrix] = useState<string[][] | null>(null);
   const [cellActionToast, setCellActionToast] = useState<string>('');
   const [isCompactViewport, setIsCompactViewport] = useState(false);
+  const [mobileBarOpen, setMobileBarOpen] = useState(false);
   const [touchSelectMode, setTouchSelectMode] = useState(false);
   const [tapExtendPending, setTapExtendPending] = useState(false);
   const [lastUndoEdits, setLastUndoEdits] = useState<
@@ -215,6 +217,7 @@ export default function ScoresPage() {
   const cellDragAnchorRef = useRef<{ groupKey: string; row: number; col: number } | null>(null);
   const didDragCellsRef = useRef<boolean>(false);
   const suppressDropdownClickRef = useRef<boolean>(false);
+  const suppressTouchEditUntilRef = useRef<number>(0);
   const longPressTimerRef = useRef<number | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const isTouchDraggingRef = useRef<boolean>(false);
@@ -1958,7 +1961,11 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
   useEffect(() => {
     const syncCompact = () => {
       if (typeof window !== 'undefined') {
-        setIsCompactViewport(window.innerWidth <= 860);
+        const isTouchLike =
+          typeof window.matchMedia === 'function' &&
+          (window.matchMedia('(pointer: coarse)').matches ||
+            window.matchMedia('(hover: none)').matches);
+        setIsCompactViewport(window.innerWidth <= 960 || isTouchLike);
       }
     };
     syncCompact();
@@ -1975,6 +1982,8 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     setCellSelection(null);
     setCopiedRange(null);
     setIsDraggingCells(false);
+    setMobileBarOpen(false);
+    setTouchSelectMode(false);
     setTapExtendPending(false);
     setLastUndoEdits(null);
     cellDragAnchorRef.current = null;
@@ -2147,16 +2156,16 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       showCellToast(
         single
           ? isCompactViewport
-            ? `បាន Copy «${single}» — ជ្រើសប្រអប់រួចចុច Paste`
+            ? `បាន Copy «${single}» — ចុចជាប់លើប្រអប់គោលដៅ រួចចុច Paste`
             : `បាន Copy «${single}» — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V`
           : isCompactViewport
-            ? 'បាន Copy ប្រអប់ទទេ — ជ្រើសប្រអប់រួចចុច Paste'
+            ? 'បាន Copy ប្រអប់ទទេ — ចុចជាប់លើប្រអប់គោលដៅ រួចចុច Paste'
             : 'បាន Copy ប្រអប់ទទេ — អូសជ្រើសប្រអប់ រួចចុច Ctrl+V'
       );
     } else {
       showCellToast(
         isCompactViewport
-          ? `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ជ្រើសគោលដៅរួចចុច Paste`
+          ? `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ចុចជាប់គោលដៅ រួចចុច Paste`
           : `បាន Copy ${totalCells} ប្រអប់ (${matrix.length}×${matrix[0].length}) — ជ្រើសគោលដៅ រួចចុច Ctrl+V`
       );
     }
@@ -2337,6 +2346,10 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     col: number
   ) => {
     if (e.button !== 0) return;
+    if (Date.now() < suppressTouchEditUntilRef.current) {
+      e.preventDefault();
+      return;
+    }
     if ((e.shiftKey || tapExtendPending) && cellSelection && cellSelection.groupKey === groupKey) {
       e.preventDefault();
       if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
@@ -2352,10 +2365,14 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       if (tapExtendPending) {
         setTapExtendPending(false);
         suppressDropdownClickRef.current = true;
+        suppressTouchEditUntilRef.current = Date.now() + 350;
         window.setTimeout(() => {
           suppressDropdownClickRef.current = false;
         }, 120);
       }
+      return;
+    }
+    if (isCompactViewport && !touchSelectMode && !tapExtendPending) {
       return;
     }
     if (touchSelectMode) {
@@ -2428,8 +2445,10 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
     isTouchDraggingRef.current = true;
     touchDragAnchorRef.current = { groupKey, row: anchorRow, col: anchorCol };
     suppressDropdownClickRef.current = true;
+    suppressTouchEditUntilRef.current = Date.now() + 700;
     setTapExtendPending(false);
     setIsDraggingCells(true);
+    setMobileBarOpen(true);
     try {
       navigator.vibrate?.(12);
     } catch {
@@ -2461,9 +2480,11 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       isTouchDraggingRef.current = true;
       touchDragAnchorRef.current = { groupKey, row, col };
       suppressDropdownClickRef.current = true;
+      suppressTouchEditUntilRef.current = Date.now() + 700;
       if (document.activeElement instanceof HTMLElement && scoreTableContainerRef.current?.contains(document.activeElement)) {
         document.activeElement.blur();
       }
+      window.getSelection()?.removeAllRanges();
       setIsDraggingCells(true);
       setCellSelection({
         groupKey,
@@ -2472,6 +2493,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
         endRow: row,
         endCol: col,
       });
+      setMobileBarOpen(true);
       try {
         navigator.vibrate?.(18);
       } catch {
@@ -2500,6 +2522,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       if (target.closest('[data-score-selection-bar="true"]')) return;
       if (target.closest('[data-score-select-toggle="true"]')) return;
       setTapExtendPending(false);
+      setMobileBarOpen(false);
       setCellSelection(null);
     };
 
@@ -2559,10 +2582,11 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       if (isTouchDraggingRef.current) {
         isTouchDraggingRef.current = false;
         touchDragAnchorRef.current = null;
+        suppressTouchEditUntilRef.current = Date.now() + 450;
         setIsDraggingCells(false);
         window.setTimeout(() => {
           suppressDropdownClickRef.current = false;
-        }, 120);
+        }, 450);
       }
     };
 
@@ -2626,6 +2650,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       if (e.key === 'Escape') {
         setCellSelection(null);
         setCopiedRange(null);
+        setMobileBarOpen(false);
         return;
       }
 
@@ -4519,8 +4544,12 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
             onClick={() => {
               const next = !touchSelectMode;
               setTouchSelectMode(next);
-              if (!next) {
+              if (next) {
+                setMobileBarOpen(true);
+              } else {
                 setTapExtendPending(false);
+                setMobileBarOpen(false);
+                setCellSelection(null);
               }
             }}
             style={{
@@ -4984,6 +5013,15 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                 onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, traitIdx)}
                                 onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, traitIdx)}
                                 onTouchStart={(e) => handleCellTouchStart(e, group.levelKey, index, traitIdx)}
+                                onContextMenu={(e) => {
+                                  if (
+                                    isCompactViewport ||
+                                    isTouchDraggingRef.current ||
+                                    Date.now() < suppressTouchEditUntilRef.current
+                                  ) {
+                                    e.preventDefault();
+                                  }
+                                }}
                                 style={{
                                   padding: '0.2rem',
                                   textAlign: 'center',
@@ -4995,9 +5033,20 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                 <ScoreEvalDropdown
                                   value={traitVal}
                                   onBeforeToggle={() => {
-                                    if (touchSelectMode || tapExtendPending || suppressDropdownClickRef.current) {
+                                    if (
+                                      suppressDropdownClickRef.current ||
+                                      isTouchDraggingRef.current ||
+                                      Date.now() < suppressTouchEditUntilRef.current
+                                    ) {
+                                      return false;
+                                    }
+                                    if (touchSelectMode || tapExtendPending) {
                                       applyTapSelection(group.levelKey, index, traitIdx);
                                       return false;
+                                    }
+                                    if (isCompactViewport) {
+                                      setMobileBarOpen(false);
+                                      setCellSelection(null);
                                     }
                                     return true;
                                   }}
@@ -5039,6 +5088,15 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                   onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, editableColIdx)}
                                   onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, editableColIdx)}
                                   onTouchStart={(e) => handleCellTouchStart(e, group.levelKey, index, editableColIdx)}
+                                  onContextMenu={(e) => {
+                                    if (
+                                      isCompactViewport ||
+                                      isTouchDraggingRef.current ||
+                                      Date.now() < suppressTouchEditUntilRef.current
+                                    ) {
+                                      e.preventDefault();
+                                    }
+                                  }}
                                   style={{
                                     padding: '0.2rem',
                                     textAlign: 'center',
@@ -5051,9 +5109,20 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                   <ScoreEvalDropdown
                                     value={evalVal}
                                     onBeforeToggle={() => {
-                                      if (touchSelectMode || tapExtendPending || suppressDropdownClickRef.current) {
+                                      if (
+                                        suppressDropdownClickRef.current ||
+                                        isTouchDraggingRef.current ||
+                                        Date.now() < suppressTouchEditUntilRef.current
+                                      ) {
+                                        return false;
+                                      }
+                                      if (touchSelectMode || tapExtendPending) {
                                         applyTapSelection(group.levelKey, index, editableColIdx);
                                         return false;
+                                      }
+                                      if (isCompactViewport) {
+                                        setMobileBarOpen(false);
+                                        setCellSelection(null);
                                       }
                                       return true;
                                     }}
@@ -5078,6 +5147,15 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                 onMouseDown={(e) => handleCellMouseDown(e, group.levelKey, index, editableColIdx)}
                                 onMouseEnter={() => handleCellMouseEnter(group.levelKey, index, editableColIdx)}
                                 onTouchStart={(e) => handleCellTouchStart(e, group.levelKey, index, editableColIdx)}
+                                onContextMenu={(e) => {
+                                  if (
+                                    isCompactViewport ||
+                                    isTouchDraggingRef.current ||
+                                    Date.now() < suppressTouchEditUntilRef.current
+                                  ) {
+                                    e.preventDefault();
+                                  }
+                                }}
                                 style={{
                                   padding: '0.2rem',
                                   textAlign: 'center',
@@ -5101,18 +5179,30 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                                   onPaste={(e) => handlePaste(e, index, editableColIdx, group.levelKey)}
                                   onKeyDown={(e) => handleScoreCellKeyDown(e, colIndex)}
                                   onFocus={(e) => {
-                                    if (touchSelectMode) {
+                                    if (
+                                      isTouchDraggingRef.current ||
+                                      Date.now() < suppressTouchEditUntilRef.current
+                                    ) {
+                                      e.currentTarget.blur();
+                                      return;
+                                    }
+                                    if (touchSelectMode || tapExtendPending) {
                                       e.currentTarget.blur();
                                       applyTapSelection(group.levelKey, index, editableColIdx);
                                       return;
                                     }
-                                    setCellSelection({
-                                      groupKey: group.levelKey,
-                                      startRow: index,
-                                      startCol: editableColIdx,
-                                      endRow: index,
-                                      endCol: editableColIdx,
-                                    });
+                                    if (isCompactViewport) {
+                                      setMobileBarOpen(false);
+                                      setCellSelection(null);
+                                    } else {
+                                      setCellSelection({
+                                        groupKey: group.levelKey,
+                                        startRow: index,
+                                        startCol: editableColIdx,
+                                        endRow: index,
+                                        endCol: editableColIdx,
+                                      });
+                                    }
                                     e.currentTarget.style.borderColor = '#3b82f6';
                                     e.currentTarget.style.background = 'var(--modal-bg, #ffffff)';
                                     e.currentTarget.style.boxShadow = '0 0 0 2px rgba(59, 130, 246, 0.22)';
@@ -5223,17 +5313,16 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
         const selRowsCount = selBounds ? selBounds.r2 - selBounds.r1 + 1 : 0;
         const selColsCount = selBounds ? selBounds.c2 - selBounds.c1 + 1 : 0;
         const selCellsTotal = selRowsCount * selColsCount;
-        const showFloatingBar =
-          isCompactViewport || touchSelectMode || tapExtendPending
-            ? Boolean(
-                selCellsTotal >= 1 ||
-                  copiedMatrix ||
-                  cellActionToast ||
-                  lastUndoEdits ||
-                  touchSelectMode ||
-                  tapExtendPending
-              )
-            : Boolean(selCellsTotal > 1 || copiedMatrix || cellActionToast || lastUndoEdits);
+        const showFloatingBar = shouldShowScoreClipboardBar({
+          isCompactViewport,
+          mobileBarOpen,
+          touchSelectMode,
+          tapExtendPending,
+          selCellsTotal,
+          hasCopiedMatrix: Boolean(copiedMatrix),
+          hasToast: Boolean(cellActionToast),
+          hasUndo: Boolean(lastUndoEdits && lastUndoEdits.length > 0),
+        });
 
         let activeCellSummary = '';
         if (selBounds && selCellsTotal === 1) {
@@ -5265,7 +5354,12 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
             onToggleTouchSelectMode={() => {
               const next = !touchSelectMode;
               setTouchSelectMode(next);
-              if (!next) setTapExtendPending(false);
+              if (next) {
+                setMobileBarOpen(true);
+              } else {
+                setTapExtendPending(false);
+                if (!cellSelection) setMobileBarOpen(false);
+              }
             }}
             onToggleTapExtend={() => setTapExtendPending((v) => !v)}
             onSelectDown={() => handleSelectColumnRange(true)}
@@ -5293,6 +5387,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
               setCopiedMatrix(null);
               setTapExtendPending(false);
               setTouchSelectMode(false);
+              setMobileBarOpen(false);
               setCellActionToast('');
             }}
           />

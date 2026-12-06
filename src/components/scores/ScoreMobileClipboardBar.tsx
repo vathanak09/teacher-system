@@ -193,7 +193,7 @@ export default function ScoreMobileClipboardBar({
             </span>
           ) : (
             <span style={{ color: '#cbd5e1', fontSize: '0.75rem', fontWeight: 700 }}>
-              ប៉ះលើប្រអប់ណាមួយដើម្បី Copy / Paste
+              ចុចជាប់ (Hold) លើប្រអប់ណាមួយដើម្បី Copy / Paste
             </span>
           )}
 
