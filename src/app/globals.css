@@ -3118,4 +3118,535 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     margin: 0.2rem 0.45rem 0.55rem 0.45rem;
     padding: 0.48rem 0.65rem;
   }
+
+  .desktop-top-utility-bar,
+  .desktop-bookmark-bar {
+    display: none !important;
+  }
+}
+
+/* Desktop Chrome-Style Header & Bookmark Navigation Bar */
+.desktop-top-utility-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.45rem 1rem;
+  background: var(--card-bg);
+  border-bottom: 1px solid var(--border-color);
+  position: relative;
+  z-index: 46;
+}
+
+.desktop-brand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.desktop-brand-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-gradient);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-primary) 30%, transparent);
+}
+
+.desktop-brand-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+.desktop-profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.2rem 0.6rem 0.2rem 0.26rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--main-bg);
+  text-decoration: none;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  transition: border-color 0.15s ease;
+}
+
+.desktop-profile-chip:hover {
+  border-color: var(--accent-primary);
+}
+
+.desktop-profile-avatar,
+.desktop-profile-fallback {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.desktop-profile-fallback {
+  background: var(--accent-gradient);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.desktop-profile-name {
+  font-weight: 700;
+  max-width: 140px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-profile-role {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  padding-left: 0.25rem;
+  border-left: 1px solid var(--border-color);
+}
+
+.desktop-utility-btn {
+  padding: 0.34rem 0.68rem;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--main-bg);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.desktop-utility-btn:hover {
+  border-color: var(--accent-primary);
+  background: var(--bg-secondary);
+}
+
+.desktop-utility-btn.is-danger {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.28);
+}
+
+.desktop-utility-btn.is-danger:hover {
+  background: rgba(239, 68, 68, 0.09);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.desktop-utility-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--main-bg);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.desktop-bookmark-bar {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.36rem 1rem;
+  background: color-mix(in srgb, var(--modal-bg, var(--card-bg)) 93%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06);
+  margin-bottom: 0.65rem;
+}
+
+.bookmark-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.bookmark-measure-strip {
+  position: absolute;
+  top: -9999px;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.bookmark-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  height: 31px;
+  padding: 0 0.62rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-family: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.bookmark-pill:hover {
+  background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-secondary));
+  border-color: color-mix(in srgb, var(--accent-primary) 28%, var(--border-color));
+}
+
+.bookmark-pill.active {
+  background: var(--accent-gradient);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent-primary) 34%, transparent);
+}
+
+.bookmark-pill.is-dragging {
+  opacity: 0.45;
+}
+
+.bookmark-pill.is-drop-before::before,
+.bookmark-pill.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 3px;
+  background: #2563eb;
+  z-index: 4;
+}
+
+.bookmark-pill.is-drop-before::before {
+  left: -3px;
+}
+
+.bookmark-pill.is-drop-after::after {
+  right: -3px;
+}
+
+.bookmark-folder-pill {
+  background: color-mix(in srgb, var(--bg-secondary) 75%, transparent);
+  border-color: var(--border-color);
+}
+
+.bookmark-folder-pill.has-active-child {
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--main-bg));
+  font-weight: 700;
+}
+
+.bookmark-folder-pill.is-open {
+  background: color-mix(in srgb, var(--accent-primary) 14%, var(--main-bg));
+  border-color: var(--accent-primary);
+}
+
+.bookmark-folder-pill.is-drop-into-folder {
+  outline: 2px dashed #2563eb;
+  outline-offset: 1px;
+  background: rgba(37, 99, 235, 0.16) !important;
+  transform: scale(1.03);
+}
+
+.bookmark-folder-active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bookmark-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.bookmark-pill-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bookmark-pill-label {
+  white-space: nowrap;
+}
+
+.bookmark-overflow-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  height: 30px;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bookmark-overflow-btn:hover,
+.bookmark-overflow-btn.is-open {
+  border-color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--main-bg));
+}
+
+.bookmark-count-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 0.04rem 0.34rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+  color: var(--accent-primary);
+}
+
+.bookmark-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  flex-shrink: 0;
+}
+
+.bookmark-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 29px;
+  padding: 0 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--main-bg);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.bookmark-action-pill:hover,
+.bookmark-action-pill.is-open {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.bookmark-action-pill.is-customize {
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-primary) 9%, var(--main-bg));
+}
+
+.bookmark-save-pill {
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.bookmark-save-pill.is-saving {
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+}
+
+.bookmark-save-pill.is-saved {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+/* Portal Dropdown Menu for Folders / Overflow / Hidden */
+.bookmark-dropdown-menu {
+  background: var(--modal-bg, var(--card-bg));
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  padding: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  animation: fadeIn 0.12s ease-out;
+}
+
+.bookmark-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.45rem 0.4rem;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.bookmark-dropdown-edit-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent-primary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0.1rem 0.3rem;
+  border-radius: 6px;
+}
+
+.bookmark-dropdown-edit-btn:hover {
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+
+.bookmark-dropdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.bookmark-dropdown-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.22rem 0.35rem;
+  border-radius: 9px;
+  transition: background 0.12s ease;
+}
+
+.bookmark-dropdown-row:hover {
+  background: var(--bg-secondary);
+}
+
+.bookmark-dropdown-row.active {
+  background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+}
+
+.bookmark-dropdown-row.is-nested {
+  padding-left: 1rem;
+}
+
+.bookmark-dropdown-link {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.26rem 0.2rem;
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.bookmark-dropdown-row.active .bookmark-dropdown-link {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.bookmark-dropdown-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bookmark-dropdown-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.bookmark-dropdown-row:hover .bookmark-dropdown-row-actions {
+  opacity: 1;
+}
+
+.bookmark-mini-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bookmark-mini-icon-btn:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+.bookmark-overflow-folder-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding-top: 0.25rem;
+  margin-top: 0.15rem;
+  border-top: 1px dashed var(--border-color);
+}
+
+.bookmark-overflow-folder-title {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.18rem 0.45rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+}
+
+.bookmark-unhide-chip {
+  padding: 0.18rem 0.52rem;
+  border-radius: 7px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
 }

@@ -68,7 +68,7 @@ function ensureCornerMarkers(thead: HTMLTableSectionElement): void {
 
 function getViewportStickyTop(): number {
   if (typeof window === 'undefined') return 0;
-  // On mobile (<= 768px), respect visible auto-hiding .mobile-header; on desktop stick flush to top (0px)
+  // On mobile (<= 768px), respect visible auto-hiding .mobile-header
   if (window.innerWidth <= 768) {
     const mobileHeader = document.querySelector('.mobile-header') as HTMLElement | null;
     if (mobileHeader && !mobileHeader.classList.contains('bars-hidden')) {
@@ -76,6 +76,17 @@ function getViewportStickyTop(): number {
       if (rect.height > 0 && rect.bottom > 0) {
         return Math.round(rect.bottom);
       }
+    }
+    return 0;
+  }
+  // On desktop, sit flush underneath the sticky Chrome-style Header Bookmark Bar when active
+  const desktopBookmarkBar = document.querySelector(
+    '.desktop-bookmark-bar[data-sticky-bar="true"]'
+  ) as HTMLElement | null;
+  if (desktopBookmarkBar && desktopBookmarkBar.offsetParent !== null) {
+    const rect = desktopBookmarkBar.getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > 0) {
+      return Math.round(rect.bottom);
     }
   }
   return 0;

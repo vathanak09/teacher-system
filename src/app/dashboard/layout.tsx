@@ -10,7 +10,24 @@ import { ConfirmProvider } from '@/components/ConfirmDialog';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import DashboardStickyTableHeaders from '@/components/DashboardStickyTableHeaders';
 import AdminRoleSwitchModal from '@/components/AdminRoleSwitchModal';
+import DesktopHeaderNavBar from '@/components/DesktopHeaderNavBar';
+import NavBookmarkCustomizeModal from '@/components/NavBookmarkCustomizeModal';
 import { useBackClose } from '@/utils/useBackClose';
+import {
+  createDefaultNavBookmarkLayout,
+  hideNavItem,
+  moveBarNodeRelative,
+  moveItemIntoFolder,
+  moveItemOutOfFolder,
+  setDesktopNavMode,
+  unhideNavItem,
+  type NavBookmarkLayoutConfig,
+} from '@/utils/navBookmarkLayout';
+import {
+  readCachedNavLayout,
+  saveUserNavLayout,
+  subscribeUserNavLayout,
+} from '@/services/db/navLayoutService';
 import {
   clearAllSessionStorage,
   findOwnTeacherProfile,
@@ -56,6 +73,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [allTeachers, setAllTeachers] = useState<any[]>([]);
   const [isRoleSwitchModalOpen, setIsRoleSwitchModalOpen] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
+  const allKnownNavPaths = useMemo(() => NAV_LINKS.map((l) => l.path), []);
+  const [navLayoutOwnerKey, setNavLayoutOwnerKey] = useState('');
+  const [navLayout, setNavLayout] = useState<NavBookmarkLayoutConfig>(() =>
+    createDefaultNavBookmarkLayout(NAV_LINKS.map((l) => l.path))
+  );
+  const [isNavCustomizeOpen, setIsNavCustomizeOpen] = useState(false);
+  const [navSaveState, setNavSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const navSaveTimerRef = useRef<number | null>(null);
+  const navLayoutRef = useRef<NavBookmarkLayoutConfig>(navLayout);
+  navLayoutRef.current = navLayout;
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [themeColor, setThemeColor] = useState<string>('ocean');
   const [styleTheme, setStyleTheme] = useState<StyleThemeKey>('classic');
@@ -82,6 +109,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     } else {
       setSavedDefaultTeacherId('');
     }
+    const owner = snap.actualUserId || snap.userId || snap.actualRole || snap.role || '';
+    if (owner) {
+      setNavLayoutOwnerKey(owner);
+    }
   };
 
   useEffect(() => {
@@ -92,6 +123,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       return;
     }
     applySessionSnapshotToState(snap);
+
+    const owner = snap.actualUserId || snap.userId || snap.actualRole || snap.role || '';
+    if (owner) {
+      const cachedLayout = readCachedNavLayout(owner, allKnownNavPaths);
+      if (cachedLayout) {
+        setNavLayout(cachedLayout);
+      }
+    }
 
     const savedTheme = localStorage.getItem('theme') as 'dark' | 'light';
     if (savedTheme) {
@@ -119,7 +158,60 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       });
       return () => unsubscribe();
     }
-  }, [router]);
+  }, [router, allKnownNavPaths]);
+
+  useEffect(() => {
+    if (!navLayoutOwnerKey) return;
+    return subscribeUserNavLayout(navLayoutOwnerKey, allKnownNavPaths, (cfg) => {
+      setNavLayout(cfg);
+    });
+  }, [navLayoutOwnerKey, allKnownNavPaths]);
+
+  useEffect(() => {
+    return () => {
+      if (navSaveTimerRef.current) window.clearTimeout(navSaveTimerRef.current);
+    };
+  }, []);
+
+  const updateNavLayout = (
+    nextOrUpdater:
+      | NavBookmarkLayoutConfig
+      | ((prev: NavBookmarkLayoutConfig) => NavBookmarkLayoutConfig)
+  ) => {
+    const current = navLayoutRef.current;
+    const next =
+      typeof nextOrUpdater === 'function' ? nextOrUpdater(current) : nextOrUpdater;
+    const modeChanged = next.desktopMode !== current.desktopMode;
+    setNavLayout(next);
+    navLayoutRef.current = next;
+
+    if (modeChanged && typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    }
+
+    if (!navLayoutOwnerKey) return;
+    if (navSaveTimerRef.current) {
+      window.clearTimeout(navSaveTimerRef.current);
+      navSaveTimerRef.current = null;
+    }
+    setNavSaveState('saving');
+    saveUserNavLayout(navLayoutOwnerKey, next)
+      .then(() => {
+        setNavSaveState('saved');
+        navSaveTimerRef.current = window.setTimeout(() => {
+          setNavSaveState('idle');
+          navSaveTimerRef.current = null;
+        }, 2200);
+      })
+      .catch((err) => {
+        console.warn('[NavLayout] Save failed:', err);
+        setNavSaveState('error');
+        navSaveTimerRef.current = window.setTimeout(() => {
+          setNavSaveState('idle');
+          navSaveTimerRef.current = null;
+        }, 3200);
+      });
+  };
 
   const ownAdminTeacherProfile = useMemo(() => {
     if (!isRealAdmin) return null;
@@ -420,7 +512,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </header>
 
         <div style={{ display: 'flex', flex: 1 }}>
-          {/* Categorized Collapsible Desktop Sidebar */}
+          {/* Categorized Collapsible Desktop Sidebar (when user picks Sidebar mode) */}
+          {navLayout.desktopMode === 'sidebar' && (
           <aside className={`desktop-sidebar no-print ${sidebarCollapsed ? 'collapsed' : ''}`}>
             <div className="sidebar-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
@@ -594,10 +687,80 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </button>
             </div>
           </aside>
+          )}
 
           <main className="dashboard-main" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            {navLayout.desktopMode === 'header' ? (
+              <DesktopHeaderNavBar
+                schoolName={schoolName}
+                userName={userName}
+                userPhoto={userPhoto}
+                role={role}
+                roleKhmer={roleKhmer}
+                pathname={pathname}
+                allowedLinks={allowedLinks}
+                layoutConfig={navLayout}
+                saveState={navSaveState}
+                theme={theme}
+                themeColor={themeColor}
+                styleTheme={styleTheme}
+                onToggleTheme={toggleTheme}
+                onChangeThemeColor={handleThemeColorChange}
+                onChangeStyleTheme={handleStyleThemeChange}
+                onLogout={handleLogout}
+                isRealAdmin={isRealAdmin}
+                isSwitchedToTeacher={isSwitchedToTeacher}
+                onQuickSwitchRole={
+                  isSwitchedToTeacher ? handleRestoreAdmin : handleQuickSwitchToTeacher
+                }
+                onOpenRoleSwitchModal={() => setIsRoleSwitchModalOpen(true)}
+                onSwitchToSidebar={() =>
+                  updateNavLayout((prev) => setDesktopNavMode(prev, 'sidebar'))
+                }
+                onOpenCustomize={() => setIsNavCustomizeOpen(true)}
+                onMoveBarNode={(sourceKey, targetKey, position) =>
+                  updateNavLayout((prev) =>
+                    moveBarNodeRelative(prev, sourceKey, targetKey, position)
+                  )
+                }
+                onDropItemIntoFolder={(itemPath, folderId) =>
+                  updateNavLayout((prev) => moveItemIntoFolder(prev, itemPath, folderId))
+                }
+                onMoveItemOutOfFolder={(itemPath) =>
+                  updateNavLayout((prev) => moveItemOutOfFolder(prev, itemPath))
+                }
+                onHideItem={(itemPath) =>
+                  updateNavLayout((prev) => hideNavItem(prev, itemPath))
+                }
+                onUnhideItem={(itemPath) =>
+                  updateNavLayout((prev) => unhideNavItem(prev, itemPath))
+                }
+              />
+            ) : (
             <div className="top-header no-print">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateNavLayout((prev) => setDesktopNavMode(prev, 'header'))
+                  }
+                  className="desktop-utility-btn"
+                  title="ប្តូរទៅប្រើ Menu នៅរបារខាងលើ (Bookmark Bar)"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <line x1="3" y1="9" x2="21" y2="9" />
+                  </svg>
+                  <span>របារខាងលើ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsNavCustomizeOpen(true)}
+                  className="desktop-utility-btn"
+                  title="រៀបចំលំដាប់ Menu និង Folder"
+                >
+                  <span>រៀបចំ Menu</span>
+                </button>
                 {isRealAdmin && (
                   <div
                     style={{
@@ -695,6 +858,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </button>
               </div>
             </div>
+            )}
             {isRealAdmin && isSwitchedToTeacher && (
               <div className="admin-role-switch-banner no-print">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0, flexWrap: 'wrap' }}>
@@ -809,6 +973,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           activeSwitchedTeacherId={switchedTeacherProfileId}
           onSelectTeacher={handleSwitchToTeacher}
           onRestoreAdmin={handleRestoreAdmin}
+        />
+        <NavBookmarkCustomizeModal
+          isOpen={isNavCustomizeOpen}
+          onClose={() => setIsNavCustomizeOpen(false)}
+          config={navLayout}
+          allowedLinks={allowedLinks}
+          saveState={navSaveState}
+          onChangeConfig={updateNavLayout}
+          onResetDefault={() =>
+            updateNavLayout(createDefaultNavBookmarkLayout(allKnownNavPaths))
+          }
         />
       </div>
     </ConfirmProvider>
