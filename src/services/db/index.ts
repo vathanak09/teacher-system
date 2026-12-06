@@ -2,7 +2,6 @@ import { FirebaseDataService } from './FirebaseDataService';
 import { RtdbDataService } from './RtdbDataService';
 import { studentDb, studentRtdb } from '@/lib/firebaseClient';
 import { ref, update } from 'firebase/database';
-import { recordAuditLog } from './auditLogService';
 
 // Export pre-configured instances for each collection
 
@@ -55,19 +54,6 @@ export async function updateTeacherTrackingWeekEntry(
     }
   }
   await update(ref(studentRtdb, `teacherTracking/${monthKey}`), updates);
-  void recordAuditLog({
-    module: 'teacherTracking',
-    storageTarget: 'studentRtdb',
-    collectionPath: 'teacherTracking',
-    entityId: monthKey,
-    action: 'update',
-    before: null,
-    after: updates,
-    meta: {
-      entityLabel: `តាមដានគ្រូ ${monthKey} · ${teacherId}`,
-      source: 'teacher_tracking_week',
-    },
-  });
 }
 
 /**
@@ -87,19 +73,6 @@ export async function patchTeacherTrackingMonth(
     if (v !== undefined) cleanUpdates[k] = v;
   }
   await update(ref(studentRtdb, `teacherTracking/${monthKey}`), cleanUpdates);
-  void recordAuditLog({
-    module: 'teacherTracking',
-    storageTarget: 'studentRtdb',
-    collectionPath: 'teacherTracking',
-    entityId: monthKey,
-    action: 'update',
-    before: null,
-    after: cleanUpdates,
-    meta: {
-      entityLabel: `តាមដានគ្រូ ${monthKey}`,
-      source: 'teacher_tracking_patch',
-    },
-  });
 }
 
 export * from './printDataService';

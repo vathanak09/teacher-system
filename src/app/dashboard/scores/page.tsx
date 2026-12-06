@@ -2904,10 +2904,18 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
         const hasMonth = currentCompletedMonths.includes(selectedMonth);
         
         if (isCompleted && !hasMonth) {
-          await classService.update(selectedClassId, { completedMonths: [...currentCompletedMonths, selectedMonth] });
+          await classService.update(
+            selectedClassId,
+            { completedMonths: [...currentCompletedMonths, selectedMonth] },
+            { skipAudit: true }
+          );
         } else if (!isCompleted && hasMonth) {
           const newCompleted = currentCompletedMonths.filter((m: string) => m !== selectedMonth);
-          await classService.update(selectedClassId, { completedMonths: newCompleted });
+          await classService.update(
+            selectedClassId,
+            { completedMonths: newCompleted },
+            { skipAudit: true }
+          );
         }
       }, 3000);
       return () => clearTimeout(timer);

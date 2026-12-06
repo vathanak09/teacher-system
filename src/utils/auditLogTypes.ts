@@ -82,6 +82,27 @@ export const AUDIT_MODULE_META: Record<string, AuditModuleInfo> = {
   photoFrameConfig: { label: 'កំណត់ស៊ុមរូប', color: '#6d28d9', category: 'system' },
 };
 
+export const AUDITED_MODULES: readonly string[] = [
+  'students',
+  'payments',
+  'monthlyPayments',
+  'generalInvoices',
+  'classes',
+  'teachers',
+  'courses',
+  'settings',
+];
+
+export const AUDITED_MODULE_SET = new Set<string>(AUDITED_MODULES);
+
+export const AUDITED_SETTINGS_DOC_IDS = new Set<string>([
+  'global',
+  'users',
+  'paymentSyncSettings',
+  'studentSettings',
+  'schoolInfo',
+]);
+
 export const AUDIT_FIELD_LABELS: Record<string, string> = {
   // Student fields
   studentId: 'អត្តលេខសិស្ស',
@@ -175,10 +196,17 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   date: 'កាលបរិច្ឆេទ',
   score: 'ពិន្ទុ',
   users: 'បញ្ជីអ្នកប្រើប្រាស់',
+  appUsers: 'បញ្ជីគណនីអ្នកប្រើប្រាស់',
 };
 
 const AUDIT_NOISE_KEYS = new Set(['updatedAt', 'createdAt', 'views', 'likes', 'timestamp', 'id']);
 const PRINT_ONLY_PAYMENT_FIELDS = new Set(['printStatus', 'printedAt', 'printBatchId']);
+const PRINT_ONLY_STUDENT_FIELDS = new Set([
+  'dueNoticePrintCount',
+  'dueNoticeCycleKey',
+  'lastDueNoticePrintedAt',
+]);
+const SCORE_TRACKING_CLASS_FIELDS = new Set(['completedMonths']);
 const HIGH_IMPACT_STUDENT_FIELDS = new Set([
   'fee',
   'status',
@@ -211,6 +239,58 @@ function isFirestoreSentinel(val: unknown): boolean {
 
 function isSensitiveField(fieldPath?: string): boolean {
   return Boolean(fieldPath && /password|secret|token/i.test(fieldPath));
+}
+
+export function isAuditModuleEnabled(module: string, entityId?: string): boolean {
+  if (!module || !AUDITED_MODULE_SET.has(module)) {
+    return false;
+  }
+  if (module === 'settings' && entityId && entityId.trim() !== '') {
+    return AUDITED_SETTINGS_DOC_IDS.has(entityId.trim());
+  }
+  return true;
+}
+
+export function shouldRecordAuditEvent(params: {
+  module: string;
+  action: AuditAction;
+  changes: AuditFieldChange[];
+  entityId?: string;
+  reason?: string;
+}): boolean {
+  if (params.action === 'restore') {
+    return true;
+  }
+  if (!isAuditModuleEnabled(params.module, params.entityId)) {
+    return false;
+  }
+  if (params.action === 'update') {
+    const hasReason = Boolean(params.reason && params.reason.trim());
+    if (params.changes.length === 0 && !hasReason) {
+      return false;
+    }
+    if (!hasReason && params.changes.length > 0) {
+      if (
+        params.module === 'payments' &&
+        params.changes.every((ch) => PRINT_ONLY_PAYMENT_FIELDS.has(ch.field))
+      ) {
+        return false;
+      }
+      if (
+        params.module === 'students' &&
+        params.changes.every((ch) => PRINT_ONLY_STUDENT_FIELDS.has(ch.field))
+      ) {
+        return false;
+      }
+      if (
+        params.module === 'classes' &&
+        params.changes.every((ch) => SCORE_TRACKING_CLASS_FIELDS.has(ch.field))
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function getAuditModuleMeta(module: string): AuditModuleInfo {

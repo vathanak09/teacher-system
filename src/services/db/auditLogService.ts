@@ -23,7 +23,9 @@ import {
   computeAuditDiff,
   extractEntityContext,
   getAuditModuleMeta,
+  isAuditModuleEnabled,
   sanitizeSnapshotForAudit,
+  shouldRecordAuditEvent,
   toLocalDateKey,
   type AuditAction,
   type AuditActionMeta,
@@ -151,8 +153,20 @@ export async function recordAuditLog(params: RecordAuditLogParams): Promise<void
     if (collectionPath === AUDIT_COLLECTION || module === AUDIT_COLLECTION) return;
 
     const action: AuditAction = meta?.actionOverride || params.action;
+    if (action !== 'restore' && !isAuditModuleEnabled(module, entityId)) {
+      return;
+    }
+
     const changes = computeAuditDiff(before, after, module, 40, action);
-    if (action === 'update' && changes.length === 0 && !meta?.reason) {
+    if (
+      !shouldRecordAuditEvent({
+        module,
+        action,
+        changes,
+        entityId,
+        reason: meta?.reason,
+      })
+    ) {
       return;
     }
 

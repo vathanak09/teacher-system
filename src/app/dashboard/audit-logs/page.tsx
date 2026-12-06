@@ -9,7 +9,7 @@ import SearchClearButton from '@/components/SearchClearButton';
 import AuditLogEntryCard from '@/components/audit/AuditLogEntryCard';
 import { fetchAuditLogsPage, restoreAuditLogEntry } from '@/services/db';
 import {
-  AUDIT_MODULE_META,
+  AUDITED_MODULES,
   formatAuditDateTimeKh,
   formatDurationKh,
   getAuditModuleMeta,
@@ -168,7 +168,7 @@ export default function AuditLogsPage() {
 
   const moduleOptions = useMemo(() => {
     const keys = Array.from(
-      new Set([...Object.keys(AUDIT_MODULE_META), ...logs.map((l) => l.module).filter(Boolean)])
+      new Set([...AUDITED_MODULES, ...logs.map((l) => l.module).filter(Boolean)])
     );
     return [
       { value: 'all', label: 'ផ្នែកទាំងអស់' },
@@ -329,7 +329,7 @@ export default function AuditLogsPage() {
             <span>ប្រវត្តិកែប្រែប្រព័ន្ធ (Audit Log)</span>
           </h1>
           <p style={{ margin: '0.35rem 0 0 0', color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            កត់ត្រាការបង្កើត កែប្រែ និងលុបទិន្នន័យទូទាំងកម្មវិធី ដោយផ្តោតសំខាន់លើសិស្ស និងការបង់ប្រាក់
+            កត់ត្រាតែទិន្នន័យសំខាន់ៗ (សិស្ស ការបង់ប្រាក់ វិក្កយបត្រ ថ្នាក់រៀន គ្រូ វគ្គសិក្សា និងការកំណត់សំខាន់) — មិនរួមបញ្ចូលពិន្ទុ វត្តមាន និងកំណត់ត្រាទូទៅ
           </p>
         </div>
 

@@ -22,7 +22,7 @@ import {
 import { IDataService, WhereFilterOp, OrderByDirection } from './types';
 import { SharedStream, subscribeToSharedStream } from './sharedStream';
 import { recordAuditLog } from './auditLogService';
-import type { AuditActionMeta, AuditStorageTarget } from '@/utils/auditLogTypes';
+import { isAuditModuleEnabled, type AuditActionMeta, type AuditStorageTarget } from '@/utils/auditLogTypes';
 
 export class FirebaseDataService<T extends { id?: string }> implements IDataService<T> {
   private collectionName: string;
@@ -240,67 +240,78 @@ export class FirebaseDataService<T extends { id?: string }> implements IDataServ
     const timestamp = new Date().toISOString();
     const dataWithTimestamp = { ...data, updatedAt: timestamp, createdAt: data.createdAt || timestamp };
     if (id) {
-      const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
+      const shouldAudit = !auditMeta?.skipAudit && isAuditModuleEnabled(this.collectionName, id);
+      const before = shouldAudit ? await this.safeGetBeforeSnapshot(id) : null;
       const docRef = doc(this.dbInstance, this.collectionName, id);
       await setDoc(docRef, dataWithTimestamp, { merge: true });
-      void recordAuditLog({
-        module: this.collectionName,
-        storageTarget: this.storageTarget,
-        collectionPath: this.collectionName,
-        entityId: id,
-        action: before ? 'update' : 'create',
-        before,
-        after: dataWithTimestamp,
-        meta: auditMeta,
-      });
+      if (shouldAudit) {
+        void recordAuditLog({
+          module: this.collectionName,
+          storageTarget: this.storageTarget,
+          collectionPath: this.collectionName,
+          entityId: id,
+          action: before ? 'update' : 'create',
+          before,
+          after: dataWithTimestamp,
+          meta: auditMeta,
+        });
+      }
       return id;
     } else {
       const docRef = await addDoc(this.collectionRef, dataWithTimestamp);
-      void recordAuditLog({
-        module: this.collectionName,
-        storageTarget: this.storageTarget,
-        collectionPath: this.collectionName,
-        entityId: docRef.id,
-        action: 'create',
-        before: null,
-        after: dataWithTimestamp,
-        meta: auditMeta,
-      });
+      if (!auditMeta?.skipAudit && isAuditModuleEnabled(this.collectionName, docRef.id)) {
+        void recordAuditLog({
+          module: this.collectionName,
+          storageTarget: this.storageTarget,
+          collectionPath: this.collectionName,
+          entityId: docRef.id,
+          action: 'create',
+          before: null,
+          after: dataWithTimestamp,
+          meta: auditMeta,
+        });
+      }
       return docRef.id;
     }
   }
 
   async update(id: string, data: any, auditMeta?: AuditActionMeta): Promise<void> {
-    const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
+    const shouldAudit = !auditMeta?.skipAudit && isAuditModuleEnabled(this.collectionName, id);
+    const before = shouldAudit ? await this.safeGetBeforeSnapshot(id) : null;
     const timestamp = new Date().toISOString();
     const dataWithTimestamp = { ...data, updatedAt: timestamp };
     const docRef = doc(this.dbInstance, this.collectionName, id);
     await updateDoc(docRef, dataWithTimestamp);
-    void recordAuditLog({
-      module: this.collectionName,
-      storageTarget: this.storageTarget,
-      collectionPath: this.collectionName,
-      entityId: id,
-      action: 'update',
-      before,
-      after: data,
-      meta: auditMeta,
-    });
+    if (shouldAudit) {
+      void recordAuditLog({
+        module: this.collectionName,
+        storageTarget: this.storageTarget,
+        collectionPath: this.collectionName,
+        entityId: id,
+        action: 'update',
+        before,
+        after: data,
+        meta: auditMeta,
+      });
+    }
   }
 
   async delete(id: string, auditMeta?: AuditActionMeta): Promise<void> {
-    const before = auditMeta?.skipAudit ? null : await this.safeGetBeforeSnapshot(id);
+    const shouldAudit = !auditMeta?.skipAudit && isAuditModuleEnabled(this.collectionName, id);
+    const before = shouldAudit ? await this.safeGetBeforeSnapshot(id) : null;
     const docRef = doc(this.dbInstance, this.collectionName, id);
     await deleteDoc(docRef);
-    void recordAuditLog({
-      module: this.collectionName,
-      storageTarget: this.storageTarget,
-      collectionPath: this.collectionName,
-      entityId: id,
-      action: 'delete',
-      before,
-      after: null,
-      meta: auditMeta,
-    });
+    if (shouldAudit) {
+      void recordAuditLog({
+        module: this.collectionName,
+        storageTarget: this.storageTarget,
+        collectionPath: this.collectionName,
+        entityId: id,
+        action: 'delete',
+        before,
+        after: null,
+        meta: auditMeta,
+      });
+    }
   }
 }

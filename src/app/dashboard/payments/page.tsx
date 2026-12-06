@@ -948,11 +948,15 @@ export default function PaymentsPage() {
         entries.map(([sid, it]) => {
           const latestStudent = students.find((s) => String(s.id) === sid) || it.student;
           const prevCount = getEffectiveNoticePrintCount(latestStudent, it.dueDateStr);
-          return studentService.update(sid, {
-            dueNoticePrintCount: prevCount + 1,
-            dueNoticeCycleKey: it.dueDateStr || '',
-            lastDueNoticePrintedAt: nowIso,
-          });
+          return studentService.update(
+            sid,
+            {
+              dueNoticePrintCount: prevCount + 1,
+              dueNoticeCycleKey: it.dueDateStr || '',
+              lastDueNoticePrintedAt: nowIso,
+            },
+            { skipAudit: true }
+          );
         })
       );
       showToast(`បានកត់ត្រាចំនួនព្រីនលិខិតជូនដំណឹង +1 សម្រាប់សិស្ស ${entries.length} នាក់!`);
@@ -969,12 +973,16 @@ export default function PaymentsPage() {
     const safe = Math.max(0, Math.floor(Number(nextCount) || 0));
     const nowIso = new Date().toISOString();
     try {
-      await studentService.update(item.student.id, {
-        dueNoticePrintCount: safe,
-        dueNoticeCycleKey: item.dueDateStr || '',
-        lastDueNoticePrintedAt:
-          safe > 0 ? item.student.lastDueNoticePrintedAt || nowIso : '',
-      });
+      await studentService.update(
+        item.student.id,
+        {
+          dueNoticePrintCount: safe,
+          dueNoticeCycleKey: item.dueDateStr || '',
+          lastDueNoticePrintedAt:
+            safe > 0 ? item.student.lastDueNoticePrintedAt || nowIso : '',
+        },
+        { skipAudit: true }
+      );
     } catch (error) {
       console.error('Failed updating single notice print count:', error);
       showToast('មានបញ្ហាក្នុងការកែចំនួនព្រីន!', 'error');
@@ -1007,12 +1015,16 @@ export default function PaymentsPage() {
           const prev = getEffectiveNoticePrintCount(item.student, item.dueDateStr);
           const next =
             mode === 'reset' ? 0 : mode === 'increment' ? prev + 1 : fixedVal;
-          return studentService.update(item.student.id, {
-            dueNoticePrintCount: next,
-            dueNoticeCycleKey: item.dueDateStr || '',
-            lastDueNoticePrintedAt:
-              next > 0 ? item.student.lastDueNoticePrintedAt || nowIso : '',
-          });
+          return studentService.update(
+            item.student.id,
+            {
+              dueNoticePrintCount: next,
+              dueNoticeCycleKey: item.dueDateStr || '',
+              lastDueNoticePrintedAt:
+                next > 0 ? item.student.lastDueNoticePrintedAt || nowIso : '',
+            },
+            { skipAudit: true }
+          );
         })
       );
       if (mode === 'reset') {
@@ -1200,11 +1212,15 @@ export default function PaymentsPage() {
       const batchId = `BATCH-${nowIso.slice(0, 16).replace(/[-:T]/g, '')}`;
       await Promise.all(
         paymentIds.map((id) =>
-          paymentService.update(id, {
-            printStatus: 'printed',
-            printedAt: nowIso,
-            printBatchId: batchId,
-          })
+          paymentService.update(
+            id,
+            {
+              printStatus: 'printed',
+              printedAt: nowIso,
+              printBatchId: batchId,
+            },
+            { skipAudit: true }
+          )
         )
       );
       setSelectedQueueIds((prev) => prev.filter((id) => !paymentIds.includes(id)));
@@ -1225,11 +1241,15 @@ export default function PaymentsPage() {
     try {
       await Promise.all(
         paymentIds.map((id) =>
-          paymentService.update(id, {
-            printStatus: 'pending',
-            printedAt: '',
-            printBatchId: '',
-          })
+          paymentService.update(
+            id,
+            {
+              printStatus: 'pending',
+              printedAt: '',
+              printBatchId: '',
+            },
+            { skipAudit: true }
+          )
         )
       );
       setSelectedPrintedIds((prev) => prev.filter((id) => !paymentIds.includes(id)));

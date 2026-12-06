@@ -12,7 +12,6 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebaseClient';
 import { uploadLessonPrintImage } from '@/services/db/StorageService';
-import { recordAuditLog } from './auditLogService';
 import {
   extractDataImageUris,
   groupPrintPagesIntoDocuments,
@@ -532,24 +531,6 @@ export async function savePostPrintData(
 
   await commitBatchOperations(ops);
 
-  void recordAuditLog({
-    module: 'printData',
-    storageTarget: 'primaryFirestore',
-    collectionPath: `${collectionName}/${postId}/printData`,
-    entityId: postId,
-    action: existingSnapshot.empty ? 'create' : 'update',
-    before: null,
-    after: {
-      printDocumentCount: groups.length,
-      printPageCount: serializedPages.length,
-      docTitles: groups.map((g) => g.title).join(', '),
-    },
-    meta: {
-      entityLabel: `Print Folder (${groups.length} ឯកសារ · ${serializedPages.length} ទំព័រ)`,
-      source: 'print_data_save',
-    },
-  });
-
   const result: LoadedPostPrintData = {
     pages: serializedPages,
     groups,
@@ -624,19 +605,6 @@ export async function deletePostPrintData(collectionName: string, postId: string
     ref: doc(db, collectionName, postId, PRINT_SUBCOLLECTION, snapDoc.id),
   }));
   await commitBatchOperations(ops);
-  void recordAuditLog({
-    module: 'printData',
-    storageTarget: 'primaryFirestore',
-    collectionPath: `${collectionName}/${postId}/printData`,
-    entityId: postId,
-    action: 'delete',
-    before: { docCount: snapshot.docs.length },
-    after: null,
-    meta: {
-      entityLabel: `Print Folder (${snapshot.docs.length} ឯកសារ)`,
-      source: 'print_data_delete',
-    },
-  });
 }
 
 export async function movePostPrintData(
