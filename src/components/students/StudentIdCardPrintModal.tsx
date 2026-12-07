@@ -13,29 +13,56 @@ import {
 } from '@/components/print/PrintSinglePageControls';
 import { collectPrintSheetElements } from '@/utils/printExport';
 import {
+  CARD_BOX_META,
+  CARD_ENGLISH_FONT_CHOICES,
+  CARD_KHMER_FONT_CHOICES,
+  CardBoxKey,
+  CardBoxTransform,
+  CardBoxesLayoutMap,
   DEFAULT_CARD_BACK_CONTENT,
+  DEFAULT_CARD_BOXES_LAYOUT,
   DEFAULT_CARD_CALIBRATION,
+  DEFAULT_CARD_TYPOGRAPHY,
   DuplexSheetLayout,
   MODERN_CARD_DESIGNS,
   ModernCardDesignId,
+  PreprintPaperMode,
   StudentCardBackContent,
   StudentCardCalibrationConfig,
   StudentCardData,
+  StudentCardPreset,
   StudentCardPrintMode,
+  StudentCardTypographyConfig,
   buildPrintSheets,
   clampNumber,
+  deleteStudentCardPreset,
+  formatCustomFontCss,
   getCardDisplayName,
   getDefaultExpiryDateString,
   sanitizeCalibrationConfig,
+  sanitizeCardBoxTransform,
+  sanitizeCardBoxesLayout,
+  sanitizeStudentCardPresetList,
+  sanitizeTypographyConfig,
+  upsertStudentCardPreset,
 } from './studentCardTypes';
 import {
+  InteractiveCardBoxCallbacks,
   ModernIdCardBack,
   ModernIdCardFront,
   PreprintOverlayCardFace,
 } from './StudentIdCardFace';
 
-const STORAGE_KEY = 'bsis_student_id_card_studio_v1';
+const STORAGE_KEY = 'bsis_student_id_card_studio_v3';
+const PRESETS_STORAGE_KEY = 'bsis_student_id_card_presets_v1';
+const PRESETS_FIRESTORE_DOC_ID = 'studentCardPresets';
 const MM_TO_PX = 96 / 25.4;
+
+const ALL_CARD_FONT_CHOICES = Array.from(
+  new Map(
+    [...CARD_KHMER_FONT_CHOICES, ...CARD_ENGLISH_FONT_CHOICES].map((c) => [c.value, c])
+  ).values()
+);
 
 export interface StudentIdCardPrintModalProps {
   isOpen: boolean;
@@ -47,10 +74,13 @@ export interface StudentIdCardPrintModalProps {
 
 interface PersistedCardStudioPrefs {
   mode: StudentCardPrintMode;
+  preprintPaperMode: PreprintPaperMode;
   designId: ModernCardDesignId;
   duplexLayout: DuplexSheetLayout;
   expiryDate: string;
   calibration: StudentCardCalibrationConfig;
+  typography: StudentCardTypographyConfig;
+  boxesLayout: CardBoxesLayoutMap;
   backContent: StudentCardBackContent;
   showCutGuides: boolean;
   showClassOnModern: boolean;
@@ -132,8 +162,15 @@ function CutAssemblyPairCard({
   showClassBadge,
   expiryDate,
   content,
+  typography,
   logoSrc,
   photoPosY,
+  boxesLayout,
+  interactive,
+  selectedBoxKey,
+  previewZoom,
+  onSelectBox,
+  onUpdateBox,
 }: {
   student: StudentCardData;
   designId: ModernCardDesignId;
@@ -144,9 +181,10 @@ function CutAssemblyPairCard({
   showClassBadge: boolean;
   expiryDate: string;
   content: StudentCardBackContent;
+  typography: StudentCardTypographyConfig;
   logoSrc: string;
   photoPosY: number;
-}) {
+} & InteractiveCardBoxCallbacks) {
   const isFoldable = layout === 'a4_foldable_pair';
   const gapMm = isFoldable ? 0 : 7;
   const totalWidthMm = cardWidthMm * 2 + gapMm;
@@ -163,7 +201,7 @@ function CutAssemblyPairCard({
           fontWeight: 700,
           color: '#64748b',
           marginBottom: '1.6mm',
-          fontFamily: "'Battambang', 'Inter', sans-serif",
+          fontFamily: typography.infoFont,
         }}
       >
         <span>
@@ -202,9 +240,16 @@ function CutAssemblyPairCard({
                 heightMm={cardHeightMm}
                 expiryDate={expiryDate}
                 content={content}
+                typography={typography}
                 logoSrc={logoSrc}
                 photoPosY={photoPosY}
                 showClassBadge={showClassBadge}
+                boxesLayout={boxesLayout}
+                interactive={interactive}
+                selectedBoxKey={selectedBoxKey}
+                previewZoom={previewZoom}
+                onSelectBox={onSelectBox}
+                onUpdateBox={onUpdateBox}
               />
             </div>
             <div style={{ outline: showCutGuides ? '0.2mm solid rgba(148,163,184,0.45)' : 'none' }}>
@@ -213,7 +258,14 @@ function CutAssemblyPairCard({
                 widthMm={cardWidthMm}
                 heightMm={cardHeightMm}
                 content={content}
+                typography={typography}
                 logoSrc={logoSrc}
+                boxesLayout={boxesLayout}
+                interactive={interactive}
+                selectedBoxKey={selectedBoxKey}
+                previewZoom={previewZoom}
+                onSelectBox={onSelectBox}
+                onUpdateBox={onUpdateBox}
               />
             </div>
           </>
@@ -231,9 +283,16 @@ function CutAssemblyPairCard({
                   heightMm={cardHeightMm}
                   expiryDate={expiryDate}
                   content={content}
+                  typography={typography}
                   logoSrc={logoSrc}
                   photoPosY={photoPosY}
                   showClassBadge={showClassBadge}
+                  boxesLayout={boxesLayout}
+                  interactive={interactive}
+                  selectedBoxKey={selectedBoxKey}
+                  previewZoom={previewZoom}
+                  onSelectBox={onSelectBox}
+                  onUpdateBox={onUpdateBox}
                 />
               </div>
             </div>
@@ -247,7 +306,14 @@ function CutAssemblyPairCard({
                   widthMm={cardWidthMm}
                   heightMm={cardHeightMm}
                   content={content}
+                  typography={typography}
                   logoSrc={logoSrc}
+                  boxesLayout={boxesLayout}
+                  interactive={interactive}
+                  selectedBoxKey={selectedBoxKey}
+                  previewZoom={previewZoom}
+                  onSelectBox={onSelectBox}
+                  onUpdateBox={onUpdateBox}
                 />
               </div>
             </div>
@@ -270,11 +336,18 @@ export default function StudentIdCardPrintModal({
   const hydratedRef = useRef(false);
 
   const [mode, setMode] = useState<StudentCardPrintMode>('preprint_overlay');
+  const [preprintPaperMode, setPreprintPaperMode] = useState<PreprintPaperMode>('a4_top_center');
   const [designId, setDesignId] = useState<ModernCardDesignId>('royal-wave');
   const [duplexLayout, setDuplexLayout] = useState<DuplexSheetLayout>('a4_foldable_pair');
   const [expiryDate, setExpiryDate] = useState<string>(() => getDefaultExpiryDateString());
   const [calibration, setCalibration] = useState<StudentCardCalibrationConfig>(
     DEFAULT_CARD_CALIBRATION
+  );
+  const [typography, setTypography] = useState<StudentCardTypographyConfig>(
+    DEFAULT_CARD_TYPOGRAPHY
+  );
+  const [boxesLayout, setBoxesLayout] = useState<CardBoxesLayoutMap>(
+    DEFAULT_CARD_BOXES_LAYOUT
   );
   const [backContent, setBackContent] = useState<StudentCardBackContent>(
     DEFAULT_CARD_BACK_CONTENT
@@ -286,6 +359,15 @@ export default function StudentIdCardPrintModal({
   const [showClassOnModern, setShowClassOnModern] = useState<boolean>(true);
   const [perStudentPhotoPosY, setPerStudentPhotoPosY] = useState<Record<string, number>>({});
 
+  // Interactive Text Box editing & Presets
+  const [editLayoutMode, setEditLayoutMode] = useState<boolean>(true);
+  const [selectedBoxKey, setSelectedBoxKey] = useState<CardBoxKey | null>(null);
+  const [presets, setPresets] = useState<StudentCardPreset[]>([]);
+  const [activePresetId, setActivePresetId] = useState<string>('');
+  const [presetNameInput, setPresetNameInput] = useState<string>('');
+  const [presetStatusMsg, setPresetStatusMsg] = useState<string>('');
+  const [isSavingPreset, setIsSavingPreset] = useState<boolean>(false);
+
   // Student picker states
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pickerSearch, setPickerSearch] = useState('');
@@ -295,6 +377,9 @@ export default function StudentIdCardPrintModal({
   );
 
   // Accordion UI states
+  const [showTypographyPanel, setShowTypographyPanel] = useState(true);
+  const [customKhFontDraft, setCustomKhFontDraft] = useState('');
+  const [showCustomKhInput, setShowCustomKhInput] = useState(false);
   const [showAdvancedCalibration, setShowAdvancedCalibration] = useState(false);
   const [showCardContentEditor, setShowCardContentEditor] = useState(false);
   const [showStudentPicker, setShowStudentPicker] = useState(true);
@@ -317,6 +402,12 @@ export default function StudentIdCardPrintModal({
           setMode(parsed.mode);
         }
         if (
+          parsed.preprintPaperMode === 'a4_top_center' ||
+          parsed.preprintPaperMode === 'exact_card_size'
+        ) {
+          setPreprintPaperMode(parsed.preprintPaperMode);
+        }
+        if (
           parsed.designId &&
           MODERN_CARD_DESIGNS.some((d) => d.id === parsed.designId)
         ) {
@@ -334,6 +425,12 @@ export default function StudentIdCardPrintModal({
         }
         if (parsed.calibration) {
           setCalibration(sanitizeCalibrationConfig(parsed.calibration));
+        }
+        if (parsed.typography) {
+          setTypography(sanitizeTypographyConfig(parsed.typography));
+        }
+        if (parsed.boxesLayout) {
+          setBoxesLayout(sanitizeCardBoxesLayout(parsed.boxesLayout));
         }
         if (parsed.backContent) {
           setBackContent({
@@ -354,6 +451,11 @@ export default function StudentIdCardPrintModal({
           setPerStudentPhotoPosY(parsed.perStudentPhotoPosY);
         }
       }
+
+      const rawPresets = localStorage.getItem(PRESETS_STORAGE_KEY);
+      if (rawPresets) {
+        setPresets(sanitizeStudentCardPresetList(JSON.parse(rawPresets)));
+      }
     } catch {
       // Ignore corrupt localStorage
     }
@@ -365,10 +467,13 @@ export default function StudentIdCardPrintModal({
     try {
       const payload: PersistedCardStudioPrefs = {
         mode,
+        preprintPaperMode,
         designId,
         duplexLayout,
         expiryDate,
         calibration,
+        typography,
+        boxesLayout,
         backContent,
         showCutGuides,
         showClassOnModern,
@@ -380,17 +485,20 @@ export default function StudentIdCardPrintModal({
     }
   }, [
     mode,
+    preprintPaperMode,
     designId,
     duplexLayout,
     expiryDate,
     calibration,
+    typography,
+    boxesLayout,
     backContent,
     showCutGuides,
     showClassOnModern,
     perStudentPhotoPosY,
   ]);
 
-  // Load school logo & fallback schoolInfo once modal opens
+  // Load school logo & saved cloud card presets when modal opens
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
@@ -405,6 +513,31 @@ export default function StudentIdCardPrintModal({
       .catch(() => {
         // Ignore network errors and use built-in BSIS assets
       });
+
+    settingsService
+      .getById(PRESETS_FIRESTORE_DOC_ID)
+      .then((docData: any) => {
+        if (cancelled || !docData) return;
+        const cloudPresets = sanitizeStudentCardPresetList(docData.presets);
+        if (cloudPresets.length > 0) {
+          setPresets((localList) => {
+            const byId = new Map<string, StudentCardPreset>();
+            localList.forEach((p) => byId.set(p.id, p));
+            cloudPresets.forEach((p) => byId.set(p.id, p));
+            const merged = Array.from(byId.values());
+            try {
+              localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(merged));
+            } catch {
+              // ignore storage errors
+            }
+            return merged;
+          });
+        }
+      })
+      .catch(() => {
+        // Fallback smoothly to localStorage presets
+      });
+
     return () => {
       cancelled = true;
     };
@@ -478,8 +611,10 @@ export default function StudentIdCardPrintModal({
     [selectedStudents, mode, duplexLayout]
   );
 
+  const isA4Preprint = mode === 'preprint_overlay' && preprintPaperMode === 'a4_top_center';
   const isSingleCardSheet =
-    mode === 'preprint_overlay' || duplexLayout === 'single_card_pages';
+    (mode === 'preprint_overlay' && preprintPaperMode === 'exact_card_size') ||
+    (mode === 'modern_duplex' && duplexLayout === 'single_card_pages');
   const sheetWidthMm = isSingleCardSheet ? calibration.cardWidthMm : 210;
   const sheetHeightMm = isSingleCardSheet ? calibration.cardHeightMm : 297;
   const sheetWidthPx = sheetWidthMm * MM_TO_PX;
@@ -535,6 +670,141 @@ export default function StudentIdCardPrintModal({
     value: number
   ) => {
     setCalibration((prev) => sanitizeCalibrationConfig({ ...prev, [key]: value }));
+  };
+
+  const updateTypoField = <K extends keyof StudentCardTypographyConfig>(
+    key: K,
+    value: StudentCardTypographyConfig[K]
+  ) => {
+    setTypography((prev) => sanitizeTypographyConfig({ ...prev, [key]: value }));
+  };
+
+  const handleUpdateBox = (key: CardBoxKey, patch: Partial<CardBoxTransform>) => {
+    setBoxesLayout((prev) => ({
+      ...prev,
+      [key]: sanitizeCardBoxTransform({ ...prev[key], ...patch }),
+    }));
+  };
+
+  const showPresetBanner = (msg: string) => {
+    setPresetStatusMsg(msg);
+    window.setTimeout(() => {
+      setPresetStatusMsg((curr) => (curr === msg ? '' : curr));
+    }, 3200);
+  };
+
+  const persistPresets = async (next: StudentCardPreset[]) => {
+    setPresets(next);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+    }
+    try {
+      await settingsService.add(
+        {
+          id: PRESETS_FIRESTORE_DOC_ID,
+          presets: next,
+          updatedAt: new Date().toISOString(),
+        },
+        PRESETS_FIRESTORE_DOC_ID,
+        { skipAudit: true }
+      );
+    } catch {
+      // Cloud sync optional when offline; localStorage already updated
+    }
+  };
+
+  const buildCurrentPresetPayload = (id: string, name: string, createdAt?: string): StudentCardPreset => {
+    const nowIso = new Date().toISOString();
+    return {
+      id,
+      name,
+      createdAt: createdAt || nowIso,
+      updatedAt: nowIso,
+      mode,
+      preprintPaperMode,
+      designId,
+      duplexLayout,
+      expiryDate,
+      calibration,
+      typography,
+      boxesLayout,
+      backContent,
+      showCutGuides,
+      showClassOnModern,
+    };
+  };
+
+  const handleSaveNewPreset = async () => {
+    const cleanName = presetNameInput.trim() || `គំរូកាត #${presets.length + 1}`;
+    const newId = `preset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const nextPreset = buildCurrentPresetPayload(newId, cleanName);
+    const nextList = upsertStudentCardPreset(presets, nextPreset);
+    setIsSavingPreset(true);
+    try {
+      await persistPresets(nextList);
+      setActivePresetId(newId);
+      setPresetNameInput('');
+      showPresetBanner(`បានរក្សាទុកគំរូ "${cleanName}" រួចរាល់`);
+    } finally {
+      setIsSavingPreset(false);
+    }
+  };
+
+  const handleUpdateActivePreset = async () => {
+    const existing = presets.find((p) => p.id === activePresetId);
+    if (!existing) return;
+    const updated = buildCurrentPresetPayload(existing.id, existing.name, existing.createdAt);
+    const nextList = upsertStudentCardPreset(presets, updated);
+    setIsSavingPreset(true);
+    try {
+      await persistPresets(nextList);
+      showPresetBanner(`បានអាប់ដេតគំរូ "${existing.name}"`);
+    } finally {
+      setIsSavingPreset(false);
+    }
+  };
+
+  const handleApplyPreset = (presetId: string) => {
+    setActivePresetId(presetId);
+    if (!presetId) return;
+    const found = presets.find((p) => p.id === presetId);
+    if (!found) return;
+    setMode(found.mode);
+    setPreprintPaperMode(found.preprintPaperMode);
+    setDesignId(found.designId);
+    setDuplexLayout(found.duplexLayout);
+    setExpiryDate(found.expiryDate);
+    setCalibration(sanitizeCalibrationConfig(found.calibration));
+    setTypography(sanitizeTypographyConfig(found.typography));
+    setBoxesLayout(sanitizeCardBoxesLayout(found.boxesLayout));
+    setBackContent({
+      ...DEFAULT_CARD_BACK_CONTENT,
+      ...found.backContent,
+      curriculumLines: Array.isArray(found.backContent?.curriculumLines)
+        ? found.backContent.curriculumLines
+        : DEFAULT_CARD_BACK_CONTENT.curriculumLines,
+    });
+    setShowCutGuides(found.showCutGuides);
+    setShowClassOnModern(found.showClassOnModern);
+    showPresetBanner(`បានផ្ទុកគំរូ "${found.name}"`);
+  };
+
+  const handleDeleteActivePreset = async () => {
+    const existing = presets.find((p) => p.id === activePresetId);
+    if (!existing) return;
+    const nextList = deleteStudentCardPreset(presets, existing.id);
+    setIsSavingPreset(true);
+    try {
+      await persistPresets(nextList);
+      setActivePresetId('');
+      showPresetBanner(`បានលុបគំរូ "${existing.name}"`);
+    } finally {
+      setIsSavingPreset(false);
+    }
   };
 
   const handlePrint = () => {
@@ -644,7 +914,9 @@ export default function StudentIdCardPrintModal({
               រៀបចំ និងព្រីនកាតសិស្ស (Student ID Card Studio)
             </div>
             <div style={{ color: '#94a3b8', fontSize: '0.74rem', marginTop: '0.1rem' }}>
-              ទំហំកាត {calibration.cardWidthMm}×{calibration.cardHeightMm} mm • បានជ្រើស {selectedStudents.length} សិស្ស • {sheets.length} ទំព័រព្រីន
+              ទំហំកាត {calibration.cardWidthMm}×{calibration.cardHeightMm} mm
+              {isA4Preprint ? ' • A4 ខាងលើចំកណ្តាល' : ''}
+              {' '}• បានជ្រើស {selectedStudents.length} សិស្ស • {sheets.length} ទំព័រព្រីន
             </div>
           </div>
         </div>
@@ -723,7 +995,55 @@ export default function StudentIdCardPrintModal({
             >
               Auto
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAutoFitZoom(false);
+                setZoom(1.4);
+              }}
+              style={{
+                border: 'none',
+                background: !autoFitZoom && Math.abs(zoom - 1.4) < 0.05 ? '#0369a1' : '#1e293b',
+                color: '#f8fafc',
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                borderRadius: '5px',
+                padding: '0.2rem 0.42rem',
+                cursor: 'pointer',
+              }}
+              title="ពង្រីកមើលជិត 140% សម្រាប់ផ្ទៀងផ្ទាត់អក្សរ និងរូបថត"
+            >
+              140%
+            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditLayoutMode((v) => !v);
+              if (editLayoutMode) setSelectedBoxKey(null);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: '0.38rem 0.72rem',
+              borderRadius: '8px',
+              border: `1.5px solid ${
+                editLayoutMode ? '#38bdf8' : 'rgba(148, 163, 184, 0.35)'
+              }`,
+              background: editLayoutMode ? 'rgba(56, 189, 248, 0.2)' : '#1e293b',
+              color: editLayoutMode ? '#e0f2fe' : '#e2e8f0',
+              fontSize: '0.77rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+            title="បើក/បិទ ការអូសផ្លាស់ទី និងកែ Text Box ដោយផ្ទាល់លើកាត"
+          >
+            <AppIcon name="move" size={14} />
+            <span>កែទីតាំង Text Box</span>
+          </button>
 
           {sheets.length > 1 && (
             <PrintSinglePageToggle
@@ -854,6 +1174,125 @@ export default function StudentIdCardPrintModal({
             </button>
           </div>
 
+          {/* 1B. Saved Presets Manager */}
+          <div style={ctrlCardStyle}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fbbf24', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                <AppIcon name="star" size={13} />
+                <span>គំរូដែលបានរក្សាទុក (Presets)</span>
+              </span>
+              <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                {presets.length} គំរូ
+              </span>
+            </div>
+
+            {presets.length > 0 && (
+              <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                <select
+                  value={activePresetId}
+                  onChange={(e) => handleApplyPreset(e.target.value)}
+                  style={{ ...ctrlInputStyle, flex: 1 }}
+                >
+                  <option value="">— ជ្រើសរើសគំរូដែលបានរក្សាទុក —</option>
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.mode === 'preprint_overlay' ? 'កាតស្រាប់' : 'ឌីហ្សាញថ្មី'})
+                    </option>
+                  ))}
+                </select>
+                {activePresetId && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isSavingPreset}
+                      onClick={handleUpdateActivePreset}
+                      title="រក្សាទុកការកែប្រែចូលគំរូនេះ"
+                      style={{
+                        border: 'none',
+                        borderRadius: '7px',
+                        background: '#0284c7',
+                        color: '#ffffff',
+                        padding: '0.35rem 0.5rem',
+                        fontSize: '0.69rem',
+                        fontWeight: 700,
+                        cursor: isSavingPreset ? 'wait' : 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      អាប់ដេត
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSavingPreset}
+                      onClick={handleDeleteActivePreset}
+                      title="លុបគំរូនេះ"
+                      style={{
+                        border: '1px solid rgba(248, 113, 113, 0.45)',
+                        borderRadius: '7px',
+                        background: 'rgba(239, 68, 68, 0.16)',
+                        color: '#fca5a5',
+                        padding: '0.32rem 0.42rem',
+                        cursor: isSavingPreset ? 'wait' : 'pointer',
+                      }}
+                    >
+                      <AppIcon name="trash" size={13} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.35rem' }}>
+              <input
+                type="text"
+                value={presetNameInput}
+                onChange={(e) => setPresetNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveNewPreset();
+                  }
+                }}
+                placeholder="ដាក់ឈ្មោះ Preset (ឧ. ព្រីនកាត A4 2027)..."
+                style={{ ...ctrlInputStyle, flex: 1 }}
+              />
+              <button
+                type="button"
+                disabled={isSavingPreset}
+                onClick={handleSaveNewPreset}
+                style={{
+                  border: 'none',
+                  borderRadius: '7px',
+                  background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                  color: '#0f172a',
+                  padding: '0.35rem 0.62rem',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  cursor: isSavingPreset ? 'wait' : 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                + Save Preset
+              </button>
+            </div>
+
+            {presetStatusMsg && (
+              <div
+                style={{
+                  fontSize: '0.69rem',
+                  fontWeight: 700,
+                  color: '#6ee7b7',
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  borderRadius: '6px',
+                  padding: '0.25rem 0.48rem',
+                }}
+              >
+                {presetStatusMsg}
+              </div>
+            )}
+          </div>
+
           {/* 2. Common Expiry & Physical Dimensions */}
           <div style={ctrlCardStyle}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -952,8 +1391,72 @@ export default function StudentIdCardPrintModal({
                 }}
               >
                 លើអេក្រង់បង្ហាញផ្ទៃកាតដើមដើម្បីតម្រង់ទីតាំង។ ពេលចុច <b>ព្រីនកាត</b> ប្រព័ន្ធនឹងព្រីន
-                <b> តែអក្សរ និងរូបថតសិស្ស</b> (១ ទំព័រ ១ សន្លឹក 75×103mm) លើកាតដែលមានផ្ទៃស្រាប់!
+                <b> តែអក្សរ និងរូបថតសិស្ស</b> (១ ទំព័រ ១ សន្លឹក) លើក្រដាសគំរូ!
               </div>
+
+              {/* Paper Alignment Selector: A4 Top-Center vs Exact 75x103mm */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#e2e8f0' }}>
+                  ទីតាំងលើក្រដាសព្រីន (Paper Alignment)
+                </span>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+                  {(
+                    [
+                      {
+                        id: 'a4_top_center',
+                        title: 'ខាងលើចំកណ្តាល A4',
+                        desc: 'A4 (210×297mm)',
+                      },
+                      {
+                        id: 'exact_card_size',
+                        title: 'ខ្នាតកាតផ្ទាល់',
+                        desc: `${calibration.cardWidthMm}×${calibration.cardHeightMm}mm`,
+                      },
+                    ] as Array<{ id: PreprintPaperMode; title: string; desc: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPreprintPaperMode(opt.id)}
+                      style={{
+                        padding: '0.38rem 0.45rem',
+                        borderRadius: '8px',
+                        border: `1.5px solid ${
+                          preprintPaperMode === opt.id ? '#38bdf8' : 'rgba(148, 163, 184, 0.22)'
+                        }`,
+                        background:
+                          preprintPaperMode === opt.id
+                            ? 'rgba(56, 189, 248, 0.16)'
+                            : '#0f172a',
+                        color: '#f8fafc',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.71rem', fontWeight: 800 }}>{opt.title}</div>
+                      <div style={{ fontSize: '0.63rem', color: '#94a3b8' }}>{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {isA4Preprint && (
+                <label style={{ fontSize: '0.72rem', color: '#cbd5e1' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>គម្លាតពីគែមលើក្រដាស A4 (Top Margin)</span>
+                    <b style={{ color: '#38bdf8' }}>{calibration.preprintTopMarginMm.toFixed(1)} mm</b>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="30"
+                    step="0.5"
+                    value={calibration.preprintTopMarginMm}
+                    onChange={(e) => updateCalField('preprintTopMarginMm', Number(e.target.value))}
+                    style={{ width: '100%', accentColor: '#38bdf8' }}
+                  />
+                </label>
+              )}
 
               {/* Quick Printer Shift X / Y */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1084,7 +1587,7 @@ export default function StudentIdCardPrintModal({
                   justifyContent: 'space-between',
                 }}
               >
-                <span>តម្រង់ប្រអប់រូបថត &amp; ជួរអក្សរលម្អិត</span>
+                <span>តម្រង់ប្រអប់រូបថត &amp; ជួរលើ</span>
                 <AppIcon name="chevron-down" size={14} />
               </button>
 
@@ -1104,11 +1607,8 @@ export default function StudentIdCardPrintModal({
                       ['photoWidthMm', 'ទទឹងរូប (mm)'],
                       ['photoHeightMm', 'កម្ពស់រូប (mm)'],
                       ['idTopMm', 'ទីតាំង ID (mm)'],
-                      ['nameTopMm', 'ឈ្មោះខ្មែរ Y'],
-                      ['engNameTopMm', 'ឈ្មោះឡាតាំង Y'],
-                      ['infoTopMm', 'ព័ត៌មាន Y (mm)'],
+                      ['nameTopMm', 'ឈ្មោះខ្មែរ Y (mm)'],
                       ['infoLeftMm', 'ព័ត៌មាន X (mm)'],
-                      ['infoRowGapMm', 'ចន្លោះជួរ (mm)'],
                     ] as Array<[keyof StudentCardCalibrationConfig, string]>
                   ).map(([fieldKey, label]) => (
                     <label
@@ -1446,6 +1946,325 @@ export default function StudentIdCardPrintModal({
             </>
           )}
 
+          {/* 3C. Font Family, Size & Spacing Controls (Both Modes) */}
+          <div style={ctrlCardStyle}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+              <button
+                type="button"
+                onClick={() => setShowTypographyPanel((v) => !v)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  color: '#e2e8f0',
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="sliders" size={14} />
+                <span>ពុម្ពអក្សរ ទំហំ និងគម្លាត</span>
+                <AppIcon name="chevron-down" size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTypography(DEFAULT_CARD_TYPOGRAPHY);
+                  setShowCustomKhInput(false);
+                  setCustomKhFontDraft('');
+                }}
+                style={{
+                  border: '1px solid #475569',
+                  background: '#1e293b',
+                  color: '#cbd5e1',
+                  borderRadius: '6px',
+                  padding: '0.2rem 0.45rem',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.22rem',
+                }}
+                title="កំណត់ហ្វុង Niradei និងទំហំដើមវិញ"
+              >
+                <AppIcon name="refresh-cw" size={11} />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            {showTypographyPanel && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem' }}>
+                {/* Font Family Selectors */}
+                <label style={{ fontSize: '0.71rem', color: '#cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                  <span>ពុម្ពអក្សរឈ្មោះខ្មែរ (Khmer Name Font)</span>
+                  <select
+                    value={
+                      showCustomKhInput ||
+                      !CARD_KHMER_FONT_CHOICES.some((c) => c.value === typography.khNameFont)
+                        ? '__custom__'
+                        : typography.khNameFont
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setShowCustomKhInput(true);
+                      } else {
+                        setShowCustomKhInput(false);
+                        updateTypoField('khNameFont', val);
+                      }
+                    }}
+                    style={ctrlInputStyle}
+                  >
+                    {CARD_KHMER_FONT_CHOICES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ បញ្ចូល Font កុំព្យូទ័រផ្សេងទៀត...</option>
+                  </select>
+                </label>
+
+                {(showCustomKhInput ||
+                  !CARD_KHMER_FONT_CHOICES.some((c) => c.value === typography.khNameFont)) && (
+                  <div style={{ display: 'flex', gap: '0.32rem' }}>
+                    <input
+                      type="text"
+                      value={customKhFontDraft}
+                      onChange={(e) => setCustomKhFontDraft(e.target.value)}
+                      placeholder="ឧ. Khmer OS Battambang..."
+                      style={{ ...ctrlInputStyle, flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (customKhFontDraft.trim()) {
+                          updateTypoField('khNameFont', formatCustomFontCss(customKhFontDraft));
+                        }
+                      }}
+                      style={{
+                        border: 'none',
+                        borderRadius: '7px',
+                        background: '#0284c7',
+                        color: '#ffffff',
+                        padding: '0.32rem 0.58rem',
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      ប្រើ Font
+                    </button>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                  <label style={{ fontSize: '0.68rem', color: '#cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
+                    <span>Font ឈ្មោះឡាតាំង &amp; ID</span>
+                    <select
+                      value={
+                        CARD_ENGLISH_FONT_CHOICES.some((c) => c.value === typography.enFont)
+                          ? typography.enFont
+                          : CARD_ENGLISH_FONT_CHOICES[0].value
+                      }
+                      onChange={(e) => updateTypoField('enFont', e.target.value)}
+                      style={ctrlInputStyle}
+                    >
+                      {CARD_ENGLISH_FONT_CHOICES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={{ fontSize: '0.68rem', color: '#cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
+                    <span>Font ព័ត៌មាន &amp; ខាងក្រោយ</span>
+                    <select
+                      value={
+                        CARD_KHMER_FONT_CHOICES.some((c) => c.value === typography.infoFont)
+                          ? typography.infoFont
+                          : CARD_KHMER_FONT_CHOICES[0].value
+                      }
+                      onChange={(e) => updateTypoField('infoFont', e.target.value)}
+                      style={ctrlInputStyle}
+                    >
+                      {CARD_KHMER_FONT_CHOICES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {/* Size Controls */}
+                <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#38bdf8', marginTop: '0.15rem' }}>
+                  ទំហំអក្សរ (Font Size)
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>ឈ្មោះខ្មែរ</span>
+                      <b>{typography.khNameFontPt.toFixed(1)}pt</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="10"
+                      max="24"
+                      step="0.2"
+                      value={typography.khNameFontPt}
+                      onChange={(e) => updateTypoField('khNameFontPt', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#38bdf8' }}
+                    />
+                  </label>
+
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>ឈ្មោះឡាតាំង</span>
+                      <b>{typography.enNameFontPt.toFixed(1)}pt</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="6.5"
+                      max="16"
+                      step="0.2"
+                      value={typography.enNameFontPt}
+                      onChange={(e) => updateTypoField('enNameFontPt', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#38bdf8' }}
+                    />
+                  </label>
+
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>អត្តលេខ ID</span>
+                      <b>{typography.idFontPt.toFixed(1)}pt</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="6.5"
+                      max="14"
+                      step="0.2"
+                      value={typography.idFontPt}
+                      onChange={(e) => updateTypoField('idFontPt', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#38bdf8' }}
+                    />
+                  </label>
+
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>ព័ត៌មានសិស្ស</span>
+                      <b>{typography.infoFontPt.toFixed(1)}pt</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="5.5"
+                      max="12"
+                      step="0.2"
+                      value={typography.infoFontPt}
+                      onChange={(e) => updateTypoField('infoFontPt', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#38bdf8' }}
+                    />
+                  </label>
+                </div>
+
+                {/* Spacing Controls */}
+                <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#34d399', marginTop: '0.15rem' }}>
+                  គម្លាត (Spacing)
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>ខ្មែរ → ឡាតាំង</span>
+                      <b>{typography.nameToEngGapMm.toFixed(1)}mm</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="4"
+                      max="16"
+                      step="0.2"
+                      value={typography.nameToEngGapMm}
+                      onChange={(e) => updateTypoField('nameToEngGapMm', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#34d399' }}
+                    />
+                  </label>
+
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>ឡាតាំង → ព័ត៌មាន</span>
+                      <b>{typography.engToInfoGapMm.toFixed(1)}mm</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="2"
+                      max="14"
+                      step="0.2"
+                      value={typography.engToInfoGapMm}
+                      onChange={(e) => updateTypoField('engToInfoGapMm', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#34d399' }}
+                    />
+                  </label>
+
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>គម្លាតជួរព័ត៌មាន</span>
+                      <b>{typography.infoRowGapMm.toFixed(1)}mm</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="3.5"
+                      max="9"
+                      step="0.2"
+                      value={typography.infoRowGapMm}
+                      onChange={(e) => updateTypoField('infoRowGapMm', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#34d399' }}
+                    />
+                  </label>
+
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>គម្លាតតួអក្សរឈ្មោះ</span>
+                      <b>{typography.nameLetterSpacingPx.toFixed(1)}px</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="-1"
+                      max="4"
+                      step="0.1"
+                      value={typography.nameLetterSpacingPx}
+                      onChange={(e) => updateTypoField('nameLetterSpacingPx', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#34d399' }}
+                    />
+                  </label>
+                </div>
+
+                {mode === 'modern_duplex' && (
+                  <label style={{ fontSize: '0.69rem', color: '#cbd5e1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>គម្លាតបន្ទាត់កម្មវិធីសិក្សា (ខាងក្រោយ)</span>
+                      <b>{typography.backLineHeight.toFixed(2)}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="1.1"
+                      max="1.8"
+                      step="0.04"
+                      value={typography.backLineHeight}
+                      onChange={(e) => updateTypoField('backLineHeight', Number(e.target.value))}
+                      style={{ width: '100%', accentColor: '#34d399' }}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* 4. Student Selector List */}
           <div style={ctrlCardStyle}>
             <div
@@ -1647,8 +2466,292 @@ export default function StudentIdCardPrintModal({
         <div
           ref={previewWrapRef}
           className="print-preview-stage"
+          onClick={() => {
+            if (editLayoutMode) setSelectedBoxKey(null);
+          }}
           style={{ padding: '1.1rem', gap: '0.9rem' }}
         >
+          {/* Floating Interactive Text-Box Inspector */}
+          {editLayoutMode && (
+            <div
+              className="no-print"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '940px',
+                background: 'rgba(15, 23, 42, 0.94)',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+                borderRadius: '12px',
+                padding: '0.58rem 0.78rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+                position: 'sticky',
+                top: '0.4rem',
+                zIndex: 25,
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#38bdf8', marginRight: '0.2rem' }}>
+                    អូសប្រអប់លើកាត ឬចុចជ្រើស៖
+                  </span>
+                  {(
+                    (mode === 'preprint_overlay'
+                      ? ['id', 'photo', 'khName', 'enName', 'infoLabels', 'infoValues']
+                      : ['id', 'photo', 'khName', 'enName', 'classBadge', 'infoLabels', 'infoValues', 'backCurriculum']
+                    ) as CardBoxKey[]
+                  ).map((boxKey) => {
+                    const active = selectedBoxKey === boxKey;
+                    const tr = boxesLayout[boxKey];
+                    const moved =
+                      Math.abs(tr.dxMm) > 0.01 ||
+                      Math.abs(tr.dyMm) > 0.01 ||
+                      tr.fontFamily !== undefined ||
+                      tr.fontSizePt !== undefined ||
+                      tr.widthMm !== undefined ||
+                      tr.heightMm !== undefined;
+                    return (
+                      <button
+                        key={boxKey}
+                        type="button"
+                        onClick={() => setSelectedBoxKey(active ? null : boxKey)}
+                        style={{
+                          padding: '0.24rem 0.55rem',
+                          borderRadius: '999px',
+                          border: `1px solid ${
+                            active
+                              ? '#38bdf8'
+                              : moved
+                              ? 'rgba(52, 211, 153, 0.55)'
+                              : 'rgba(148, 163, 184, 0.3)'
+                          }`,
+                          background: active
+                            ? '#0284c7'
+                            : moved
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : '#1e293b',
+                          color: '#f8fafc',
+                          fontSize: '0.71rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {CARD_BOX_META[boxKey].labelKh}
+                        {moved ? ' •' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBoxesLayout(DEFAULT_CARD_BOXES_LAYOUT);
+                    setSelectedBoxKey(null);
+                  }}
+                  style={{
+                    border: '1px solid #475569',
+                    background: '#1e293b',
+                    color: '#cbd5e1',
+                    borderRadius: '6px',
+                    padding: '0.24rem 0.52rem',
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                  }}
+                >
+                  <AppIcon name="refresh-cw" size={11} />
+                  <span>Reset ទីតាំងទាំងអស់</span>
+                </button>
+              </div>
+
+              {selectedBoxKey && (() => {
+                const box = boxesLayout[selectedBoxKey];
+                const meta = CARD_BOX_META[selectedBoxKey];
+                const step = 0.5;
+                return (
+                  <div
+                    style={{
+                      borderTop: '1px solid rgba(148, 163, 184, 0.2)',
+                      paddingTop: '0.45rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#fbbf24' }}>
+                      {meta.labelKh}
+                    </span>
+
+                    {/* Position Nudge Controls */}
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', background: '#1e293b', padding: '0.18rem 0.3rem', borderRadius: '7px', border: '1px solid #334155' }}>
+                      <button type="button" onClick={() => handleUpdateBox(selectedBoxKey, { dxMm: box.dxMm - step })} style={{ border: 'none', background: '#0f172a', color: '#e2e8f0', borderRadius: '4px', padding: '0.15rem 0.35rem', cursor: 'pointer', fontSize: '0.72rem' }} title="រំកិលឆ្វេង 0.5mm">←</button>
+                      <button type="button" onClick={() => handleUpdateBox(selectedBoxKey, { dyMm: box.dyMm - step })} style={{ border: 'none', background: '#0f172a', color: '#e2e8f0', borderRadius: '4px', padding: '0.15rem 0.35rem', cursor: 'pointer', fontSize: '0.72rem' }} title="រំកិលឡើង 0.5mm">↑</button>
+                      <button type="button" onClick={() => handleUpdateBox(selectedBoxKey, { dyMm: box.dyMm + step })} style={{ border: 'none', background: '#0f172a', color: '#e2e8f0', borderRadius: '4px', padding: '0.15rem 0.35rem', cursor: 'pointer', fontSize: '0.72rem' }} title="រំកិលចុះ 0.5mm">↓</button>
+                      <button type="button" onClick={() => handleUpdateBox(selectedBoxKey, { dxMm: box.dxMm + step })} style={{ border: 'none', background: '#0f172a', color: '#e2e8f0', borderRadius: '4px', padding: '0.15rem 0.35rem', cursor: 'pointer', fontSize: '0.72rem' }} title="រំកិលស្តាំ 0.5mm">→</button>
+                      <span style={{ fontSize: '0.68rem', color: '#94a3b8', padding: '0 0.25rem', fontWeight: 700 }}>
+                        X:{box.dxMm.toFixed(1)} Y:{box.dyMm.toFixed(1)}mm
+                      </span>
+                      <button type="button" onClick={() => handleUpdateBox(selectedBoxKey, { dxMm: 0 })} style={{ border: 'none', background: '#334155', color: '#f8fafc', borderRadius: '4px', padding: '0.14rem 0.35rem', cursor: 'pointer', fontSize: '0.66rem', fontWeight: 700 }}>
+                        X=0
+                      </button>
+                    </div>
+
+                    {/* Photo Resize Inputs */}
+                    {meta.supportsResize && (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', fontSize: '0.7rem', color: '#cbd5e1' }}>
+                        <span>ទទឹង:</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="10"
+                          max="65"
+                          value={box.widthMm ?? (mode === 'preprint_overlay' ? calibration.photoWidthMm : 20.5)}
+                          onChange={(e) => handleUpdateBox(selectedBoxKey, { widthMm: Number(e.target.value) })}
+                          style={{ ...ctrlInputStyle, width: '56px', padding: '0.2rem 0.35rem', fontSize: '0.7rem' }}
+                        />
+                        <span>កម្ពស់:</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="10"
+                          max="65"
+                          value={box.heightMm ?? (mode === 'preprint_overlay' ? calibration.photoHeightMm : 25.5)}
+                          onChange={(e) => handleUpdateBox(selectedBoxKey, { heightMm: Number(e.target.value) })}
+                          style={{ ...ctrlInputStyle, width: '56px', padding: '0.2rem 0.35rem', fontSize: '0.7rem' }}
+                        />
+                      </div>
+                    )}
+
+                    {/* Font / Size / Weight / Align / Color Controls */}
+                    {meta.supportsFont && (
+                      <>
+                        <select
+                          value={box.fontFamily || ''}
+                          onChange={(e) =>
+                            handleUpdateBox(selectedBoxKey, {
+                              fontFamily: e.target.value || undefined,
+                            })
+                          }
+                          style={{ ...ctrlInputStyle, width: 'auto', maxWidth: '175px', padding: '0.22rem 0.42rem', fontSize: '0.7rem' }}
+                          title="ប្តូរពុម្ពអក្សរប្រអប់នេះ"
+                        >
+                          <option value="">Font៖ តាមការកំណត់រួម</option>
+                          {ALL_CARD_FONT_CHOICES.map((c) => (
+                            <option key={c.value} value={c.value}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.18rem', background: '#1e293b', border: '1px solid #334155', borderRadius: '6px', padding: '0.15rem 0.28rem' }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateBox(selectedBoxKey, {
+                                fontSizePt: (box.fontSizePt ?? 12) - 0.5,
+                              })
+                            }
+                            style={{ border: 'none', background: '#0f172a', color: '#f8fafc', borderRadius: '4px', padding: '0.1rem 0.35rem', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700 }}
+                          >
+                            -
+                          </button>
+                          <span style={{ fontSize: '0.69rem', color: '#e2e8f0', minWidth: '38px', textAlign: 'center', fontWeight: 700 }}>
+                            {box.fontSizePt ? `${box.fontSizePt.toFixed(1)}pt` : 'Auto'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateBox(selectedBoxKey, {
+                                fontSizePt: (box.fontSizePt ?? 12) + 0.5,
+                              })
+                            }
+                            style={{ border: 'none', background: '#0f172a', color: '#f8fafc', borderRadius: '4px', padding: '0.1rem 0.35rem', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700 }}
+                          >
+                            +
+                          </button>
+                        </div>
+
+                        <select
+                          value={box.fontWeight ? String(box.fontWeight) : ''}
+                          onChange={(e) =>
+                            handleUpdateBox(selectedBoxKey, {
+                              fontWeight: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                          style={{ ...ctrlInputStyle, width: 'auto', padding: '0.22rem 0.38rem', fontSize: '0.7rem' }}
+                          title="កម្រាស់អក្សរ"
+                        >
+                          <option value="">កម្រាស់៖ Auto</option>
+                          <option value="500">Medium (500)</option>
+                          <option value="700">Black / Bold (700)</option>
+                        </select>
+
+                        <div style={{ display: 'inline-flex', borderRadius: '6px', overflow: 'hidden', border: '1px solid #334155' }}>
+                          {(['left', 'center', 'right'] as const).map((al) => (
+                            <button
+                              key={al}
+                              type="button"
+                              onClick={() => handleUpdateBox(selectedBoxKey, { textAlign: al })}
+                              style={{
+                                border: 'none',
+                                background: box.textAlign === al ? '#0284c7' : '#1e293b',
+                                color: '#f8fafc',
+                                padding: '0.2rem 0.42rem',
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {al === 'left' ? 'ឆ្វេង' : al === 'center' ? 'កណ្តាល' : 'ស្តាំ'}
+                            </button>
+                          ))}
+                        </div>
+
+                        <input
+                          type="color"
+                          value={box.color || '#1e3a8a'}
+                          onChange={(e) => handleUpdateBox(selectedBoxKey, { color: e.target.value })}
+                          title="ពណ៌អក្សរ"
+                          style={{ width: '26px', height: '24px', border: '1px solid #475569', borderRadius: '5px', background: 'transparent', padding: 0, cursor: 'pointer' }}
+                        />
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBoxesLayout((prev) => ({
+                          ...prev,
+                          [selectedBoxKey]: { dxMm: 0, dyMm: 0 },
+                        }))
+                      }
+                      style={{
+                        border: '1px solid #475569',
+                        background: '#1e293b',
+                        color: '#cbd5e1',
+                        borderRadius: '6px',
+                        padding: '0.2rem 0.46rem',
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Reset ប្រអប់នេះ
+                    </button>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           {singlePageMode && sheets.length > 1 && (
             <PrintSinglePageNavBar
               activeIdx={activePageIdx}
@@ -1748,16 +2851,78 @@ export default function StudentIdCardPrintModal({
                             boxSizing: 'border-box',
                           }}
                         >
-                          {sheet.kind === 'preprint_single' && (
-                            <PreprintOverlayCardFace
-                              student={sheet.student}
-                              calibration={calibration}
-                              expiryDate={expiryDate}
-                              photoPosY={perStudentPhotoPosY[sheet.student.id]}
-                              guideOpacity={guideOpacity}
-                              printPreprintBackground={printPreprintBackground}
-                            />
-                          )}
+                          {sheet.kind === 'preprint_single' &&
+                            (isA4Preprint ? (
+                              <div
+                                style={{
+                                  width: '100%',
+                                  height: '100%',
+                                  paddingTop: `${calibration.preprintTopMarginMm}mm`,
+                                  boxSizing: 'border-box',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-start',
+                                  background: '#ffffff',
+                                }}
+                              >
+                                <div style={{ position: 'relative' }}>
+                                  <PreprintOverlayCardFace
+                                    student={sheet.student}
+                                    calibration={calibration}
+                                    typography={typography}
+                                    expiryDate={expiryDate}
+                                    photoPosY={perStudentPhotoPosY[sheet.student.id]}
+                                    guideOpacity={guideOpacity}
+                                    printPreprintBackground={printPreprintBackground}
+                                    boxesLayout={boxesLayout}
+                                    interactive={editLayoutMode}
+                                    selectedBoxKey={editLayoutMode ? selectedBoxKey : null}
+                                    previewZoom={zoom}
+                                    onSelectBox={setSelectedBoxKey}
+                                    onUpdateBox={handleUpdateBox}
+                                  />
+                                  <div
+                                    className="no-print"
+                                    style={{
+                                      position: 'absolute',
+                                      inset: 0,
+                                      border: '1px dashed rgba(37, 99, 235, 0.48)',
+                                      pointerEvents: 'none',
+                                      zIndex: 8,
+                                    }}
+                                  />
+                                </div>
+                                <div
+                                  className="no-print"
+                                  style={{
+                                    marginTop: '3.5mm',
+                                    fontSize: '7.5pt',
+                                    color: '#64748b',
+                                    fontWeight: 700,
+                                    fontFamily: typography.infoFont,
+                                  }}
+                                >
+                                  ទីតាំងព្រីនលើ A4៖ ខាងលើចំកណ្តាល ({calibration.cardWidthMm}×{calibration.cardHeightMm} mm • គម្លាតលើ {calibration.preprintTopMarginMm}mm)
+                                </div>
+                              </div>
+                            ) : (
+                              <PreprintOverlayCardFace
+                                student={sheet.student}
+                                calibration={calibration}
+                                typography={typography}
+                                expiryDate={expiryDate}
+                                photoPosY={perStudentPhotoPosY[sheet.student.id]}
+                                guideOpacity={guideOpacity}
+                                printPreprintBackground={printPreprintBackground}
+                                boxesLayout={boxesLayout}
+                                interactive={editLayoutMode}
+                                selectedBoxKey={editLayoutMode ? selectedBoxKey : null}
+                                previewZoom={zoom}
+                                onSelectBox={setSelectedBoxKey}
+                                onUpdateBox={handleUpdateBox}
+                              />
+                            ))}
 
                           {sheet.kind === 'single_front' && (
                             <ModernIdCardFront
@@ -1767,12 +2932,19 @@ export default function StudentIdCardPrintModal({
                               heightMm={calibration.cardHeightMm}
                               expiryDate={expiryDate}
                               content={backContent}
+                              typography={typography}
                               logoSrc={effectiveLogoSrc}
                               photoPosY={
                                 perStudentPhotoPosY[sheet.student.id] ??
                                 calibration.defaultPhotoPosY
                               }
                               showClassBadge={showClassOnModern}
+                              boxesLayout={boxesLayout}
+                              interactive={editLayoutMode}
+                              selectedBoxKey={editLayoutMode ? selectedBoxKey : null}
+                              previewZoom={zoom}
+                              onSelectBox={setSelectedBoxKey}
+                              onUpdateBox={handleUpdateBox}
                             />
                           )}
 
@@ -1782,7 +2954,14 @@ export default function StudentIdCardPrintModal({
                               widthMm={calibration.cardWidthMm}
                               heightMm={calibration.cardHeightMm}
                               content={backContent}
+                              typography={typography}
                               logoSrc={effectiveLogoSrc}
+                              boxesLayout={boxesLayout}
+                              interactive={editLayoutMode}
+                              selectedBoxKey={editLayoutMode ? selectedBoxKey : null}
+                              previewZoom={zoom}
+                              onSelectBox={setSelectedBoxKey}
+                              onUpdateBox={handleUpdateBox}
                             />
                           )}
 
@@ -1814,10 +2993,17 @@ export default function StudentIdCardPrintModal({
                                   showClassBadge={showClassOnModern}
                                   expiryDate={expiryDate}
                                   content={backContent}
+                                  typography={typography}
                                   logoSrc={effectiveLogoSrc}
                                   photoPosY={
                                     perStudentPhotoPosY[st.id] ?? calibration.defaultPhotoPosY
                                   }
+                                  boxesLayout={boxesLayout}
+                                  interactive={editLayoutMode}
+                                  selectedBoxKey={editLayoutMode ? selectedBoxKey : null}
+                                  previewZoom={zoom}
+                                  onSelectBox={setSelectedBoxKey}
+                                  onUpdateBox={handleUpdateBox}
                                 />
                               ))}
                             </div>

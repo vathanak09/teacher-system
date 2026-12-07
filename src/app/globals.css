@@ -1,6 +1,102 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Playfair+Display:wght@400;600;700&family=Cinzel:wght@500;600;700&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300;400;500;700&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Angkor&family=Battambang:wght@100;300;400;700;900&family=Bayon&family=Bokor&family=Chenla&family=Content:wght@400;700&family=Dangrek&family=Fasthand&family=Freehand&family=Hanuman:wght@100;300;400;700;900&family=Kantumruy+Pro:wght@100;300;400;500;600;700&family=Kdam+Thmor+Pro&family=Khmer&family=Koh+Santepheap:wght@100;300;400;700;900&family=Konkhmer+Sleokchher&family=Koulen&family=Metal&family=Moul&family=Moulpali&family=Nokora:wght@100;300;400;700;900&family=Noto+Sans+Khmer:wght@100;300;400;500;600;700;900&family=Noto+Serif+Khmer:wght@100;300;400;500;600;700;900&family=Odor+Mean+Chey&family=Preahvihear&family=Siemreap&family=Suwannaphum:wght@100;300;400;700;900&family=Taprom&display=swap');
 
+@font-face {
+  font-family: 'Niradei';
+  src: url('/fonts/Niradei-Medium.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei';
+  src: url('/fonts/Niradei-Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei';
+  src: url('/fonts/Niradei-Medium.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei';
+  src: url('/fonts/Niradei-Black.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei';
+  src: url('/fonts/Niradei-Black.ttf') format('truetype');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei';
+  src: url('/fonts/Niradei-Black.ttf') format('truetype');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei Medium';
+  src: url('/fonts/Niradei-Medium.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei Medium';
+  src: url('/fonts/Niradei-Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei Medium';
+  src: url('/fonts/Niradei-Medium.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei Black';
+  src: url('/fonts/Niradei-Black.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei Black';
+  src: url('/fonts/Niradei-Black.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Niradei Black';
+  src: url('/fonts/Niradei-Black.ttf') format('truetype');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --sidebar-bg: #1e3a8a; 
   --sidebar-text: #ffffff;
@@ -254,7 +350,13 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .cert-richtext-box em,
 .cert-richtext-box i,
 .cert-richtext-box u,
-.cert-richtext-box s {
+.cert-richtext-box s,
+.student-id-card-root,
+.student-id-card-root div,
+.student-id-card-root span,
+.student-id-card-root p,
+.student-id-card-root strong,
+.student-id-card-root b {
   font-family: inherit;
 }
 

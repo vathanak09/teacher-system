@@ -3,18 +3,240 @@
 import React, { useEffect, useState } from 'react';
 import { convertDriveImageLink } from '@/utils/driveLink';
 import {
+  CARD_BOX_META,
+  CardBoxKey,
+  CardBoxTransform,
+  CardBoxesLayoutMap,
+  DEFAULT_CARD_BOXES_LAYOUT,
+  DEFAULT_CARD_TYPOGRAPHY,
   ModernCardDesignId,
   StudentCardBackContent,
   StudentCardCalibrationConfig,
   StudentCardData,
+  StudentCardTypographyConfig,
+  clampNumber,
   computeAutoNameFontPt,
   formatBilingualGender,
   formatBilingualShift,
   resolveCardQrImageSrc,
 } from './studentCardTypes';
 
-const KH_FONT_STACK = "'Battambang', 'Kantumruy Pro', 'Noto Sans Khmer', sans-serif";
-const EN_FONT_STACK = "'Inter', 'Roboto', 'Segoe UI', Arial, sans-serif";
+const KH_FONT_STACK = "'Niradei Medium', 'Niradei', 'Kantumruy Pro', sans-serif";
+const EN_FONT_STACK = "'Niradei', 'Inter', 'Roboto', 'Segoe UI', Arial, sans-serif";
+const CARD_MM_TO_PX = 96 / 25.4;
+
+export interface InteractiveCardBoxCallbacks {
+  boxesLayout?: CardBoxesLayoutMap;
+  interactive?: boolean;
+  selectedBoxKey?: CardBoxKey | null;
+  previewZoom?: number;
+  onSelectBox?: (key: CardBoxKey) => void;
+  onUpdateBox?: (key: CardBoxKey, patch: Partial<CardBoxTransform>) => void;
+}
+
+function DraggableCardBox({
+  boxKey,
+  transform,
+  interactive = false,
+  selected = false,
+  previewZoom = 1,
+  onSelectBox,
+  onUpdateBox,
+  resizable = false,
+  baseWidthMm = 20,
+  baseHeightMm = 24,
+  style,
+  children,
+}: {
+  boxKey: CardBoxKey;
+  transform?: CardBoxTransform;
+  interactive?: boolean;
+  selected?: boolean;
+  previewZoom?: number;
+  onSelectBox?: (key: CardBoxKey) => void;
+  onUpdateBox?: (key: CardBoxKey, patch: Partial<CardBoxTransform>) => void;
+  resizable?: boolean;
+  baseWidthMm?: number;
+  baseHeightMm?: number;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  const dx = transform?.dxMm ?? 0;
+  const dy = transform?.dyMm ?? 0;
+  const cleanupRef = React.useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.();
+    };
+  }, []);
+
+  const handleMovePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!interactive || e.button !== 0) return;
+    e.stopPropagation();
+    onSelectBox?.(boxKey);
+    if (!onUpdateBox) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startDx = dx;
+    const startDy = dy;
+    const scalePxPerMm = Math.max(0.25, previewZoom) * CARD_MM_TO_PX;
+
+    const onMove = (ev: PointerEvent) => {
+      const nextDx = clampNumber(
+        Math.round((startDx + (ev.clientX - startX) / scalePxPerMm) * 10) / 10,
+        -45,
+        45,
+        startDx
+      );
+      const nextDy = clampNumber(
+        Math.round((startDy + (ev.clientY - startY) / scalePxPerMm) * 10) / 10,
+        -60,
+        60,
+        startDy
+      );
+      onUpdateBox(boxKey, { dxMm: nextDx, dyMm: nextDy });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      cleanupRef.current = null;
+    };
+
+    cleanupRef.current?.();
+    cleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!interactive || !resizable || e.button !== 0) return;
+    e.stopPropagation();
+    onSelectBox?.(boxKey);
+    if (!onUpdateBox) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = transform?.widthMm ?? baseWidthMm;
+    const startH = transform?.heightMm ?? baseHeightMm;
+    const scalePxPerMm = Math.max(0.25, previewZoom) * CARD_MM_TO_PX;
+
+    const onMove = (ev: PointerEvent) => {
+      const nextW = clampNumber(
+        Math.round((startW + (ev.clientX - startX) / scalePxPerMm) * 10) / 10,
+        10,
+        65,
+        startW
+      );
+      const nextH = clampNumber(
+        Math.round((startH + (ev.clientY - startY) / scalePxPerMm) * 10) / 10,
+        10,
+        65,
+        startH
+      );
+      onUpdateBox(boxKey, { widthMm: nextW, heightMm: nextH });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      cleanupRef.current = null;
+    };
+
+    cleanupRef.current?.();
+    cleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+  };
+
+  const baseTransform = style?.transform && style.transform !== 'none' ? `${style.transform} ` : '';
+  const combinedTransform = `${baseTransform}translate(${dx}mm, ${dy}mm)`;
+
+  return (
+    <div
+      onPointerDown={handleMovePointerDown}
+      onClick={(e) => {
+        if (interactive) {
+          e.stopPropagation();
+          onSelectBox?.(boxKey);
+        }
+      }}
+      style={{
+        ...style,
+        transform: combinedTransform,
+        cursor: interactive ? 'move' : style?.cursor,
+        touchAction: interactive ? 'none' : style?.touchAction,
+        pointerEvents: interactive ? 'auto' : style?.pointerEvents,
+        userSelect: interactive ? 'none' : style?.userSelect,
+        zIndex: interactive ? (selected ? 20 : 12) : style?.zIndex,
+      }}
+    >
+      {children}
+
+      {interactive && (
+        <div
+          className="no-print"
+          style={{
+            position: 'absolute',
+            inset: '-2px',
+            border: selected
+              ? '1.6px solid #2563eb'
+              : '1px dashed rgba(37, 99, 235, 0.45)',
+            borderRadius: '3px',
+            background: selected ? 'rgba(37, 99, 235, 0.06)' : 'transparent',
+            pointerEvents: 'none',
+            zIndex: 30,
+          }}
+        >
+          {selected && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                bottom: '100%',
+                marginBottom: '2px',
+                background: '#2563eb',
+                color: '#ffffff',
+                fontSize: '8.5px',
+                fontWeight: 700,
+                padding: '1px 5px',
+                borderRadius: '3px',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.28)',
+                lineHeight: 1.35,
+              }}
+            >
+              {CARD_BOX_META[boxKey].labelKh} ({dx >= 0 ? `+${dx}` : dx}, {dy >= 0 ? `+${dy}` : dy}mm)
+            </div>
+          )}
+
+          {selected && resizable && (
+            <div
+              onPointerDown={handleResizePointerDown}
+              onClick={(e) => e.stopPropagation()}
+              title="ទាញដើម្បីប្ដូរទំហំប្រអប់រូបថត"
+              style={{
+                position: 'absolute',
+                right: '-5px',
+                bottom: '-5px',
+                width: '10px',
+                height: '10px',
+                background: '#2563eb',
+                border: '1.5px solid #ffffff',
+                borderRadius: '2px',
+                cursor: 'nwse-resize',
+                pointerEvents: 'auto',
+                boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
+              }}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function resolvePrintableMediaSrc(rawUrl?: string | null): {
   proxySrc: string;
@@ -136,31 +358,66 @@ export function StudentCardPortrait({
 export function PreprintOverlayCardFace({
   student,
   calibration,
+  typography = DEFAULT_CARD_TYPOGRAPHY,
   expiryDate,
   photoPosY,
   guideOpacity = 1,
   printPreprintBackground = false,
+  boxesLayout = DEFAULT_CARD_BOXES_LAYOUT,
+  interactive = false,
+  selectedBoxKey = null,
+  previewZoom = 1,
+  onSelectBox,
+  onUpdateBox,
 }: {
   student: StudentCardData;
   calibration: StudentCardCalibrationConfig;
+  typography?: StudentCardTypographyConfig;
   expiryDate: string;
   photoPosY?: number;
   guideOpacity?: number;
   printPreprintBackground?: boolean;
-}) {
+} & InteractiveCardBoxCallbacks) {
   const effectivePosY = photoPosY ?? calibration.defaultPhotoPosY;
   const khName = String(student.fullName || '').trim() || '—';
   const enName = String(student.englishName || '').trim().toUpperCase();
+
+  const bId = boxesLayout.id || DEFAULT_CARD_BOXES_LAYOUT.id;
+  const bPhoto = boxesLayout.photo || DEFAULT_CARD_BOXES_LAYOUT.photo;
+  const bKh = boxesLayout.khName || DEFAULT_CARD_BOXES_LAYOUT.khName;
+  const bEn = boxesLayout.enName || DEFAULT_CARD_BOXES_LAYOUT.enName;
+  const bInfoLbl = boxesLayout.infoLabels || DEFAULT_CARD_BOXES_LAYOUT.infoLabels;
+  const bInfoVal = boxesLayout.infoValues || DEFAULT_CARD_BOXES_LAYOUT.infoValues;
+
+  const baseKhPt = bKh.fontSizePt ?? typography.khNameFontPt;
+  const baseEnPt = bEn.fontSizePt ?? typography.enNameFontPt;
   const khNamePt =
-    computeAutoNameFontPt(khName, 14.2, 16, 9.6) * calibration.fontScale;
+    computeAutoNameFontPt(
+      khName,
+      baseKhPt,
+      16,
+      Math.max(8.5, baseKhPt * 0.56)
+    ) * calibration.fontScale;
   const enNamePt =
-    computeAutoNameFontPt(enName, 9.4, 18, 7.0) * calibration.fontScale;
-  const idPt = 8.8 * calibration.fontScale;
-  const infoPt = 7.9 * calibration.fontScale;
+    computeAutoNameFontPt(
+      enName,
+      baseEnPt,
+      18,
+      Math.max(6.2, baseEnPt * 0.65)
+    ) * calibration.fontScale;
+  const idPt = (bId.fontSizePt ?? typography.idFontPt) * calibration.fontScale;
+  const infoLblPt = (bInfoLbl.fontSizePt ?? typography.infoFontPt) * calibration.fontScale;
+  const infoValPt = (bInfoVal.fontSizePt ?? typography.infoFontPt) * calibration.fontScale;
+
+  const photoW = bPhoto.widthMm ?? calibration.photoWidthMm;
+  const photoH = bPhoto.heightMm ?? calibration.photoHeightMm;
   const photoCenterX = calibration.photoLeftMm + calibration.photoWidthMm / 2;
+  const engTopMm = calibration.nameTopMm + typography.nameToEngGapMm;
+  const infoTopMm = engTopMm + typography.engToInfoGapMm;
 
   return (
     <div
+      className="student-id-card-root"
       style={{
         position: 'relative',
         width: `${calibration.cardWidthMm}mm`,
@@ -191,15 +448,15 @@ export function PreprintOverlayCardFace({
       />
 
       {/* Screen-only faint registration rectangle around photo & text margins when guide opacity is lowered */}
-      {guideOpacity < 0.35 && (
+      {!interactive && guideOpacity < 0.35 && (
         <div
           className="no-print"
           style={{
             position: 'absolute',
             left: `${calibration.photoLeftMm}mm`,
             top: `${calibration.photoTopMm}mm`,
-            width: `${calibration.photoWidthMm}mm`,
-            height: `${calibration.photoHeightMm}mm`,
+            width: `${photoW}mm`,
+            height: `${photoH}mm`,
             border: '1px dashed rgba(37, 99, 235, 0.55)',
             pointerEvents: 'none',
             zIndex: 1,
@@ -218,133 +475,216 @@ export function PreprintOverlayCardFace({
         }}
       >
         {/* Student ID directly above the photo box */}
-        <div
+        <DraggableCardBox
+          boxKey="id"
+          transform={bId}
+          interactive={interactive}
+          selected={selectedBoxKey === 'id'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
           style={{
             position: 'absolute',
-            left: `${photoCenterX}mm`,
+            left: `${Math.max(1, photoCenterX - 18)}mm`,
+            width: '36mm',
             top: `${calibration.idTopMm}mm`,
-            transform: 'translateX(-50%)',
-            color: '#b91c1c',
-            fontFamily: EN_FONT_STACK,
+            color: bId.color || '#b91c1c',
+            fontFamily: bId.fontFamily || typography.enFont,
             fontSize: `${idPt.toFixed(2)}pt`,
-            fontWeight: 800,
-            lineHeight: 1.1,
+            fontWeight: bId.fontWeight ?? 700,
+            lineHeight: 1.15,
             whiteSpace: 'nowrap',
-            textAlign: 'center',
-            letterSpacing: '0.01em',
+            textAlign: bId.textAlign || 'center',
+            letterSpacing: `${bId.letterSpacingPx ?? 0.2}px`,
           }}
         >
           ID : {String(student.studentId || '—').trim() || '—'}
-        </div>
+        </DraggableCardBox>
 
         {/* Portrait Photo inside the black frame */}
-        <div
+        <DraggableCardBox
+          boxKey="photo"
+          transform={bPhoto}
+          interactive={interactive}
+          selected={selectedBoxKey === 'photo'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
+          resizable
+          baseWidthMm={photoW}
+          baseHeightMm={photoH}
           style={{
             position: 'absolute',
             left: `${calibration.photoLeftMm}mm`,
             top: `${calibration.photoTopMm}mm`,
-            width: `${calibration.photoWidthMm}mm`,
-            height: `${calibration.photoHeightMm}mm`,
-            overflow: 'hidden',
+            width: `${photoW}mm`,
+            height: `${photoH}mm`,
           }}
         >
-          <StudentCardPortrait
-            student={student}
-            photoPosY={effectivePosY}
-            hidePlaceholderOnPrint={!printPreprintBackground}
-          />
-        </div>
+          <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
+            <StudentCardPortrait
+              student={student}
+              photoPosY={effectivePosY}
+              hidePlaceholderOnPrint={!printPreprintBackground}
+            />
+          </div>
+        </DraggableCardBox>
 
         {/* Khmer Full Name */}
-        <div
+        <DraggableCardBox
+          boxKey="khName"
+          transform={bKh}
+          interactive={interactive}
+          selected={selectedBoxKey === 'khName'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
           style={{
             position: 'absolute',
-            left: '2.5mm',
-            right: '2.5mm',
+            left: '2mm',
+            right: '2mm',
             top: `${calibration.nameTopMm}mm`,
-            color: '#1e3a8a',
-            fontFamily: KH_FONT_STACK,
+            color: bKh.color || '#1e3a8a',
+            fontFamily: bKh.fontFamily || typography.khNameFont,
             fontSize: `${khNamePt.toFixed(2)}pt`,
-            fontWeight: 700,
-            lineHeight: 1.25,
-            textAlign: 'center',
+            fontWeight: bKh.fontWeight ?? 700,
+            lineHeight: 1.36,
+            letterSpacing: `${bKh.letterSpacingPx ?? typography.nameLetterSpacingPx}px`,
+            textAlign: bKh.textAlign || 'center',
             whiteSpace: 'nowrap',
-            overflow: 'hidden',
+            overflowX: 'hidden',
+            overflowY: 'visible',
             textOverflow: 'ellipsis',
           }}
         >
           {khName}
-        </div>
+        </DraggableCardBox>
 
         {/* English Name */}
         {enName && (
-          <div
+          <DraggableCardBox
+            boxKey="enName"
+            transform={bEn}
+            interactive={interactive}
+            selected={selectedBoxKey === 'enName'}
+            previewZoom={previewZoom}
+            onSelectBox={onSelectBox}
+            onUpdateBox={onUpdateBox}
             style={{
               position: 'absolute',
-              left: '2.5mm',
-              right: '2.5mm',
-              top: `${calibration.engNameTopMm}mm`,
-              color: '#b91c1c',
-              fontFamily: EN_FONT_STACK,
+              left: '2mm',
+              right: '2mm',
+              top: `${engTopMm.toFixed(2)}mm`,
+              color: bEn.color || '#b91c1c',
+              fontFamily: bEn.fontFamily || typography.enFont,
               fontSize: `${enNamePt.toFixed(2)}pt`,
-              fontWeight: 800,
+              fontWeight: bEn.fontWeight ?? 700,
               lineHeight: 1.2,
-              textAlign: 'center',
+              textAlign: bEn.textAlign || 'center',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              letterSpacing: '0.02em',
+              letterSpacing: `${bEn.letterSpacingPx ?? typography.enLetterSpacingPx}px`,
             }}
           >
             {enName}
-          </div>
+          </DraggableCardBox>
         )}
 
-        {/* Metadata Rows: Gender / Shift / Expired */}
-        <div
+        {/* Metadata Box 1: ចំណងជើងព័ត៌មាន (Info Labels + Colons) */}
+        <DraggableCardBox
+          boxKey="infoLabels"
+          transform={bInfoLbl}
+          interactive={interactive}
+          selected={selectedBoxKey === 'infoLabels'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
           style={{
             position: 'absolute',
             left: `${calibration.infoLeftMm}mm`,
-            right: '2mm',
-            top: `${calibration.infoTopMm}mm`,
+            width: '29.2mm',
+            top: `${infoTopMm.toFixed(2)}mm`,
             display: 'flex',
             flexDirection: 'column',
             gap: '0.35mm',
-            color: '#0f172a',
-            fontFamily: KH_FONT_STACK,
-            fontSize: `${infoPt.toFixed(2)}pt`,
-            fontWeight: 700,
+            color: bInfoLbl.color || '#0f172a',
+            fontFamily: bInfoLbl.fontFamily || typography.infoFont,
+            fontSize: `${infoLblPt.toFixed(2)}pt`,
+            fontWeight: bInfoLbl.fontWeight ?? 500,
+            letterSpacing: `${bInfoLbl.letterSpacingPx ?? 0}px`,
+          }}
+        >
+          {['ភេទ/ Gender', 'វេនសិក្សា/Shift', 'សុពលភាព/Expired'].map((label) => (
+            <div
+              key={label}
+              style={{
+                display: 'flex',
+                alignItems: 'baseline',
+                justifyContent: 'space-between',
+                gap: '0.8mm',
+                height: `${typography.infoRowGapMm}mm`,
+                lineHeight: 1.25,
+              }}
+            >
+              <span
+                style={{
+                  flex: 1,
+                  whiteSpace: 'nowrap',
+                  textAlign: bInfoLbl.textAlign || 'left',
+                }}
+              >
+                {label}
+              </span>
+              <span style={{ flexShrink: 0 }}>:</span>
+            </div>
+          ))}
+        </DraggableCardBox>
+
+        {/* Metadata Box 2: ទិន្នន័យសិស្ស (Student Values) */}
+        <DraggableCardBox
+          boxKey="infoValues"
+          transform={bInfoVal}
+          interactive={interactive}
+          selected={selectedBoxKey === 'infoValues'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
+          style={{
+            position: 'absolute',
+            left: `${(calibration.infoLeftMm + 30.2).toFixed(2)}mm`,
+            right: '2mm',
+            top: `${infoTopMm.toFixed(2)}mm`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.35mm',
+            color: bInfoVal.color || '#0f172a',
+            fontFamily: bInfoVal.fontFamily || typography.infoFont,
+            fontSize: `${infoValPt.toFixed(2)}pt`,
+            fontWeight: bInfoVal.fontWeight ?? 500,
+            letterSpacing: `${bInfoVal.letterSpacingPx ?? 0}px`,
           }}
         >
           {[
-            { label: 'ភេទ/ Gender', value: formatBilingualGender(student.gender) },
-            { label: 'វេនសិក្សា/Shift', value: formatBilingualShift(student.shift) },
-            { label: 'សុពលភាព/Expired', value: expiryDate || '—' },
-          ].map((row) => (
+            formatBilingualGender(student.gender),
+            formatBilingualShift(student.shift),
+            expiryDate || '—',
+          ].map((val, idx) => (
             <div
-              key={row.label}
+              key={idx}
               style={{
-                display: 'grid',
-                gridTemplateColumns: '26.5mm 2.6mm minmax(0, 1fr)',
-                alignItems: 'baseline',
-                height: `${calibration.infoRowGapMm}mm`,
-                lineHeight: 1.2,
+                height: `${typography.infoRowGapMm}mm`,
+                lineHeight: 1.25,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                textAlign: bInfoVal.textAlign || 'left',
               }}
             >
-              <span style={{ whiteSpace: 'nowrap' }}>{row.label}</span>
-              <span style={{ textAlign: 'center', fontFamily: EN_FONT_STACK }}>:</span>
-              <span
-                style={{
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {row.value}
-              </span>
+              {val}
             </div>
           ))}
-        </div>
+        </DraggableCardBox>
       </div>
     </div>
   );
@@ -694,9 +1034,16 @@ export function ModernIdCardFront({
   heightMm,
   expiryDate,
   content,
+  typography = DEFAULT_CARD_TYPOGRAPHY,
   logoSrc,
   photoPosY = 20,
   showClassBadge = true,
+  boxesLayout = DEFAULT_CARD_BOXES_LAYOUT,
+  interactive = false,
+  selectedBoxKey = null,
+  previewZoom = 1,
+  onSelectBox,
+  onUpdateBox,
 }: {
   student: StudentCardData;
   designId: ModernCardDesignId;
@@ -704,19 +1051,50 @@ export function ModernIdCardFront({
   heightMm: number;
   expiryDate: string;
   content: StudentCardBackContent;
+  typography?: StudentCardTypographyConfig;
   logoSrc?: string;
   photoPosY?: number;
   showClassBadge?: boolean;
-}) {
+} & InteractiveCardBoxCallbacks) {
   const theme = THEME_VISUALS[designId] || THEME_VISUALS['royal-wave'];
   const khName = String(student.fullName || '').trim() || '—';
   const enName = String(student.englishName || '').trim().toUpperCase();
-  const khNamePt = computeAutoNameFontPt(khName, 12.2, 16, 8.8);
-  const enNamePt = computeAutoNameFontPt(enName, 8.4, 20, 6.4);
+
+  const bId = boxesLayout.id || DEFAULT_CARD_BOXES_LAYOUT.id;
+  const bPhoto = boxesLayout.photo || DEFAULT_CARD_BOXES_LAYOUT.photo;
+  const bKh = boxesLayout.khName || DEFAULT_CARD_BOXES_LAYOUT.khName;
+  const bEn = boxesLayout.enName || DEFAULT_CARD_BOXES_LAYOUT.enName;
+  const bClass = boxesLayout.classBadge || DEFAULT_CARD_BOXES_LAYOUT.classBadge;
+  const bInfoLbl = boxesLayout.infoLabels || DEFAULT_CARD_BOXES_LAYOUT.infoLabels;
+  const bInfoVal = boxesLayout.infoValues || DEFAULT_CARD_BOXES_LAYOUT.infoValues;
+
+  const baseKhPt = bKh.fontSizePt ?? typography.khNameFontPt * 0.85;
+  const baseEnPt = bEn.fontSizePt ?? typography.enNameFontPt * 0.88;
+  const khNamePt = computeAutoNameFontPt(
+    khName,
+    baseKhPt,
+    16,
+    Math.max(8.4, baseKhPt * 0.56)
+  );
+  const enNamePt = computeAutoNameFontPt(
+    enName,
+    baseEnPt,
+    20,
+    Math.max(6.0, baseEnPt * 0.65)
+  );
+  const idPt = bId.fontSizePt ?? typography.idFontPt * 0.86;
+  const infoLblPt = bInfoLbl.fontSizePt ?? typography.infoFontPt * 0.88;
+  const infoValPt = bInfoVal.fontSizePt ?? typography.infoFontPt * 0.88;
+  const photoW = bPhoto.widthMm ?? 20.5;
+  const photoH = bPhoto.heightMm ?? 25.5;
+  const khToEnMarginMm = Math.max(0, (typography.nameToEngGapMm - 8.0) * 0.45);
+  const infoTopMarginMm = Math.max(0.4, (typography.engToInfoGapMm - 4.5) * 0.5);
+  const infoRowGapMmInner = Math.max(0.2, (typography.infoRowGapMm - 4.6) * 0.55);
   const effectiveLogo = logoSrc || '/bsis_logo.png';
 
   return (
     <div
+      className="student-id-card-root"
       style={{
         position: 'relative',
         width: `${widthMm}mm`,
@@ -777,11 +1155,11 @@ export function ModernIdCardFront({
         <div style={{ minWidth: 0, flex: 1 }}>
           <div
             style={{
-              fontFamily: KH_FONT_STACK,
+              fontFamily: typography.infoFont,
               fontSize: '8.7pt',
-              fontWeight: 800,
+              fontWeight: 700,
               color: theme.headerTextKh,
-              lineHeight: 1.2,
+              lineHeight: 1.24,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -791,9 +1169,9 @@ export function ModernIdCardFront({
           </div>
           <div
             style={{
-              fontFamily: EN_FONT_STACK,
+              fontFamily: typography.enFont,
               fontSize: '5.5pt',
-              fontWeight: 800,
+              fontWeight: 700,
               color: theme.headerTextEn,
               lineHeight: 1.15,
               letterSpacing: '0.03em',
@@ -807,7 +1185,7 @@ export function ModernIdCardFront({
           </div>
           <div
             style={{
-              fontFamily: EN_FONT_STACK,
+              fontFamily: typography.enFont,
               fontSize: '4.6pt',
               fontWeight: 700,
               color: theme.headerTextEn,
@@ -828,163 +1206,290 @@ export function ModernIdCardFront({
           zIndex: 2,
           flex: 1,
           minHeight: 0,
-          padding: '1mm 3.6mm 1.5mm 3.6mm',
+          padding: '0.8mm 3.4mm 1.3mm 3.4mm',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
         }}
       >
         {/* ID Pill */}
-        <div
+        <DraggableCardBox
+          boxKey="id"
+          transform={bId}
+          interactive={interactive}
+          selected={selectedBoxKey === 'id'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
           style={{
-            background: theme.idBg,
-            color: theme.idText,
-            border: `0.35mm solid ${theme.idBorder}`,
-            borderRadius: '999px',
-            padding: '0.45mm 3.4mm',
-            fontFamily: EN_FONT_STACK,
-            fontSize: '7.6pt',
-            fontWeight: 800,
-            letterSpacing: '0.04em',
-            lineHeight: 1.15,
-            marginBottom: '1.6mm',
-            boxShadow: '0 0.8mm 2mm rgba(0,0,0,0.12)',
+            position: 'relative',
+            marginBottom: '1.3mm',
           }}
         >
-          ID : {String(student.studentId || '—').trim() || '—'}
-        </div>
+          <div
+            style={{
+              background: theme.idBg,
+              color: bId.color || theme.idText,
+              border: `0.35mm solid ${theme.idBorder}`,
+              borderRadius: '999px',
+              padding: '0.45mm 3.4mm',
+              fontFamily: bId.fontFamily || typography.enFont,
+              fontSize: `${idPt.toFixed(2)}pt`,
+              fontWeight: bId.fontWeight ?? 700,
+              letterSpacing: `${bId.letterSpacingPx ?? 0.3}px`,
+              lineHeight: 1.15,
+              boxShadow: '0 0.8mm 2mm rgba(0,0,0,0.12)',
+              textAlign: bId.textAlign || 'center',
+            }}
+          >
+            ID : {String(student.studentId || '—').trim() || '—'}
+          </div>
+        </DraggableCardBox>
 
         {/* Portrait Photo Frame */}
-        <div
+        <DraggableCardBox
+          boxKey="photo"
+          transform={bPhoto}
+          interactive={interactive}
+          selected={selectedBoxKey === 'photo'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
+          resizable
+          baseWidthMm={photoW}
+          baseHeightMm={photoH}
           style={{
-            width: '21.5mm',
-            height: '26.5mm',
-            borderRadius: '2.6mm',
-            border: theme.photoBorder,
-            boxShadow: theme.photoShadow,
-            overflow: 'hidden',
-            background: '#f1f5f9',
+            position: 'relative',
+            width: `${photoW}mm`,
+            height: `${photoH}mm`,
             flexShrink: 0,
           }}
         >
-          <StudentCardPortrait student={student} photoPosY={photoPosY} />
-        </div>
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              borderRadius: '2.6mm',
+              border: theme.photoBorder,
+              boxShadow: theme.photoShadow,
+              overflow: 'hidden',
+              background: '#f1f5f9',
+            }}
+          >
+            <StudentCardPortrait student={student} photoPosY={photoPosY} />
+          </div>
+        </DraggableCardBox>
 
         {/* Khmer Name */}
-        <div
+        <DraggableCardBox
+          boxKey="khName"
+          transform={bKh}
+          interactive={interactive}
+          selected={selectedBoxKey === 'khName'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
           style={{
+            position: 'relative',
             width: '100%',
-            marginTop: '1.6mm',
-            textAlign: 'center',
-            fontFamily: KH_FONT_STACK,
+            marginTop: '1.2mm',
+            textAlign: bKh.textAlign || 'center',
+            fontFamily: bKh.fontFamily || typography.khNameFont,
             fontSize: `${khNamePt.toFixed(2)}pt`,
-            fontWeight: 700,
-            color: theme.khNameColor,
-            lineHeight: 1.24,
+            fontWeight: bKh.fontWeight ?? 700,
+            color: bKh.color || theme.khNameColor,
+            lineHeight: 1.32,
+            letterSpacing: `${bKh.letterSpacingPx ?? typography.nameLetterSpacingPx}px`,
             whiteSpace: 'nowrap',
-            overflow: 'hidden',
+            overflowX: 'hidden',
+            overflowY: 'visible',
             textOverflow: 'ellipsis',
           }}
         >
           {khName}
-        </div>
+        </DraggableCardBox>
 
         {/* English Name */}
         {enName && (
-          <div
+          <DraggableCardBox
+            boxKey="enName"
+            transform={bEn}
+            interactive={interactive}
+            selected={selectedBoxKey === 'enName'}
+            previewZoom={previewZoom}
+            onSelectBox={onSelectBox}
+            onUpdateBox={onUpdateBox}
             style={{
+              position: 'relative',
               width: '100%',
-              marginTop: '0.2mm',
-              textAlign: 'center',
-              fontFamily: EN_FONT_STACK,
+              marginTop: `${khToEnMarginMm.toFixed(2)}mm`,
+              textAlign: bEn.textAlign || 'center',
+              fontFamily: bEn.fontFamily || typography.enFont,
               fontSize: `${enNamePt.toFixed(2)}pt`,
-              fontWeight: 800,
-              color: theme.enNameColor,
+              fontWeight: bEn.fontWeight ?? 700,
+              color: bEn.color || theme.enNameColor,
               lineHeight: 1.18,
-              letterSpacing: '0.02em',
+              letterSpacing: `${bEn.letterSpacingPx ?? typography.enLetterSpacingPx}px`,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
           >
             {enName}
-          </div>
+          </DraggableCardBox>
         )}
 
         {/* Optional Class / Level Badge */}
         {showClassBadge && (student.className || student.level) && (
-          <div
+          <DraggableCardBox
+            boxKey="classBadge"
+            transform={bClass}
+            interactive={interactive}
+            selected={selectedBoxKey === 'classBadge'}
+            previewZoom={previewZoom}
+            onSelectBox={onSelectBox}
+            onUpdateBox={onUpdateBox}
             style={{
-              marginTop: '0.9mm',
-              padding: '0.35mm 2.8mm',
-              borderRadius: '999px',
-              background: theme.classPillBg,
-              color: theme.classPillText,
-              border: `0.28mm solid ${theme.classPillBorder}`,
-              fontFamily: KH_FONT_STACK,
-              fontSize: '6.3pt',
-              fontWeight: 700,
-              lineHeight: 1.2,
+              position: 'relative',
+              marginTop: '0.8mm',
               maxWidth: '100%',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
             }}
           >
-            {student.className ? `ថ្នាក់៖ ${student.className}` : ''}
-            {student.className && student.level ? ' • ' : ''}
-            {student.level || ''}
-          </div>
+            <div
+              style={{
+                padding: '0.32mm 2.6mm',
+                borderRadius: '999px',
+                background: theme.classPillBg,
+                color: bClass.color || theme.classPillText,
+                border: `0.28mm solid ${theme.classPillBorder}`,
+                fontFamily: bClass.fontFamily || typography.infoFont,
+                fontSize: `${(bClass.fontSizePt ?? 6.2).toFixed(2)}pt`,
+                fontWeight: bClass.fontWeight ?? 600,
+                lineHeight: 1.24,
+                maxWidth: '100%',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                textAlign: bClass.textAlign || 'center',
+              }}
+            >
+              {student.className ? `ថ្នាក់៖ ${student.className}` : ''}
+              {student.className && student.level ? ' • ' : ''}
+              {student.level || ''}
+            </div>
+          </DraggableCardBox>
         )}
 
-        {/* Metadata Info Box */}
+        {/* Metadata Info Panel with Split Independent Labels & Student Data Boxes */}
         <div
           style={{
             width: '100%',
             marginTop: 'auto',
-            marginBottom: '0.6mm',
-            padding: '1.4mm 2.2mm',
-            borderRadius: '2.2mm',
-            background: theme.infoPanelBg,
-            border: `0.3mm solid ${theme.infoPanelBorder}`,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.7mm',
-            fontFamily: KH_FONT_STACK,
-            fontSize: '7.1pt',
-            fontWeight: 700,
+            paddingTop: `${infoTopMarginMm.toFixed(2)}mm`,
           }}
         >
-          {[
-            { label: 'ភេទ/ Gender', value: formatBilingualGender(student.gender) },
-            { label: 'វេនសិក្សា/Shift', value: formatBilingualShift(student.shift) },
-            { label: 'សុពលភាព/Expired', value: expiryDate || '—' },
-          ].map((row) => (
-            <div
-              key={row.label}
+          <div
+            style={{
+              width: '100%',
+              marginBottom: '0.5mm',
+              padding: '1.3mm 2.1mm',
+              borderRadius: '2.2mm',
+              background: theme.infoPanelBg,
+              border: `0.3mm solid ${theme.infoPanelBorder}`,
+              display: 'grid',
+              gridTemplateColumns: '26.2mm minmax(0, 1fr)',
+              columnGap: '1.2mm',
+              alignItems: 'start',
+            }}
+          >
+            {/* Box 1: ចំណងជើងព័ត៌មាន */}
+            <DraggableCardBox
+              boxKey="infoLabels"
+              transform={bInfoLbl}
+              interactive={interactive}
+              selected={selectedBoxKey === 'infoLabels'}
+              previewZoom={previewZoom}
+              onSelectBox={onSelectBox}
+              onUpdateBox={onUpdateBox}
               style={{
-                display: 'grid',
-                gridTemplateColumns: '24mm 2mm minmax(0, 1fr)',
-                alignItems: 'baseline',
-                lineHeight: 1.25,
+                position: 'relative',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: `${infoRowGapMmInner.toFixed(2)}mm`,
+                fontFamily: bInfoLbl.fontFamily || typography.infoFont,
+                fontSize: `${infoLblPt.toFixed(2)}pt`,
+                fontWeight: bInfoLbl.fontWeight ?? 500,
+                color: bInfoLbl.color || theme.infoLabelColor,
+                letterSpacing: `${bInfoLbl.letterSpacingPx ?? 0}px`,
               }}
             >
-              <span style={{ color: theme.infoLabelColor, whiteSpace: 'nowrap' }}>{row.label}</span>
-              <span style={{ color: theme.infoLabelColor, textAlign: 'center', fontFamily: EN_FONT_STACK }}>
-                :
-              </span>
-              <span
-                style={{
-                  color: theme.infoValueColor,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {row.value}
-              </span>
-            </div>
-          ))}
+              {['ភេទ/ Gender', 'វេនសិក្សា/Shift', 'សុពលភាព/Expired'].map((label) => (
+                <div
+                  key={label}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'baseline',
+                    justifyContent: 'space-between',
+                    gap: '0.6mm',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  <span
+                    style={{
+                      flex: 1,
+                      whiteSpace: 'nowrap',
+                      textAlign: bInfoLbl.textAlign || 'left',
+                    }}
+                  >
+                    {label}
+                  </span>
+                  <span style={{ flexShrink: 0 }}>:</span>
+                </div>
+              ))}
+            </DraggableCardBox>
+
+            {/* Box 2: ទិន្នន័យសិស្ស */}
+            <DraggableCardBox
+              boxKey="infoValues"
+              transform={bInfoVal}
+              interactive={interactive}
+              selected={selectedBoxKey === 'infoValues'}
+              previewZoom={previewZoom}
+              onSelectBox={onSelectBox}
+              onUpdateBox={onUpdateBox}
+              style={{
+                position: 'relative',
+                minWidth: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: `${infoRowGapMmInner.toFixed(2)}mm`,
+                fontFamily: bInfoVal.fontFamily || typography.infoFont,
+                fontSize: `${infoValPt.toFixed(2)}pt`,
+                fontWeight: bInfoVal.fontWeight ?? 500,
+                color: bInfoVal.color || theme.infoValueColor,
+                letterSpacing: `${bInfoVal.letterSpacingPx ?? 0}px`,
+              }}
+            >
+              {[
+                formatBilingualGender(student.gender),
+                formatBilingualShift(student.shift),
+                expiryDate || '—',
+              ].map((val, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    lineHeight: 1.25,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    textAlign: bInfoVal.textAlign || 'left',
+                  }}
+                >
+                  {val}
+                </div>
+              ))}
+            </DraggableCardBox>
+          </div>
         </div>
       </div>
 
@@ -1010,9 +1515,9 @@ export function ModernIdCardFront({
             display: 'flex',
             alignItems: 'center',
             gap: '1.3mm',
-            fontFamily: KH_FONT_STACK,
+            fontFamily: typography.infoFont,
             fontSize: '5.5pt',
-            fontWeight: 600,
+            fontWeight: 500,
             lineHeight: 1.2,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
@@ -1031,7 +1536,7 @@ export function ModernIdCardFront({
             display: 'flex',
             alignItems: 'center',
             gap: '1.3mm',
-            fontFamily: EN_FONT_STACK,
+            fontFamily: typography.enFont,
             fontSize: '6.3pt',
             fontWeight: 700,
             lineHeight: 1.15,
@@ -1052,22 +1557,33 @@ export function ModernIdCardBack({
   widthMm,
   heightMm,
   content,
+  typography = DEFAULT_CARD_TYPOGRAPHY,
   logoSrc,
+  boxesLayout = DEFAULT_CARD_BOXES_LAYOUT,
+  interactive = false,
+  selectedBoxKey = null,
+  previewZoom = 1,
+  onSelectBox,
+  onUpdateBox,
 }: {
   designId: ModernCardDesignId;
   widthMm: number;
   heightMm: number;
   content: StudentCardBackContent;
+  typography?: StudentCardTypographyConfig;
   logoSrc?: string;
-}) {
+} & InteractiveCardBoxCallbacks) {
   const theme = THEME_VISUALS[designId] || THEME_VISUALS['royal-wave'];
   const effectiveLogo = logoSrc || '/bsis_logo.png';
   const qrSrc = resolveCardQrImageSrc(content.qrImageUrl);
   const lines = content.curriculumLines.filter((line) => line.trim().length > 0);
-  const curriculumFontPt = lines.length >= 8 ? 5.6 : lines.length >= 7 ? 5.95 : 6.35;
+  const bCurr = boxesLayout.backCurriculum || DEFAULT_CARD_BOXES_LAYOUT.backCurriculum;
+  const curriculumFontPt =
+    bCurr.fontSizePt ?? (lines.length >= 8 ? 5.6 : lines.length >= 7 ? 5.95 : 6.35);
 
   return (
     <div
+      className="student-id-card-root"
       style={{
         position: 'relative',
         width: `${widthMm}mm`,
@@ -1169,44 +1685,56 @@ export function ModernIdCardBack({
           justifyContent: 'space-between',
         }}
       >
-        <div
-          style={{
-            background: theme.backCurriculumBg,
-            border: `0.3mm solid ${theme.backCurriculumBorder}`,
-            borderRadius: '2.2mm',
-            padding: '1.6mm 2mm',
-            textAlign: 'center',
-          }}
+        <DraggableCardBox
+          boxKey="backCurriculum"
+          transform={bCurr}
+          interactive={interactive}
+          selected={selectedBoxKey === 'backCurriculum'}
+          previewZoom={previewZoom}
+          onSelectBox={onSelectBox}
+          onUpdateBox={onUpdateBox}
+          style={{ position: 'relative', width: '100%' }}
         >
           <div
             style={{
-              fontFamily: KH_FONT_STACK,
-              fontSize: '7.8pt',
-              fontWeight: 800,
-              color: theme.backHeadingColor,
-              lineHeight: 1.25,
-              marginBottom: '0.8mm',
+              background: theme.backCurriculumBg,
+              border: `0.3mm solid ${theme.backCurriculumBorder}`,
+              borderRadius: '2.2mm',
+              padding: '1.6mm 2mm',
+              textAlign: bCurr.textAlign || 'center',
             }}
           >
-            {content.curriculumTitle}
+            <div
+              style={{
+                fontFamily: bCurr.fontFamily || typography.infoFont,
+                fontSize: '7.8pt',
+                fontWeight: 700,
+                color: theme.backHeadingColor,
+                lineHeight: 1.25,
+                marginBottom: '0.8mm',
+              }}
+            >
+              {content.curriculumTitle}
+            </div>
+            <div
+              style={{
+                fontFamily: bCurr.fontFamily || typography.infoFont,
+                fontSize: `${curriculumFontPt.toFixed(2)}pt`,
+                fontWeight: bCurr.fontWeight ?? 500,
+                color: bCurr.color || theme.backTextColor,
+                lineHeight: typography.backLineHeight,
+                letterSpacing: `${bCurr.letterSpacingPx ?? 0}px`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.35mm',
+              }}
+            >
+              {lines.map((line, idx) => (
+                <div key={idx}>{line}</div>
+              ))}
+            </div>
           </div>
-          <div
-            style={{
-              fontFamily: KH_FONT_STACK,
-              fontSize: `${curriculumFontPt}pt`,
-              fontWeight: 600,
-              color: theme.backTextColor,
-              lineHeight: 1.38,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.35mm',
-            }}
-          >
-            {lines.map((line, idx) => (
-              <div key={idx}>{line}</div>
-            ))}
-          </div>
-        </div>
+        </DraggableCardBox>
 
         {/* Partner Logos Strip */}
         {content.showPartnerLogos && (
@@ -1253,7 +1781,7 @@ export function ModernIdCardBack({
           columnGap: '2mm',
           rowGap: '0.8mm',
           alignContent: 'center',
-          fontFamily: EN_FONT_STACK,
+          fontFamily: typography.enFont,
           fontSize: '5.55pt',
           fontWeight: 600,
         }}
