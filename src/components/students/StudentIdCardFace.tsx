@@ -1094,9 +1094,9 @@ export function ModernIdCardFront({
   const idPt = bId.fontSizePt ?? typography.idFontPt * 0.9;
   const infoLblPt = bInfoLbl.fontSizePt ?? typography.infoFontPt * 0.88;
   const infoValPt = bInfoVal.fontSizePt ?? typography.infoFontPt * 0.88;
-  const photoW = bPhoto.widthMm ?? Math.round(15.6 * sw * 10) / 10;
-  const photoH = bPhoto.heightMm ?? Math.round(19.6 * sh * 10) / 10;
-  const khToEnMarginMm = Math.max(0, (typography.nameToEngGapMm - 6.6) * 0.45);
+  const photoW = bPhoto.widthMm ?? Math.round(20 * sw * 10) / 10;
+  const photoH = bPhoto.heightMm ?? Math.round(25 * sh * 10) / 10;
+  const khToEnMarginMm = Math.max(0, (typography.nameToEngGapMm - 6.4) * 0.45);
   const infoTopMarginMm = Math.max(0.3, (typography.engToInfoGapMm - 4.0) * 0.45);
   const infoRowGapMmInner = Math.max(0.18, (typography.infoRowGapMm - 3.8) * 0.5);
   const effectiveLogo = logoSrc || '/bsis_logo.png';
@@ -1128,14 +1128,14 @@ export function ModernIdCardFront({
           display: 'flex',
           alignItems: 'center',
           gap: `${(1.6 * sw).toFixed(2)}mm`,
-          height: `${(14.2 * sh).toFixed(2)}mm`,
+          height: `${(13.6 * sh).toFixed(2)}mm`,
           flexShrink: 0,
         }}
       >
         <div
           style={{
-            width: `${(9.8 * sf).toFixed(2)}mm`,
-            height: `${(9.8 * sf).toFixed(2)}mm`,
+            width: `${(9.4 * sf).toFixed(2)}mm`,
+            height: `${(9.4 * sf).toFixed(2)}mm`,
             borderRadius: '999px',
             background: '#ffffff',
             padding: `${(0.4 * sf).toFixed(2)}mm`,
@@ -1215,7 +1215,7 @@ export function ModernIdCardFront({
           zIndex: 2,
           flex: 1,
           minHeight: 0,
-          padding: `${(0.6 * sh).toFixed(2)}mm ${(2.4 * sw).toFixed(2)}mm ${(1.0 * sh).toFixed(2)}mm ${(2.4 * sw).toFixed(2)}mm`,
+          padding: `${(0.5 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm ${(0.7 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm`,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -1232,7 +1232,7 @@ export function ModernIdCardFront({
           onUpdateBox={onUpdateBox}
           style={{
             position: 'relative',
-            marginBottom: `${(1.0 * sh).toFixed(2)}mm`,
+            marginBottom: `${(0.8 * sh).toFixed(2)}mm`,
           }}
         >
           <div
@@ -1301,7 +1301,7 @@ export function ModernIdCardFront({
           style={{
             position: 'relative',
             width: '100%',
-            marginTop: `${(1.0 * sh).toFixed(2)}mm`,
+            marginTop: `${(0.8 * sh).toFixed(2)}mm`,
             textAlign: bKh.textAlign || 'center',
             fontFamily: bKh.fontFamily || typography.khNameFont,
             fontSize: `${khNamePt.toFixed(2)}pt`,
@@ -1360,7 +1360,7 @@ export function ModernIdCardFront({
             onUpdateBox={onUpdateBox}
             style={{
               position: 'relative',
-              marginTop: `${(0.6 * sh).toFixed(2)}mm`,
+              marginTop: `${(0.5 * sh).toFixed(2)}mm`,
               maxWidth: '100%',
             }}
           >
@@ -1511,7 +1511,7 @@ export function ModernIdCardFront({
           color: theme.footerText,
           borderTop: theme.footerBorderTop,
           padding: `${(1.1 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm`,
-          height: `${(9.6 * sh).toFixed(2)}mm`,
+          height: `${(9.2 * sh).toFixed(2)}mm`,
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',

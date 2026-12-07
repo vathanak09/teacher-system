@@ -54,7 +54,8 @@ import {
   PreprintOverlayCardFace,
 } from './StudentIdCardFace';
 
-const STORAGE_KEY = 'bsis_student_id_card_studio_v4';
+const STORAGE_KEY = 'bsis_student_id_card_studio_v5';
+const LEGACY_STORAGE_KEY_V4 = 'bsis_student_id_card_studio_v4';
 const LEGACY_STORAGE_KEY_V3 = 'bsis_student_id_card_studio_v3';
 const PRESETS_STORAGE_KEY = 'bsis_student_id_card_presets_v1';
 const PRESETS_FIRESTORE_DOC_ID = 'studentCardPresets';
@@ -393,7 +394,7 @@ export default function StudentIdCardPrintModal({
   const [singlePageMode, setSinglePageMode] = useState<boolean>(false);
   const [activePageIdx, setActivePageIdx] = useState<number>(0);
 
-  // Load persisted studio settings once (migrating non-dimension prefs cleanly from v3 to 56x87mm v4)
+  // Load persisted studio settings once (migrating cleanly from v4/v3 to v5 with 20x25mm photo box)
   useEffect(() => {
     if (typeof window === 'undefined' || hydratedRef.current) return;
     hydratedRef.current = true;
@@ -444,9 +445,9 @@ export default function StudentIdCardPrintModal({
         }
       };
 
-      const rawV4 = localStorage.getItem(STORAGE_KEY);
-      if (rawV4) {
-        const parsed = JSON.parse(rawV4) as Partial<PersistedCardStudioPrefs>;
+      const rawV5 = localStorage.getItem(STORAGE_KEY);
+      if (rawV5) {
+        const parsed = JSON.parse(rawV5) as Partial<PersistedCardStudioPrefs>;
         applyNonDimensionPrefs(parsed);
         if (parsed.calibration) {
           setCalibration(sanitizeCalibrationConfig(parsed.calibration));
@@ -458,10 +459,40 @@ export default function StudentIdCardPrintModal({
           setBoxesLayout(sanitizeCardBoxesLayout(parsed.boxesLayout));
         }
       } else {
-        const rawV3 = localStorage.getItem(LEGACY_STORAGE_KEY_V3);
-        if (rawV3) {
-          const parsedV3 = JSON.parse(rawV3) as Partial<PersistedCardStudioPrefs>;
-          applyNonDimensionPrefs(parsedV3);
+        const rawV4 = localStorage.getItem(LEGACY_STORAGE_KEY_V4);
+        if (rawV4) {
+          const parsedV4 = JSON.parse(rawV4) as Partial<PersistedCardStudioPrefs>;
+          applyNonDimensionPrefs(parsedV4);
+          if (parsedV4.calibration) {
+            setCalibration(
+              sanitizeCalibrationConfig({
+                ...parsedV4.calibration,
+                idTopMm: DEFAULT_CARD_CALIBRATION.idTopMm,
+                photoLeftMm: DEFAULT_CARD_CALIBRATION.photoLeftMm,
+                photoTopMm: DEFAULT_CARD_CALIBRATION.photoTopMm,
+                photoWidthMm: DEFAULT_CARD_CALIBRATION.photoWidthMm,
+                photoHeightMm: DEFAULT_CARD_CALIBRATION.photoHeightMm,
+                nameTopMm: DEFAULT_CARD_CALIBRATION.nameTopMm,
+              })
+            );
+          }
+          if (parsedV4.typography) {
+            setTypography(sanitizeTypographyConfig(parsedV4.typography));
+          }
+          if (parsedV4.boxesLayout) {
+            const migratedBoxes = sanitizeCardBoxesLayout(parsedV4.boxesLayout);
+            migratedBoxes.photo = {
+              dxMm: migratedBoxes.photo.dxMm,
+              dyMm: migratedBoxes.photo.dyMm,
+            };
+            setBoxesLayout(migratedBoxes);
+          }
+        } else {
+          const rawV3 = localStorage.getItem(LEGACY_STORAGE_KEY_V3);
+          if (rawV3) {
+            const parsedV3 = JSON.parse(rawV3) as Partial<PersistedCardStudioPrefs>;
+            applyNonDimensionPrefs(parsedV3);
+          }
         }
       }
 
@@ -2657,7 +2688,7 @@ export default function StudentIdCardPrintModal({
                           step="0.5"
                           min="6"
                           max="65"
-                          value={box.widthMm ?? (mode === 'preprint_overlay' ? calibration.photoWidthMm : 15.6)}
+                          value={box.widthMm ?? (mode === 'preprint_overlay' ? calibration.photoWidthMm : 20)}
                           onChange={(e) => handleUpdateBox(selectedBoxKey, { widthMm: Number(e.target.value) })}
                           style={{ ...ctrlInputStyle, width: '56px', padding: '0.2rem 0.35rem', fontSize: '0.7rem' }}
                         />
@@ -2667,7 +2698,7 @@ export default function StudentIdCardPrintModal({
                           step="0.5"
                           min="6"
                           max="65"
-                          value={box.heightMm ?? (mode === 'preprint_overlay' ? calibration.photoHeightMm : 19.6)}
+                          value={box.heightMm ?? (mode === 'preprint_overlay' ? calibration.photoHeightMm : 25)}
                           onChange={(e) => handleUpdateBox(selectedBoxKey, { heightMm: Number(e.target.value) })}
                           style={{ ...ctrlInputStyle, width: '56px', padding: '0.2rem 0.35rem', fontSize: '0.7rem' }}
                         />
