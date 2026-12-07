@@ -1371,3 +1371,86 @@ export async function exportTrackingExcel(params: {
 
   XLSX.writeFile(wb, `តាមដានការងារគ្រូ_${monthKey}.xlsx`);
 }
+
+const KHMER_TO_ARABIC_DIGITS: Record<string, string> = {
+  '០': '0',
+  '១': '1',
+  '២': '2',
+  '៣': '3',
+  '៤': '4',
+  '៥': '5',
+  '៦': '6',
+  '៧': '7',
+  '៨': '8',
+  '៩': '9',
+};
+
+export function normalizeKhmerDigits(raw: string): string {
+  return String(raw || '').replace(/[០-៩]/g, (ch) => KHMER_TO_ARABIC_DIGITS[ch] ?? ch);
+}
+
+export function getCurrentCalendarMonthKey(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function parseWeekLabelDayRange(label?: string | null): { start: number; end: number } | null {
+  const normalized = normalizeKhmerDigits(String(label || '')).trim();
+  if (!normalized) return null;
+  const match = normalized.match(
+    /(\d{1,2})(?:\s*\/\s*\d{1,2})?\s*(?:-|–|—|~|ដល់|to)\s*(\d{1,2})(?:\s*\/\s*\d{1,2})?/i
+  );
+  if (!match) return null;
+  const start = Number(match[1]);
+  let end = Number(match[2]);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (start < 1 || start > 31 || end < 1 || end > 31) return null;
+  if (end < start) {
+    end = 31;
+  }
+  return { start, end };
+}
+
+/**
+ * Resolves which WeekKey (`w1`..`w5`) corresponds to today within `monthKey`.
+ * Uses Admin custom `weekLabels` day ranges first, falling back to Monday-based school weeks.
+ */
+export function resolveCurrentWeekForMonth(
+  monthKey: string,
+  hasWeek5: boolean,
+  weekLabels?: Partial<Record<WeekKey, string>> | null,
+  now: Date = new Date()
+): WeekKey {
+  if (monthKey !== getCurrentCalendarMonthKey(now)) {
+    return 'w1';
+  }
+
+  const parsedYm = String(monthKey || '').trim().match(/^(\d{4})-(\d{1,2})$/);
+  const year = parsedYm ? Number(parsedYm[1]) : now.getFullYear();
+  const month = parsedYm ? Number(parsedYm[2]) : now.getMonth() + 1;
+  const todayDay = now.getDate();
+  const activeKeys: WeekKey[] = hasWeek5 ? ['w1', 'w2', 'w3', 'w4', 'w5'] : ['w1', 'w2', 'w3', 'w4'];
+
+  if (weekLabels) {
+    for (const wk of activeKeys) {
+      const range = parseWeekLabelDayRange(weekLabels[wk]);
+      if (range && todayDay >= range.start && todayDay <= range.end) {
+        return wk;
+      }
+    }
+  }
+
+  const firstDow = new Date(year, month - 1, 1).getDay(); // 0=Sun..6=Sat
+  let rawWeek = 1;
+  if (firstDow >= 1 && firstDow <= 5) {
+    rawWeek = Math.floor((todayDay + (firstDow - 1) - 1) / 7) + 1;
+  } else if (firstDow === 6) {
+    rawWeek = Math.floor(Math.max(0, todayDay - 3) / 7) + 1;
+  } else {
+    rawWeek = Math.floor(Math.max(0, todayDay - 2) / 7) + 1;
+  }
+
+  const clamped = Math.max(1, Math.min(rawWeek, hasWeek5 ? 5 : 4));
+  return `w${clamped}` as WeekKey;
+}

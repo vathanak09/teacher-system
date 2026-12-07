@@ -716,11 +716,14 @@ export default function TeacherDashboardView({
         </Link>
       </div>
 
-      {/* Per-Class Teaching Records & Class Tasks (Latest 3 per class + Direct Add) */}
+      {/* Per-Class Teaching Records & Checkbox To-Do List */}
       <TeacherClassActivitySection
         classes={classes}
         teachingRecords={teachingRecords}
         tasks={tasks}
+        teacherId={teacher?.id && teacher.id !== 'me' ? teacher.id : ''}
+        teacherName={displayName}
+        teacherMatchIds={[teacher?.id, teacher?.linkedUserId].filter(Boolean) as string[]}
       />
 
       {/* Interactive Weekly Self-Tracking (Topic, Homework, Video & Special Task / Class) */}

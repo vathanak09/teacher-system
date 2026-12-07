@@ -33,12 +33,14 @@ import {
   exportTrackingExcel,
   formatIsoDateKh,
   formatMinutesLabel,
+  getCurrentCalendarMonthKey,
   hasAnyExamScheduleDate,
   hasExamConfigActive,
   isColumnHiddenForTab,
   isCustomColActiveInWeek,
   isExamWeek,
   normalizeEntry,
+  resolveCurrentWeekForMonth,
   sanitizeCustomColumns,
   sanitizeCustomValues,
   sanitizeHiddenColumnsByTab,
@@ -91,6 +93,10 @@ export default function TeacherTrackingPage() {
 
   // Month & Year state
   const now = useMemo(() => new Date(), []);
+  const initialMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const initialHasWeek5 = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() > 28;
+  const initialCurrentWeek = resolveCurrentWeekForMonth(initialMonthKey, initialHasWeek5, null, now);
+
   const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
   const [selectedMonthNum, setSelectedMonthNum] = useState<number>(now.getMonth() + 1);
   const daysInSelectedMonth = useMemo(
@@ -139,8 +145,9 @@ export default function TeacherTrackingPage() {
   const monthHasColConfigRef = useRef(false);
 
   // Navigation Tabs, Screenshot Modal & Exam Notice Letter Modal
-  const [activeTab, setActiveTab] = useState<ViewTab>('w1');
-  const [screenshotScope, setScreenshotScope] = useState<ScreenshotScope>('w1');
+  const [activeTab, setActiveTab] = useState<ViewTab>(initialCurrentWeek);
+  const [screenshotScope, setScreenshotScope] = useState<ScreenshotScope>(initialCurrentWeek);
+  const userPickedTabRef = useRef(false);
   const [screenshotLightCard, setScreenshotLightCard] = useState(true);
   const [screenshotShowDetails, setScreenshotShowDetails] = useState(true);
   const [isFullscreenShot, setIsFullscreenShot] = useState(false);
@@ -270,6 +277,12 @@ export default function TeacherTrackingPage() {
   useEffect(() => {
     if (role !== 'admin') return;
     setIsLoadingDoc(true);
+    userPickedTabRef.current = false;
+    const monthDefaultWeek = resolveCurrentWeekForMonth(monthKey, defaultHasWeek5, null);
+    setActiveTab((prev) =>
+      prev === 'monthly' || prev === 'screenshot' ? prev : monthDefaultWeek
+    );
+    setScreenshotScope((prev) => (prev === 'monthly' ? prev : monthDefaultWeek));
 
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -338,6 +351,13 @@ export default function TeacherTrackingPage() {
           hasColumnConfig: docHasConfig,
           records: nextRecords,
         };
+        if (!userPickedTabRef.current) {
+          const resolvedWeek = resolveCurrentWeekForMonth(monthKey, nextW5, nextLabels);
+          setActiveTab((prev) =>
+            prev === 'monthly' || prev === 'screenshot' ? prev : resolvedWeek
+          );
+          setScreenshotScope((prev) => (prev === 'monthly' ? prev : resolvedWeek));
+        }
       } else {
         monthHasColConfigRef.current = false;
         setHasColumnConfig(false);
@@ -359,6 +379,13 @@ export default function TeacherTrackingPage() {
           hasColumnConfig: false,
           records: {},
         };
+        if (!userPickedTabRef.current) {
+          const resolvedWeek = resolveCurrentWeekForMonth(monthKey, defaultHasWeek5, null);
+          setActiveTab((prev) =>
+            prev === 'monthly' || prev === 'screenshot' ? prev : resolvedWeek
+          );
+          setScreenshotScope((prev) => (prev === 'monthly' ? prev : resolvedWeek));
+        }
       }
       setIsLoadingDoc(false);
     });
@@ -607,10 +634,40 @@ export default function TeacherTrackingPage() {
   const handleToggleWeek5 = (checked: boolean, switchToW5 = false) => {
     setEnableWeek5(checked);
     if (checked && switchToW5) {
+      userPickedTabRef.current = true;
       setActiveTab('w5');
       setScreenshotScope('w5');
     }
     scheduleSavePatch({ enableWeek5: checked }, true);
+  };
+
+  const handleSelectManualTab = (nextTab: ViewTab) => {
+    userPickedTabRef.current = true;
+    setActiveTab(nextTab);
+    if (nextTab !== 'screenshot') {
+      setScreenshotScope(nextTab);
+    }
+  };
+
+  const realCurrentMonthKey = getCurrentCalendarMonthKey();
+  const currentCalendarWeekKey: WeekKey | null = useMemo(() => {
+    if (monthKey !== realCurrentMonthKey) return null;
+    return resolveCurrentWeekForMonth(monthKey, enableWeek5, weekLabels);
+  }, [monthKey, realCurrentMonthKey, enableWeek5, weekLabels]);
+
+  const handleJumpToCurrentWeek = () => {
+    const todayNow = new Date();
+    const y = todayNow.getFullYear();
+    const m = todayNow.getMonth() + 1;
+    userPickedTabRef.current = false;
+    if (selectedYear !== y || selectedMonthNum !== m) {
+      setSelectedYear(y);
+      setSelectedMonthNum(m);
+    } else {
+      const targetWk = resolveCurrentWeekForMonth(monthKey, enableWeek5, weekLabels, todayNow);
+      setActiveTab(targetWk);
+      setScreenshotScope(targetWk);
+    }
   };
 
   const handleWeekLabelChange = (week: WeekKey, labelText: string) => {
@@ -1713,14 +1770,12 @@ export default function TeacherTrackingPage() {
       >
         {activeWeeks.map((w) => {
           const isSelected = activeTab === w.key;
+          const isThisWeek = w.key === currentCalendarWeekKey;
           return (
             <button
               key={w.key}
               type="button"
-              onClick={() => {
-                setActiveTab(w.key);
-                setScreenshotScope(w.key);
-              }}
+              onClick={() => handleSelectManualTab(w.key)}
               style={{
                 padding: '0.52rem 0.95rem',
                 borderRadius: '9px',
@@ -1731,10 +1786,29 @@ export default function TeacherTrackingPage() {
                 fontSize: '0.84rem',
                 cursor: 'pointer',
                 transition: 'all 0.15s ease',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
               }}
             >
-              {w.label}
-              {isExamWeek(w.key) ? ' (ប្រឡង)' : ''}
+              <span>
+                {w.label}
+                {isExamWeek(w.key) ? ' (ប្រឡង)' : ''}
+              </span>
+              {isThisWeek && (
+                <span
+                  style={{
+                    fontSize: '0.66rem',
+                    fontWeight: 800,
+                    padding: '0.08rem 0.42rem',
+                    borderRadius: '999px',
+                    background: isSelected ? 'rgba(255, 255, 255, 0.24)' : 'rgba(13, 148, 136, 0.14)',
+                    color: isSelected ? '#ffffff' : '#0d9488',
+                  }}
+                >
+                  សប្តាហ៍នេះ
+                </span>
+              )}
             </button>
           );
         })}
@@ -1763,10 +1837,7 @@ export default function TeacherTrackingPage() {
 
         <button
           type="button"
-          onClick={() => {
-            setActiveTab('monthly');
-            setScreenshotScope('monthly');
-          }}
+          onClick={() => handleSelectManualTab('monthly')}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -1787,7 +1858,7 @@ export default function TeacherTrackingPage() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('screenshot')}
+          onClick={() => handleSelectManualTab('screenshot')}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -1805,6 +1876,31 @@ export default function TeacherTrackingPage() {
           <AppIcon name="camera" size={15} />
           <span>ផ្ទាំងមើលគ្រូទាំងអស់ (Screenshot)</span>
         </button>
+
+        {(monthKey !== realCurrentMonthKey || activeTab !== currentCalendarWeekKey) && (
+          <button
+            type="button"
+            onClick={handleJumpToCurrentWeek}
+            style={{
+              marginLeft: 'auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.32rem',
+              padding: '0.42rem 0.78rem',
+              borderRadius: '9px',
+              border: '1px solid rgba(16, 185, 129, 0.38)',
+              background: 'rgba(16, 185, 129, 0.12)',
+              color: '#059669',
+              fontWeight: 800,
+              fontSize: '0.78rem',
+              cursor: 'pointer',
+            }}
+            title="លោតមកកាន់សប្តាហ៍បច្ចុប្បន្ននៃខែនេះ"
+          >
+            <AppIcon name="calendar" size={14} />
+            <span>សប្តាហ៍បច្ចុប្បន្ន</span>
+          </button>
+        )}
       </div>
 
       {/* TAB CONTENT 1: WEEKLY FAST-ENTRY TABLE */}
@@ -1829,8 +1925,7 @@ export default function TeacherTrackingPage() {
                 onClick={() => {
                   const prevW = activeWeeks[currentWeekIdx - 1];
                   if (prevW) {
-                    setActiveTab(prevW.key);
-                    setScreenshotScope(prevW.key);
+                    handleSelectManualTab(prevW.key);
                   }
                 }}
                 style={{
@@ -1869,8 +1964,7 @@ export default function TeacherTrackingPage() {
                 onClick={() => {
                   const nextW = activeWeeks[currentWeekIdx + 1];
                   if (nextW) {
-                    setActiveTab(nextW.key);
-                    setScreenshotScope(nextW.key);
+                    handleSelectManualTab(nextW.key);
                   }
                 }}
                 style={{
@@ -2004,10 +2098,7 @@ export default function TeacherTrackingPage() {
               {!currentWeekHasExam && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveTab('w4');
-                    setScreenshotScope('w4');
-                  }}
+                  onClick={() => handleSelectManualTab('w4')}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -2993,7 +3084,7 @@ export default function TeacherTrackingPage() {
                             <button
                               key={w.key}
                               type="button"
-                              onClick={() => setActiveTab(w.key)}
+                              onClick={() => handleSelectManualTab(w.key)}
                               title={`ចូលមើល ${w.label}`}
                               style={{
                                 width: '27px',

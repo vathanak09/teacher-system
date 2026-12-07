@@ -17,9 +17,11 @@ import {
   applyDropdownStatusChange,
   applyStatusCountChange,
   countExamStages,
+  getCurrentCalendarMonthKey,
   hasExamConfigActive,
   isExamWeek,
   normalizeEntry,
+  resolveCurrentWeekForMonth,
 } from '@/components/teacher-tracking/trackingModel';
 import { updateTeacherTrackingWeekEntry } from '@/services/db';
 
@@ -32,20 +34,6 @@ interface TeacherWeeklyTrackingCardProps {
 }
 
 type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
-
-const getCurrentCalendarMonth = (): string => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
-};
-
-const getDefaultWeekForMonth = (monthKey: string, hasWeek5: boolean): WeekKey => {
-  if (monthKey !== getCurrentCalendarMonth()) return 'w1';
-  const day = new Date().getDate();
-  const weekNum = Math.min(Math.floor((day - 1) / 7) + 1, hasWeek5 ? 5 : 4);
-  return `w${weekNum}` as WeekKey;
-};
 
 /** Extracts only Teacher-owned fields so Admin-owned attendance/exam fields in RTDB are untouched. */
 const extractTeacherEditableFields = (entry: TeacherWeekEntry): Record<string, unknown> => ({
@@ -105,8 +93,9 @@ export default function TeacherWeeklyTrackingCard({
     [enableWeek5]
   );
 
+  const hasManualWeekSelectionRef = useRef(false);
   const [selectedWeek, setSelectedWeek] = useState<WeekKey>(() =>
-    getDefaultWeekForMonth(trackingMonth, enableWeek5)
+    resolveCurrentWeekForMonth(trackingMonth, enableWeek5, trackingDoc?.weekLabels)
   );
 
   const serverEntry = useMemo(
@@ -180,10 +169,18 @@ export default function TeacherWeeklyTrackingCard({
   useEffect(() => {
     flushPendingSave();
     isDirtyRef.current = false;
-    setSelectedWeek(getDefaultWeekForMonth(trackingMonth, enableWeek5));
+    hasManualWeekSelectionRef.current = false;
+    setSelectedWeek(resolveCurrentWeekForMonth(trackingMonth, enableWeek5, trackingDoc?.weekLabels));
     setSaveStatus('idle');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackingMonth, teacherId]);
+
+  // Sync automatically to current calendar/label week when trackingDoc updates asynchronously
+  useEffect(() => {
+    if (hasManualWeekSelectionRef.current || isDirtyRef.current) return;
+    const autoWeek = resolveCurrentWeekForMonth(trackingMonth, enableWeek5, trackingDoc?.weekLabels);
+    setSelectedWeek((prev) => (prev === autoWeek ? prev : autoWeek));
+  }, [trackingMonth, enableWeek5, trackingDoc?.weekLabels]);
 
   // Keep selectedWeek valid if Week 5 gets toggled off
   useEffect(() => {
@@ -224,6 +221,7 @@ export default function TeacherWeeklyTrackingCard({
 
   const handleSelectWeek = (nextWeek: WeekKey) => {
     if (nextWeek === selectedWeek) return;
+    hasManualWeekSelectionRef.current = true;
     flushPendingSave();
     isDirtyRef.current = false;
     const nextServerEntry = normalizeEntry(trackingDoc?.records?.[teacherId]?.[nextWeek]);
@@ -329,6 +327,10 @@ export default function TeacherWeeklyTrackingCard({
   const weekLabels = trackingDoc?.weekLabels || {};
   const examSchedules = trackingDoc?.examSchedules || {};
   const currentWeekMeta = activeWeeks.find((w) => w.key === selectedWeek) || activeWeeks[0];
+  const currentCalendarWeekKey: WeekKey | null =
+    trackingMonth === getCurrentCalendarMonthKey()
+      ? resolveCurrentWeekForMonth(trackingMonth, enableWeek5, trackingDoc?.weekLabels)
+      : null;
 
   return (
     <div
@@ -575,6 +577,7 @@ export default function TeacherWeeklyTrackingCard({
           const customLabel = weekLabels[wkMeta.key]?.trim();
           const hasExam =
             isExamWeek(wkMeta.key) || hasExamConfigActive(examSchedules[wkMeta.key]);
+          const isThisWeek = wkMeta.key === currentCalendarWeekKey;
 
           return (
             <button
@@ -611,7 +614,23 @@ export default function TeacherWeeklyTrackingCard({
                   gap: '0.3rem',
                 }}
               >
-                <span>{wkMeta.label}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                  <span>{wkMeta.label}</span>
+                  {isThisWeek && (
+                    <span
+                      style={{
+                        fontSize: '0.64rem',
+                        fontWeight: 800,
+                        padding: '0.06rem 0.36rem',
+                        borderRadius: '999px',
+                        background: 'rgba(16, 185, 129, 0.16)',
+                        color: '#10b981',
+                      }}
+                    >
+                      សប្តាហ៍នេះ
+                    </span>
+                  )}
+                </span>
                 <span
                   style={{
                     width: '8px',

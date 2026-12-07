@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { CLASS_COLORS, CLASS_ICONS } from '@/constants/classAppearance';
@@ -10,15 +10,12 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
-import { postService, taskService, teachingRecordService } from '@/services/db';
+import ClassTodoListPanel, { ClassTodoListPanelHandle } from '@/components/classes/ClassTodoListPanel';
+import { teachingRecordService } from '@/services/db';
 import { EnrichedClassSummary } from './dashboardMetrics';
 import {
-  EnrichedClassTask,
   EnrichedTeachingRecord,
-  buildClassTaskPayload,
   buildTeachingRecordPayload,
-  formatTaskExternalHref,
-  getLatestClassTasks,
   getLatestClassTeachingRecords,
   getLatestPageForBook,
   getLocalDateYMD,
@@ -29,6 +26,9 @@ interface TeacherClassActivitySectionProps {
   classes: EnrichedClassSummary[];
   teachingRecords: any[];
   tasks: any[];
+  teacherId?: string;
+  teacherName?: string;
+  teacherMatchIds?: string[];
 }
 
 const MODAL_BACKDROP_STYLE: React.CSSProperties = {
@@ -261,254 +261,43 @@ function RecordItemRow({
   );
 }
 
-function TaskItemRow({
-  task,
-  isToggling,
-  onToggleDone,
-  onEdit,
-  onDelete,
-}: {
-  task: EnrichedClassTask;
-  isToggling: boolean;
-  onToggleDone: (task: EnrichedClassTask) => void;
-  onEdit: (task: EnrichedClassTask) => void;
-  onDelete: (task: EnrichedClassTask) => void;
-}) {
-  const sourceHref = formatTaskExternalHref(task.sourceType, task.sourceValue);
-  const formattedDue = task.durationValue
-    ? task.durationType === 'date'
-      ? formatDateToDMY(task.durationValue)
-      : `${task.durationValue} ថ្ងៃ`
-    : '';
-
-  return (
-    <div
-      style={{
-        padding: '0.75rem 0.85rem',
-        borderRadius: '11px',
-        background: 'var(--main-bg)',
-        border: task.isDone
-          ? '1px solid rgba(16, 185, 129, 0.3)'
-          : '1px solid var(--border-color)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.45rem',
-      }}
-    >
-      {/* Top row: Completion checkbox button + Title + Edit/Delete */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', flex: 1, minWidth: 0 }}>
-          <button
-            type="button"
-            disabled={isToggling}
-            onClick={() => onToggleDone(task)}
-            title={task.isDone ? 'សម្គាល់ថាមិនទាន់រួច' : 'សម្គាល់ថាបានបញ្ចប់ 100%'}
-            style={{
-              marginTop: '0.1rem',
-              width: '20px',
-              height: '20px',
-              borderRadius: '6px',
-              border: task.isDone ? '1px solid #10b981' : '1.5px solid var(--text-secondary)',
-              background: task.isDone ? '#10b981' : 'transparent',
-              color: '#ffffff',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: isToggling ? 'wait' : 'pointer',
-              flexShrink: 0,
-              opacity: isToggling ? 0.6 : 1,
-            }}
-          >
-            {task.isDone ? <AppIcon name="check" size={12} strokeWidth={2.5} /> : null}
-          </button>
-
-          <strong
-            style={{
-              fontSize: '0.86rem',
-              fontWeight: 800,
-              color: task.isDone ? 'var(--text-secondary)' : 'var(--text-primary)',
-              textDecoration: task.isDone ? 'line-through' : 'none',
-              lineHeight: 1.4,
-              wordBreak: 'break-word',
-            }}
-          >
-            {task.title || 'កិច្ចការគ្មានចំណងជើង'}
-          </strong>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={() => onEdit(task)}
-            title="កែប្រែកិច្ចការ"
-            style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '7px',
-              border: '1px solid rgba(59, 130, 246, 0.25)',
-              background: 'rgba(59, 130, 246, 0.08)',
-              color: '#2563eb',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
-          >
-            <AppIcon name="edit" size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onDelete(task)}
-            title="លុបកិច្ចការ"
-            style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '7px',
-              border: '1px solid rgba(239, 68, 68, 0.22)',
-              background: 'rgba(239, 68, 68, 0.08)',
-              color: '#dc2626',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
-          >
-            <AppIcon name="trash" size={13} />
-          </button>
-        </div>
-      </div>
-
-      {/* Detail description */}
-      {task.detail && (
-        <div
-          style={{
-            fontSize: '0.8rem',
-            lineHeight: 1.5,
-            color: 'var(--text-secondary)',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            paddingLeft: '1.75rem',
-          }}
-        >
-          {task.detail}
-        </div>
-      )}
-
-      {/* Meta chips: Due date + Source link */}
-      {(formattedDue || sourceHref) && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            flexWrap: 'wrap',
-            paddingLeft: '1.75rem',
-            fontSize: '0.73rem',
-          }}
-        >
-          {formattedDue && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-                padding: '0.14rem 0.45rem',
-                borderRadius: '6px',
-                background: 'var(--bg-secondary)',
-                color: 'var(--text-secondary)',
-                fontWeight: 600,
-              }}
-            >
-              <AppIcon name="clock" size={12} />
-              <span>{formattedDue}</span>
-            </span>
-          )}
-
-          {sourceHref && (
-            <a
-              href={sourceHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-                padding: '0.14rem 0.48rem',
-                borderRadius: '6px',
-                background: 'rgba(13, 148, 136, 0.1)',
-                color: '#0d9488',
-                fontWeight: 700,
-                textDecoration: 'none',
-                maxWidth: '210px',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-              title={task.sourceValue}
-            >
-              <AppIcon name="external-link" size={11} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {task.sourceType === 'post' ? `Post: ${task.sourceValue}` : task.sourceValue}
-              </span>
-            </a>
-          )}
-        </div>
-      )}
-
-      {/* Progress bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-          paddingLeft: '1.75rem',
-          marginTop: '0.08rem',
-        }}
-      >
-        <div
-          style={{
-            flex: 1,
-            height: '6px',
-            borderRadius: '999px',
-            background: 'var(--border-color)',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              width: `${task.progress}%`,
-              height: '100%',
-              borderRadius: '999px',
-              background: task.isDone ? '#10b981' : '#0d9488',
-              transition: 'width 0.25s ease',
-            }}
-          />
-        </div>
-        <span
-          style={{
-            fontSize: '0.72rem',
-            fontWeight: 800,
-            color: task.isDone ? '#059669' : '#0d9488',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {task.isDone ? 'ជោគជ័យ' : `${task.progress}%`}
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export default function TeacherClassActivitySection({
   classes,
   teachingRecords,
   tasks,
+  teacherId = '',
+  teacherName = '',
+  teacherMatchIds = [],
 }: TeacherClassActivitySectionProps) {
   const confirmDialog = useConfirm();
+  const todoPanelRefs = useRef<Record<string, ClassTodoListPanelHandle | null>>({});
+
+  const [fallbackIdentity, setFallbackIdentity] = useState({ uid: '', profileId: '', name: '' });
+  useEffect(() => {
+    try {
+      setFallbackIdentity({
+        uid: localStorage.getItem('userId') || '',
+        profileId: localStorage.getItem('teacherProfileId') || '',
+        name: localStorage.getItem('userName') || '',
+      });
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const resolvedTeacherId = teacherId || fallbackIdentity.profileId || fallbackIdentity.uid || '';
+  const resolvedTeacherName = teacherName || fallbackIdentity.name || 'គ្រូបង្រៀន';
+  const resolvedMatchIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [...teacherMatchIds, teacherId, fallbackIdentity.profileId, fallbackIdentity.uid].filter(Boolean)
+        )
+      ),
+    [teacherMatchIds, teacherId, fallbackIdentity.profileId, fallbackIdentity.uid]
+  );
 
   const [expandedRecords, setExpandedRecords] = useState<Record<string, boolean>>({});
-  const [expandedTasks, setExpandedTasks] = useState<Record<string, boolean>>({});
-  const [togglingTaskIds, setTogglingTaskIds] = useState<Record<string, boolean>>({});
 
   // Teaching Record Modal state
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
@@ -522,70 +311,23 @@ export default function TeacherClassActivitySection({
   const [recordError, setRecordError] = useState('');
   const [isSavingRecord, setIsSavingRecord] = useState(false);
 
-  // Class Task Modal state
-  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
-  const [taskEditId, setTaskEditId] = useState<string | null>(null);
-  const [taskClassId, setTaskClassId] = useState('');
-  const [taskTitleField, setTaskTitleField] = useState('');
-  const [taskSourceTypeField, setTaskSourceTypeField] = useState<'post' | 'link'>('post');
-  const [taskSourceValueField, setTaskSourceValueField] = useState('');
-  const [taskDetailField, setTaskDetailField] = useState('');
-  const [taskDurationTypeField, setTaskDurationTypeField] = useState<'date' | 'days'>('date');
-  const [taskDurationValueField, setTaskDurationValueField] = useState('');
-  const [taskProgressField, setTaskProgressField] = useState<number>(0);
-  const [taskSuccessField, setTaskSuccessField] = useState<boolean>(false);
-  const [taskError, setTaskError] = useState('');
-  const [isSavingTask, setIsSavingTask] = useState(false);
-  const [isPostDropdownOpen, setIsPostDropdownOpen] = useState(false);
-
-  // Lazy-loaded posts for task reference autocomplete
-  const [posts, setPosts] = useState<any[]>([]);
-  const [postsLoaded, setPostsLoaded] = useState(false);
-
-  useEffect(() => {
-    if (!isTaskModalOpen || postsLoaded) return;
-    let active = true;
-    postService
-      .getAll()
-      .then((rows) => {
-        if (!active) return;
-        setPosts(Array.isArray(rows) ? rows : []);
-        setPostsLoaded(true);
-      })
-      .catch(() => {
-        if (active) setPostsLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [isTaskModalOpen, postsLoaded]);
-
   const closeRecordModal = useCallback(() => {
     setIsRecordModalOpen(false);
     setRecordError('');
   }, []);
 
-  const closeTaskModal = useCallback(() => {
-    setIsTaskModalOpen(false);
-    setIsPostDropdownOpen(false);
-    setTaskError('');
-  }, []);
-
   useBackClose(isRecordModalOpen, closeRecordModal, 'dashboard-teaching-record-modal');
-  useBackClose(isTaskModalOpen, closeTaskModal, 'dashboard-class-task-modal');
 
-  // Precompute per-class slices (latest 3 + total counts)
+  // Precompute per-class teaching records slices (latest 3 + total counts)
   const classActivityList = useMemo(() => {
     return classes.map((ec) => {
       const recordSlice = getLatestClassTeachingRecords(ec.cls, teachingRecords, 3);
-      const taskSlice = getLatestClassTasks(ec.cls.id, tasks, 3);
       return {
         ec,
         recordSlice,
-        taskSlice,
       };
     });
-  }, [classes, teachingRecords, tasks]);
+  }, [classes, teachingRecords]);
 
   const classDropdownOptions = useMemo(
     () =>
@@ -713,128 +455,6 @@ export default function TeacherClassActivitySection({
     }
   };
 
-  const openAddTaskModal = (targetClassId: string) => {
-    setTaskEditId(null);
-    setTaskClassId(targetClassId);
-    setTaskTitleField('');
-    setTaskSourceTypeField('post');
-    setTaskSourceValueField('');
-    setTaskDetailField('');
-    setTaskDurationTypeField('date');
-    setTaskDurationValueField(getLocalDateYMD());
-    setTaskProgressField(0);
-    setTaskSuccessField(false);
-    setTaskError('');
-    setIsPostDropdownOpen(false);
-    setIsTaskModalOpen(true);
-  };
-
-  const openEditTaskModal = (task: EnrichedClassTask) => {
-    setTaskEditId(task.id);
-    setTaskClassId(task.classId);
-    setTaskTitleField(task.title || '');
-    setTaskSourceTypeField(task.sourceType);
-    setTaskSourceValueField(task.sourceValue || '');
-    setTaskDetailField(task.detail || '');
-    setTaskDurationTypeField(task.durationType === 'days' ? 'days' : 'date');
-    setTaskDurationValueField(task.durationValue || getLocalDateYMD());
-    setTaskProgressField(task.progress);
-    setTaskSuccessField(task.success);
-    setTaskError('');
-    setIsPostDropdownOpen(false);
-    setIsTaskModalOpen(true);
-  };
-
-  const handleSaveTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!taskClassId) {
-      setTaskError('សូមជ្រើសរើសថ្នាក់រៀន!');
-      return;
-    }
-    if (!taskTitleField.trim()) {
-      setTaskError('សូមបញ្ចូលចំណងជើងកិច្ចការ!');
-      return;
-    }
-    if (!taskDurationValueField.trim()) {
-      setTaskError('សូមបញ្ចូលកាលបរិច្ឆេទអនុវត្ត!');
-      return;
-    }
-
-    setTaskError('');
-    setIsSavingTask(true);
-    try {
-      const payload = buildClassTaskPayload({
-        classId: taskClassId,
-        title: taskTitleField,
-        sourceType: taskSourceTypeField,
-        sourceValue: taskSourceValueField,
-        detail: taskDetailField,
-        durationType: taskDurationTypeField,
-        durationValue: taskDurationValueField,
-        progress: taskProgressField,
-        success: taskSuccessField,
-        isEdit: Boolean(taskEditId),
-      });
-
-      if (taskEditId) {
-        await taskService.update(taskEditId, payload);
-      } else {
-        await taskService.add(payload);
-      }
-      closeTaskModal();
-    } catch (err) {
-      console.error('Error saving task:', err);
-      setTaskError('មិនអាចរក្សាទុកកិច្ចការបានទេ — សូមព្យាយាមម្តងទៀត!');
-    } finally {
-      setIsSavingTask(false);
-    }
-  };
-
-  const handleToggleTaskDone = async (task: EnrichedClassTask) => {
-    if (!task.id) return;
-    setTogglingTaskIds((prev) => ({ ...prev, [task.id]: true }));
-    try {
-      const nextDone = !task.isDone;
-      const rawPrevProgress = Number(task.raw?.progress || 0);
-      await taskService.update(task.id, {
-        success: nextDone,
-        progress: nextDone ? 100 : rawPrevProgress >= 100 ? 0 : rawPrevProgress,
-      });
-    } catch (err) {
-      console.error('Error toggling task completion:', err);
-    } finally {
-      setTogglingTaskIds((prev) => ({ ...prev, [task.id]: false }));
-    }
-  };
-
-  const handleDeleteTask = async (task: EnrichedClassTask) => {
-    const ok = await confirmDialog({
-      title: 'លុបកិច្ចការក្នុងថ្នាក់',
-      message: 'តើអ្នកចង់លុបកិច្ចការនេះទេ?',
-      confirmText: 'លុប',
-      cancelText: 'បោះបង់',
-      variant: 'danger',
-    });
-    if (!ok) return;
-    try {
-      await taskService.delete(task.id);
-    } catch (err) {
-      console.error('Error deleting task:', err);
-    }
-  };
-
-  const filteredPosts = useMemo(() => {
-    const q = taskSourceValueField.trim().toLowerCase();
-    return posts
-      .filter(
-        (p) =>
-          !q ||
-          String(p?.postCode || '').toLowerCase().includes(q) ||
-          String(p?.title || '').toLowerCase().includes(q)
-      )
-      .slice(0, 15);
-  }, [posts, taskSourceValueField]);
-
   const firstClassId = classes[0]?.cls?.id || '';
 
   return (
@@ -860,11 +480,11 @@ export default function TeacherClassActivitySection({
                 color: 'var(--text-primary)',
               }}
             >
-              កំណត់ត្រាបង្រៀន & កិច្ចការតាមថ្នាក់ ({classes.length} ថ្នាក់)
+              កំណត់ត្រាបង្រៀន & To-Do List តាមថ្នាក់ ({classes.length} ថ្នាក់)
             </h2>
           </div>
           <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-            បង្ហាញ 3 ធាតុចុងក្រោយក្នុងថ្នាក់នីមួយៗ — អាចចុចបន្ថែម ឬកែផ្ទាល់នៅទីនេះ
+            កត់ត្រាបង្រៀន 3 ចុងក្រោយ និងបញ្ជី To-Do List ផ្ទាល់ខ្លួនរបស់គ្រូ — គ្រីសរួចរក្សាទុកក្នុងកន្លែងធ្វើរួច
           </span>
         </div>
 
@@ -893,7 +513,7 @@ export default function TeacherClassActivitySection({
               </button>
               <button
                 type="button"
-                onClick={() => openAddTaskModal(firstClassId)}
+                onClick={() => todoPanelRefs.current[firstClassId]?.openAddModal()}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -909,7 +529,7 @@ export default function TeacherClassActivitySection({
                 }}
               >
                 <AppIcon name="plus" size={14} />
-                <span>បន្ថែមកិច្ចការ</span>
+                <span>បន្ថែម To-Do</span>
               </button>
             </>
           )}
@@ -960,7 +580,7 @@ export default function TeacherClassActivitySection({
             gap: '1rem',
           }}
         >
-          {classActivityList.map(({ ec, recordSlice, taskSlice }) => {
+          {classActivityList.map(({ ec, recordSlice }) => {
             const { cls, bookProgress } = ec;
             const iconObj = CLASS_ICONS.find((ic) => ic.id === cls.icon) || CLASS_ICONS[0];
             const colorHex =
@@ -968,9 +588,6 @@ export default function TeacherClassActivitySection({
 
             const showAllRecords = Boolean(expandedRecords[cls.id]);
             const visibleRecords = showAllRecords ? recordSlice.all : recordSlice.latest;
-
-            const showAllTasks = Boolean(expandedTasks[cls.id]);
-            const visibleTasks = showAllTasks ? taskSlice.all : taskSlice.latest;
 
             return (
               <div
@@ -1071,7 +688,7 @@ export default function TeacherClassActivitySection({
                     </button>
                     <button
                       type="button"
-                      onClick={() => openAddTaskModal(cls.id)}
+                      onClick={() => todoPanelRefs.current[cls.id]?.openAddModal()}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1087,7 +704,7 @@ export default function TeacherClassActivitySection({
                       }}
                     >
                       <AppIcon name="plus" size={13} />
-                      <span>កិច្ចការ</span>
+                      <span>To-Do</span>
                     </button>
                   </div>
                 </div>
@@ -1201,132 +818,20 @@ export default function TeacherClassActivitySection({
                   )}
                 </div>
 
-                {/* List 2: Latest 3 Class Tasks */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '0.5rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
-                      <AppIcon name="pin" size={15} style={{ color: '#0d9488' }} />
-                      <span style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        កិច្ចការក្នុងថ្នាក់ (3 ចុងក្រោយ)
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      {taskSlice.pendingCount > 0 && (
-                        <span
-                          style={{
-                            fontSize: '0.7rem',
-                            fontWeight: 800,
-                            padding: '0.12rem 0.45rem',
-                            borderRadius: '999px',
-                            background: 'rgba(245, 158, 11, 0.14)',
-                            color: '#d97706',
-                          }}
-                        >
-                          នៅសល់ {taskSlice.pendingCount}
-                        </span>
-                      )}
-                      <span
-                        style={{
-                          fontSize: '0.71rem',
-                          fontWeight: 700,
-                          padding: '0.12rem 0.45rem',
-                          borderRadius: '999px',
-                          background: 'rgba(13, 148, 136, 0.1)',
-                          color: '#0d9488',
-                        }}
-                      >
-                        {taskSlice.totalCount} សរុប
-                      </span>
-                    </div>
-                  </div>
-
-                  {visibleTasks.length === 0 ? (
-                    <div
-                      style={{
-                        padding: '0.85rem',
-                        borderRadius: '10px',
-                        border: '1px dashed var(--border-color)',
-                        background: 'var(--main-bg)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <span style={{ fontSize: '0.79rem', color: 'var(--text-secondary)' }}>
-                        មិនទាន់មានកិច្ចការសម្រាប់ថ្នាក់នេះទេ
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => openAddTaskModal(cls.id)}
-                        style={{
-                          padding: '0.28rem 0.6rem',
-                          borderRadius: '7px',
-                          border: '1px solid rgba(13, 148, 136, 0.3)',
-                          background: 'rgba(13, 148, 136, 0.08)',
-                          color: '#0d9488',
-                          fontSize: '0.74rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        + បន្ថែមឥឡូវនេះ
-                      </button>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                      {visibleTasks.map((task) => (
-                        <TaskItemRow
-                          key={task.id}
-                          task={task}
-                          isToggling={Boolean(togglingTaskIds[task.id])}
-                          onToggleDone={handleToggleTaskDone}
-                          onEdit={openEditTaskModal}
-                          onDelete={handleDeleteTask}
-                        />
-                      ))}
-                      {taskSlice.totalCount > 3 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedTasks((prev) => ({ ...prev, [cls.id]: !showAllTasks }))
-                          }
-                          style={{
-                            alignSelf: 'flex-start',
-                            background: 'transparent',
-                            border: 'none',
-                            padding: '0.15rem 0.25rem',
-                            color: '#0d9488',
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.25rem',
-                          }}
-                        >
-                          <span>
-                            {showAllTasks
-                              ? 'បង្រួមមក 3 ចុងក្រោយ'
-                              : `មើលទាំងអស់ (${taskSlice.totalCount})`}
-                          </span>
-                          <AppIcon
-                            name={showAllTasks ? 'chevron-down' : 'chevron-right'}
-                            size={13}
-                          />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
+                {/* List 2: Per-Teacher Checkbox To-Do List + Saved Done Archive */}
+                <ClassTodoListPanel
+                  ref={(el) => {
+                    todoPanelRefs.current[cls.id] = el;
+                  }}
+                  classId={cls.id}
+                  classNameLabel={cls.className || cls.classCode}
+                  tasks={tasks}
+                  teacherId={resolvedTeacherId}
+                  teacherName={resolvedTeacherName}
+                  teacherMatchIds={resolvedMatchIds}
+                  isAdminAllTeachers={false}
+                  compact={true}
+                />
               </div>
             );
           })}
@@ -1531,312 +1036,6 @@ export default function TeacherClassActivitySection({
                     }}
                   >
                     {isSavingRecord ? 'កំពុងរក្សាទុក...' : 'រក្សាទុក'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {/* Class Task Add / Edit Modal (Portal) */}
-      {isTaskModalOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div onClick={closeTaskModal} style={MODAL_BACKDROP_STYLE}>
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="glass-panel animate-scale-in"
-              style={MODAL_CARD_STYLE}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  borderBottom: '1px solid var(--border-color)',
-                  paddingBottom: '0.85rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <AppIcon name="pin" size={20} style={{ color: '#0d9488' }} />
-                  <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                    {taskEditId ? 'កែប្រែកិច្ចការក្នុងថ្នាក់' : 'បន្ថែមកិច្ចការថ្មី'}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeTaskModal}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--text-secondary)',
-                    cursor: 'pointer',
-                    padding: '0.25rem',
-                    display: 'flex',
-                  }}
-                >
-                  <AppIcon name="x" size={20} />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveTask} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                {taskError && (
-                  <div
-                    style={{
-                      padding: '0.6rem 0.8rem',
-                      borderRadius: '9px',
-                      background: 'rgba(239, 68, 68, 0.12)',
-                      border: '1px solid rgba(239, 68, 68, 0.25)',
-                      color: '#dc2626',
-                      fontSize: '0.82rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {taskError}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    ថ្នាក់រៀន
-                  </label>
-                  <CustomSelectDropdown
-                    options={classDropdownOptions}
-                    value={taskClassId}
-                    onChange={setTaskClassId}
-                    placeholder="-- ជ្រើសរើសថ្នាក់រៀន --"
-                    searchable={classes.length > 6}
-                    style={INPUT_STYLE}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    ចំណងជើងកិច្ចការ
-                  </label>
-                  <input
-                    type="text"
-                    value={taskTitleField}
-                    onChange={(e) => setTaskTitleField(e.target.value)}
-                    required
-                    placeholder="បំពេញចំណងជើង..."
-                    style={INPUT_STYLE}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    ប្រភព / យោង (ជម្រើសបន្ថែម)
-                  </label>
-                  <div style={{ display: 'flex', gap: '1rem', marginBottom: '0.15rem', fontSize: '0.83rem' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', color: 'var(--text-primary)' }}>
-                      <input
-                        type="radio"
-                        checked={taskSourceTypeField === 'post'}
-                        onChange={() => setTaskSourceTypeField('post')}
-                      />
-                      <span>លេខកូដ Post</span>
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', color: 'var(--text-primary)' }}>
-                      <input
-                        type="radio"
-                        checked={taskSourceTypeField === 'link'}
-                        onChange={() => {
-                          setTaskSourceTypeField('link');
-                          setIsPostDropdownOpen(false);
-                        }}
-                      />
-                      <span>តំណភ្ជាប់ (Link)</span>
-                    </label>
-                  </div>
-
-                  {taskSourceTypeField === 'post' ? (
-                    <div style={{ position: 'relative' }}>
-                      <input
-                        type="text"
-                        value={taskSourceValueField}
-                        onFocus={() => setIsPostDropdownOpen(true)}
-                        onBlur={() => setTimeout(() => setIsPostDropdownOpen(false), 150)}
-                        onChange={(e) => {
-                          setTaskSourceValueField(e.target.value);
-                          setIsPostDropdownOpen(true);
-                        }}
-                        placeholder="វាយលេខកូដ Post ឬចំណងជើង (ទទេបាន)..."
-                        style={INPUT_STYLE}
-                      />
-                      {isPostDropdownOpen && filteredPosts.length > 0 && (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: '100%',
-                            left: 0,
-                            right: 0,
-                            marginTop: '4px',
-                            maxHeight: '185px',
-                            overflowY: 'auto',
-                            zIndex: 15,
-                            borderRadius: '10px',
-                            background: 'var(--modal-bg, var(--bg-primary))',
-                            border: '1px solid var(--border-color)',
-                            boxShadow: '0 8px 20px rgba(0, 0, 0, 0.16)',
-                          }}
-                        >
-                          {filteredPosts.map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setTaskSourceValueField(String(p.postCode || ''));
-                                setIsPostDropdownOpen(false);
-                              }}
-                              style={{
-                                width: '100%',
-                                padding: '0.58rem 0.75rem',
-                                border: 'none',
-                                borderBottom: '1px solid var(--border-color)',
-                                background: 'transparent',
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: '0.5rem',
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                <strong style={{ color: 'var(--primary-color)' }}>{p.postCode}</strong>
-                                <span style={{ marginLeft: '0.45rem', color: 'var(--text-primary)', fontSize: '0.82rem' }}>
-                                  {p.title}
-                                </span>
-                              </span>
-                              <span
-                                style={{
-                                  padding: '0.18rem 0.5rem',
-                                  borderRadius: '5px',
-                                  background: 'rgba(37, 99, 235, 0.12)',
-                                  color: '#2563eb',
-                                  fontSize: '0.73rem',
-                                  fontWeight: 700,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                បញ្ចូល
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <input
-                      type="text"
-                      value={taskSourceValueField}
-                      onChange={(e) => setTaskSourceValueField(e.target.value)}
-                      placeholder="https://example.com"
-                      style={INPUT_STYLE}
-                    />
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    ព័ត៌មានលម្អិត
-                  </label>
-                  <textarea
-                    value={taskDetailField}
-                    onChange={(e) => setTaskDetailField(e.target.value)}
-                    rows={3}
-                    placeholder="ពណ៌នាអំពីកិច្ចការ..."
-                    style={{ ...INPUT_STYLE, resize: 'vertical' }}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    {taskDurationTypeField === 'days' ? 'រយៈពេលអនុវត្ត (ថ្ងៃ)' : 'កាលបរិច្ឆេទអនុវត្ត'}
-                  </label>
-                  {taskDurationTypeField === 'days' ? (
-                    <input
-                      type="text"
-                      value={taskDurationValueField}
-                      onChange={(e) => setTaskDurationValueField(e.target.value)}
-                      required
-                      style={INPUT_STYLE}
-                    />
-                  ) : (
-                    <CustomDatePicker
-                      selected={taskDurationValueField}
-                      onChange={(date) => setTaskDurationValueField(date)}
-                      required
-                      style={INPUT_STYLE}
-                    />
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    វឌ្ឍនភាព
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flex: 1, minWidth: '160px' }}>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={taskSuccessField ? 100 : taskProgressField}
-                        onChange={(e) => setTaskProgressField(Number(e.target.value))}
-                        disabled={taskSuccessField}
-                        style={{ flex: 1 }}
-                      />
-                      <span style={{ width: '40px', fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                        {taskSuccessField ? 100 : taskProgressField}%
-                      </span>
-                    </div>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.83rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      <input
-                        type="checkbox"
-                        checked={taskSuccessField}
-                        onChange={(e) => setTaskSuccessField(e.target.checked)}
-                      />
-                      <span>ជោគជ័យពេញលេញ</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '0.4rem' }}>
-                  <button
-                    type="button"
-                    onClick={closeTaskModal}
-                    disabled={isSavingTask}
-                    style={{
-                      padding: '0.65rem 1.15rem',
-                      borderRadius: '9px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    បោះបង់
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingTask}
-                    style={{
-                      padding: '0.65rem 1.25rem',
-                      borderRadius: '9px',
-                      border: 'none',
-                      background: '#0d9488',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      cursor: isSavingTask ? 'wait' : 'pointer',
-                      opacity: isSavingTask ? 0.7 : 1,
-                    }}
-                  >
-                    {isSavingTask ? 'កំពុងរក្សាទុក...' : 'រក្សាទុក'}
                   </button>
                 </div>
               </form>
