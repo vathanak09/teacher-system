@@ -9,9 +9,18 @@ import SchoolInfoSettingsPanel, {
   DEFAULT_SCHOOL_PROFILE,
   SchoolProfileInfo,
 } from '@/components/settings/SchoolInfoSettingsPanel';
+import AppTypographySettingsPanel from '@/components/settings/AppTypographySettingsPanel';
+import {
+  AppTypographyConfig,
+  DEFAULT_APP_FONT_KEY,
+  DEFAULT_APP_FONT_SIZE_PX,
+  applyAppTypographyToDocument,
+  persistAppTypographyToLocalStorage,
+  sanitizeAppTypography,
+} from '@/utils/appTypography';
 import { useBackClose } from '@/utils/useBackClose';
 
-type SettingsTab = 'school' | 'users' | 'studentOptions' | 'tags';
+type SettingsTab = 'school' | 'users' | 'studentOptions' | 'tags' | 'appearance';
 type OptionCategoryKey = 'gender' | 'level' | 'shift' | 'status' | 'address' | 'transport';
 type StudentOption = { id: string; detail1?: string; detail2?: string };
 
@@ -155,6 +164,14 @@ export default function SettingsPage() {
   const [schoolProfile, setSchoolProfile] = useState<SchoolProfileInfo>(DEFAULT_SCHOOL_PROFILE);
   const [isSavingSchoolInfo, setIsSavingSchoolInfo] = useState(false);
 
+  // App Typography States
+  const [appTypography, setAppTypography] = useState<AppTypographyConfig>({
+    fontKey: DEFAULT_APP_FONT_KEY,
+    customFontName: '',
+    fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
+  });
+  const [isSavingTypography, setIsSavingTypography] = useState(false);
+
   useBackClose(isOptionModalOpen, () => setIsOptionModalOpen(false), 'settings:option-modal');
   useBackClose(isGroupModalOpen, () => setIsGroupModalOpen(false), 'settings:group-modal');
   useBackClose(isTagModalOpen, () => setIsTagModalOpen(false), 'settings:tag-modal');
@@ -169,7 +186,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     const cachedTab = sessionStorage.getItem('settings_activeTab') as SettingsTab | null;
-    if (cachedTab && ['school', 'users', 'studentOptions', 'tags'].includes(cachedTab)) {
+    if (cachedTab && ['school', 'users', 'studentOptions', 'tags', 'appearance'].includes(cachedTab)) {
       setActiveTab(cachedTab);
     }
   }, []);
@@ -220,6 +237,9 @@ export default function SettingsPage() {
           schoolMapUrl: data.schoolMapUrl || '',
           schoolExtraLinks: Array.isArray(data.schoolExtraLinks) ? data.schoolExtraLinks : [],
         });
+        if (data.appTypography) {
+          setAppTypography(sanitizeAppTypography(data.appTypography));
+        }
         setLevels(normalizeOptions(data.appStudentLevels || ['កម្រិតបឋមសិក្សា', 'កម្រិតមធ្យមសិក្សា', 'កម្រិតវិទ្យាល័យ']));
         setShifts(normalizeOptions(data.appStudentShifts || ['វេនព្រឹក', 'វេនរសៀល', 'វេនល្ងាច', 'សៅរ៍-អាទិត្យ']));
         setAddresses(normalizeOptions(data.appStudentAddresses || ['ភ្នំពេញ', 'កណ្ដាល', 'តាកែវ', 'កំពង់ចាម']));
@@ -523,6 +543,39 @@ export default function SettingsPage() {
     }
   };
 
+  const handleTypographyChange = (next: AppTypographyConfig) => {
+    const clean = sanitizeAppTypography(next);
+    setAppTypography(clean);
+    applyAppTypographyToDocument(clean);
+  };
+
+  const handleSaveTypography = async () => {
+    setIsSavingTypography(true);
+    try {
+      const clean = sanitizeAppTypography(appTypography);
+      setAppTypography(clean);
+      applyAppTypographyToDocument(clean);
+      persistAppTypographyToLocalStorage(clean);
+      await updateSettings({ appTypography: clean });
+      showToast('រក្សាទុកពុម្ពអក្សរ និងទំហំអក្សរដោយជោគជ័យ!');
+    } finally {
+      setIsSavingTypography(false);
+    }
+  };
+
+  const handleResetTypography = async () => {
+    const defaults: AppTypographyConfig = {
+      fontKey: DEFAULT_APP_FONT_KEY,
+      customFontName: '',
+      fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
+    };
+    setAppTypography(defaults);
+    applyAppTypographyToDocument(defaults);
+    persistAppTypographyToLocalStorage(defaults);
+    await updateSettings({ appTypography: defaults });
+    showToast('ត្រឡប់ពុម្ពអក្សរ និងទំហំដើមវិញដោយជោគជ័យ!');
+  };
+
   if (role !== 'admin') return null;
 
   // Derived data for Tags
@@ -599,6 +652,17 @@ export default function SettingsPage() {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
           <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
+        </svg>
+      )
+    },
+    {
+      key: 'appearance',
+      label: 'ពុម្ពអក្សរ & ទំហំ',
+      icon: (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <polyline points="4 7 4 4 20 4 20 7"></polyline>
+          <line x1="9" y1="20" x2="15" y2="20"></line>
+          <line x1="12" y1="4" x2="12" y2="20"></line>
         </svg>
       )
     }
@@ -1205,6 +1269,17 @@ export default function SettingsPage() {
           onSave={handleSaveSchoolInfo}
           isSaving={isSavingSchoolInfo}
           onNotify={showToast}
+        />
+      )}
+
+      {/* TAB 5: APP FONT & SIZE */}
+      {activeTab === 'appearance' && (
+        <AppTypographySettingsPanel
+          config={appTypography}
+          onChange={handleTypographyChange}
+          onSave={handleSaveTypography}
+          onReset={handleResetTypography}
+          isSaving={isSavingTypography}
         />
       )}
 

@@ -4,7 +4,13 @@ import { convertDriveImageLink } from '../../utils/driveLink';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { teacherService } from '@/services/db';
+import { settingsService, teacherService } from '@/services/db';
+import {
+  APP_TYPOGRAPHY_LS_KEY,
+  applyAppTypographyToDocument,
+  persistAppTypographyToLocalStorage,
+  sanitizeAppTypography,
+} from '@/utils/appTypography';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { ConfirmProvider } from '@/components/ConfirmDialog';
 import MobileBottomNav from '@/components/MobileBottomNav';
@@ -153,12 +159,32 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const savedCollapsed = localStorage.getItem('sidebarCollapsed') === 'true';
     setSidebarCollapsed(savedCollapsed);
 
+    try {
+      const cachedTypo = localStorage.getItem(APP_TYPOGRAPHY_LS_KEY);
+      if (cachedTypo) {
+        applyAppTypographyToDocument(sanitizeAppTypography(JSON.parse(cachedTypo)));
+      }
+    } catch {}
+
+    const unsubGlobalTypo = settingsService.subscribeOne('global', (data) => {
+      if (data?.appTypography) {
+        const cfg = sanitizeAppTypography(data.appTypography);
+        applyAppTypographyToDocument(cfg);
+        persistAppTypographyToLocalStorage(cfg);
+      }
+    });
+
+    let unsubTeachers: (() => void) | undefined;
     if (snap.role === 'teacher' || snap.role === 'admin' || snap.isRealAdmin) {
-      const unsubscribe = teacherService.subscribeAll((teachers) => {
+      unsubTeachers = teacherService.subscribeAll((teachers) => {
         setAllTeachers(teachers);
       });
-      return () => unsubscribe();
     }
+
+    return () => {
+      unsubGlobalTypo();
+      unsubTeachers?.();
+    };
   }, [router, allKnownNavPaths]);
 
   useEffect(() => {

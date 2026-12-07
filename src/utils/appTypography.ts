@@ -1,0 +1,194 @@
+export interface AppFontOption {
+  key: string;
+  label: string;
+  subtitle: string;
+  cssFamily: string;
+  googleFamilyParam?: string;
+}
+
+export interface AppTypographyConfig {
+  fontKey: string;
+  customFontName: string;
+  fontSizePx: number;
+}
+
+export const APP_TYPOGRAPHY_LS_KEY = 'bsis_app_typography_v1';
+export const DEFAULT_APP_FONT_KEY = 'kantumruy-pro';
+export const DEFAULT_APP_FONT_SIZE_PX = 16;
+export const MIN_APP_FONT_SIZE_PX = 12;
+export const MAX_APP_FONT_SIZE_PX = 22;
+
+export const APP_FONT_OPTIONS: AppFontOption[] = [
+  {
+    key: 'google-sans-kh',
+    label: 'Google Sans + Google Sans KH',
+    subtitle: 'Google Sans (EN) + Noto Sans Khmer (KH)',
+    cssFamily: "'Google Sans', 'Noto Sans Khmer', 'Inter', sans-serif",
+  },
+  {
+    key: 'noto-sans-khmer',
+    label: 'Google Sans KH (Noto Sans Khmer)',
+    subtitle: 'ពុម្ពអក្សរផ្លូវការរបស់ Google សម្រាប់ភាសាខ្មែរ',
+    cssFamily: "'Noto Sans Khmer', 'Google Sans', 'Inter', sans-serif",
+  },
+  {
+    key: 'kantumruy-pro',
+    label: 'Kantumruy Pro (លំនាំដើម)',
+    subtitle: 'ទំនើប ច្បាស់ល្អសម្រាប់ប្រព័ន្ធសាលា',
+    cssFamily: "'Kantumruy Pro', 'Inter', sans-serif",
+  },
+  {
+    key: 'battambang',
+    label: 'Battambang',
+    subtitle: 'ងាយអានសម្រាប់អត្ថបទ និងតារាង',
+    cssFamily: "'Battambang', 'Inter', sans-serif",
+  },
+  {
+    key: 'hanuman',
+    label: 'Hanuman',
+    subtitle: 'ពុម្ពអក្សរស្អាតសម្រាប់ឯកសារ និងមេរៀន',
+    cssFamily: "'Hanuman', 'Inter', sans-serif",
+  },
+  {
+    key: 'suwannaphum',
+    label: 'Suwannaphum',
+    subtitle: 'ទម្រង់អក្សរផ្លូវការ និងអត្ថបទវែង',
+    cssFamily: "'Suwannaphum', 'Inter', sans-serif",
+  },
+  {
+    key: 'siemreap',
+    label: 'Siemreap',
+    subtitle: 'អក្សរស្អាតបែបធម្មជាតិ',
+    cssFamily: "'Siemreap', 'Inter', sans-serif",
+  },
+  {
+    key: 'nokora',
+    label: 'Nokora',
+    subtitle: 'Sans-Serif សម្រាប់ផ្ទាំង UI',
+    cssFamily: "'Nokora', 'Inter', sans-serif",
+  },
+  {
+    key: 'koh-santepheap',
+    label: 'Koh Santepheap',
+    subtitle: 'អក្សរធំច្បាស់ល្អលើអេក្រង់',
+    cssFamily: "'Koh Santepheap', 'Inter', sans-serif",
+  },
+  {
+    key: 'kdam-thmor-pro',
+    label: 'Kdam Thmor Pro',
+    subtitle: 'ទម្រង់ទំនើបបែប Geometric',
+    cssFamily: "'Kdam Thmor Pro', 'Inter', sans-serif",
+  },
+  {
+    key: 'noto-serif-khmer',
+    label: 'Noto Serif Khmer',
+    subtitle: 'Google Noto Serif សម្រាប់ភាសាខ្មែរ',
+    cssFamily: "'Noto Serif Khmer', 'Inter', serif",
+  },
+  {
+    key: 'inter',
+    label: 'Inter + Noto Sans Khmer',
+    subtitle: 'UI អង់គ្លេស Inter ជាមួយអក្សរខ្មែរ Google',
+    cssFamily: "'Inter', 'Noto Sans Khmer', sans-serif",
+  },
+  {
+    key: 'roboto',
+    label: 'Roboto + Noto Sans Khmer',
+    subtitle: 'Google Roboto + Noto Sans Khmer',
+    cssFamily: "'Roboto', 'Noto Sans Khmer', sans-serif",
+  },
+  {
+    key: 'custom',
+    label: 'ប្រើឈ្មោះ Google Font ផ្សេងទៀត',
+    subtitle: 'វាយឈ្មោះ Font ពី fonts.google.com',
+    cssFamily: "'Google Sans', 'Noto Sans Khmer', 'Inter', sans-serif",
+  },
+];
+
+export const APP_FONT_SIZE_PRESETS: { label: string; sizePx: number }[] = [
+  { label: 'តូច (14px)', sizePx: 14 },
+  { label: 'លំនាំដើម (16px)', sizePx: 16 },
+  { label: 'មធ្យម (17px)', sizePx: 17 },
+  { label: 'ធំ (18px)', sizePx: 18 },
+  { label: 'ធំខ្លាំង (20px)', sizePx: 20 },
+];
+
+export function clampAppFontSizePx(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return DEFAULT_APP_FONT_SIZE_PX;
+  return Math.max(MIN_APP_FONT_SIZE_PX, Math.min(MAX_APP_FONT_SIZE_PX, Math.round(num)));
+}
+
+export function sanitizeAppTypography(raw: any): AppTypographyConfig {
+  const validKeys = new Set(APP_FONT_OPTIONS.map((o) => o.key));
+  const rawKey = typeof raw?.fontKey === 'string' ? raw.fontKey.trim() : '';
+  const fontKey = validKeys.has(rawKey) ? rawKey : DEFAULT_APP_FONT_KEY;
+  const customFontName =
+    typeof raw?.customFontName === 'string'
+      ? raw.customFontName.replace(/["';{}<>]/g, '').trim()
+      : '';
+  const fontSizePx = clampAppFontSizePx(raw?.fontSizePx);
+  return {
+    fontKey,
+    customFontName,
+    fontSizePx,
+  };
+}
+
+export function resolveAppFontCss(cfg: AppTypographyConfig): string {
+  if (cfg.fontKey === 'custom' && cfg.customFontName) {
+    return `'${cfg.customFontName}', 'Noto Sans Khmer', 'Google Sans', 'Inter', sans-serif`;
+  }
+  const found = APP_FONT_OPTIONS.find((o) => o.key === cfg.fontKey);
+  return found?.cssFamily || APP_FONT_OPTIONS.find((o) => o.key === DEFAULT_APP_FONT_KEY)!.cssFamily;
+}
+
+export function ensureCustomGoogleFontLoaded(fontName: string): void {
+  if (typeof document === 'undefined') return;
+  const clean = fontName.replace(/["';{}<>]/g, '').trim();
+  const existing = document.getElementById('bsis-custom-google-font') as HTMLLinkElement | null;
+  if (!clean) {
+    existing?.remove();
+    return;
+  }
+  const href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(clean).replace(/%20/g, '+')}:wght@300;400;500;600;700&display=swap`;
+  if (existing) {
+    if (existing.href !== href) existing.href = href;
+    return;
+  }
+  const link = document.createElement('link');
+  link.id = 'bsis-custom-google-font';
+  link.rel = 'stylesheet';
+  link.href = href;
+  document.head.appendChild(link);
+}
+
+export function applyAppTypographyToDocument(cfg: AppTypographyConfig): void {
+  if (typeof document === 'undefined') return;
+  const safeCfg = sanitizeAppTypography(cfg);
+  const cssFamily = resolveAppFontCss(safeCfg);
+  const root = document.documentElement;
+  root.style.setProperty('--app-font-family', cssFamily);
+  root.style.setProperty('--app-font-size', `${safeCfg.fontSizePx}px`);
+  if (safeCfg.fontKey === 'custom' && safeCfg.customFontName) {
+    ensureCustomGoogleFontLoaded(safeCfg.customFontName);
+  } else {
+    ensureCustomGoogleFontLoaded('');
+  }
+}
+
+export function persistAppTypographyToLocalStorage(cfg: AppTypographyConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const safe = sanitizeAppTypography(cfg);
+    localStorage.setItem(
+      APP_TYPOGRAPHY_LS_KEY,
+      JSON.stringify({
+        ...safe,
+        cssFamily: resolveAppFontCss(safe),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}

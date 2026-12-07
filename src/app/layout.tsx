@@ -39,6 +39,26 @@ export default function RootLayout({
                   var color = localStorage.getItem('theme-color') || 'ocean';
                   var style = localStorage.getItem('theme-style') || 'classic';
                   b.classList.add('theme-' + color, 'style-' + style);
+                  var typoRaw = localStorage.getItem('bsis_app_typography_v1');
+                  if (typoRaw) {
+                    var typo = JSON.parse(typoRaw);
+                    if (typo && typo.cssFamily) {
+                      document.documentElement.style.setProperty('--app-font-family', typo.cssFamily);
+                    }
+                    if (typo && typeof typo.fontSizePx === 'number' && typo.fontSizePx >= 12 && typo.fontSizePx <= 22) {
+                      document.documentElement.style.setProperty('--app-font-size', typo.fontSizePx + 'px');
+                    }
+                    if (typo && typo.fontKey === 'custom' && typo.customFontName) {
+                      var cleanCustom = String(typo.customFontName).replace(/["';{}<>]/g, '').trim();
+                      if (cleanCustom) {
+                        var link = document.createElement('link');
+                        link.id = 'bsis-custom-google-font';
+                        link.rel = 'stylesheet';
+                        link.href = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(cleanCustom).replace(/%20/g, '+') + ':wght@300;400;500;600;700&display=swap';
+                        document.head.appendChild(link);
+                      }
+                    }
+                  }
                 } catch (e) {}
               })();
             `,
