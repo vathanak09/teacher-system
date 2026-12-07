@@ -126,13 +126,13 @@ function DraggableCardBox({
     const onMove = (ev: PointerEvent) => {
       const nextW = clampNumber(
         Math.round((startW + (ev.clientX - startX) / scalePxPerMm) * 10) / 10,
-        10,
+        6,
         65,
         startW
       );
       const nextH = clampNumber(
         Math.round((startH + (ev.clientY - startY) / scalePxPerMm) * 10) / 10,
-        10,
+        6,
         65,
         startH
       );
@@ -307,8 +307,8 @@ export function StudentCardPortrait({
       >
         <div
           style={{
-            width: '9.5mm',
-            height: '9.5mm',
+            width: '7.5mm',
+            height: '7.5mm',
             borderRadius: '999px',
             background: 'rgba(255, 255, 255, 0.85)',
             display: 'flex',
@@ -316,12 +316,12 @@ export function StudentCardPortrait({
             justifyContent: 'center',
             fontFamily: EN_FONT_STACK,
             fontWeight: 800,
-            fontSize: '10.5pt',
+            fontSize: '8.5pt',
           }}
         >
           {getStudentInitial(student)}
         </div>
-        <span style={{ fontSize: '5.5pt', fontWeight: 700, opacity: 0.8, fontFamily: KH_FONT_STACK }}>
+        <span style={{ fontSize: '4.8pt', fontWeight: 700, opacity: 0.8, fontFamily: KH_FONT_STACK }}>
           គ្មានរូបថត
         </span>
       </div>
@@ -396,14 +396,14 @@ export function PreprintOverlayCardFace({
       khName,
       baseKhPt,
       16,
-      Math.max(8.5, baseKhPt * 0.56)
+      Math.max(7.2, baseKhPt * 0.56)
     ) * calibration.fontScale;
   const enNamePt =
     computeAutoNameFontPt(
       enName,
       baseEnPt,
       18,
-      Math.max(6.2, baseEnPt * 0.65)
+      Math.max(5.2, baseEnPt * 0.62)
     ) * calibration.fontScale;
   const idPt = (bId.fontSizePt ?? typography.idFontPt) * calibration.fontScale;
   const infoLblPt = (bInfoLbl.fontSizePt ?? typography.infoFontPt) * calibration.fontScale;
@@ -412,6 +412,11 @@ export function PreprintOverlayCardFace({
   const photoW = bPhoto.widthMm ?? calibration.photoWidthMm;
   const photoH = bPhoto.heightMm ?? calibration.photoHeightMm;
   const photoCenterX = calibration.photoLeftMm + calibration.photoWidthMm / 2;
+  const idBoxWidthMm = Math.min(
+    calibration.cardWidthMm - 4,
+    Math.max(24, Math.round(calibration.cardWidthMm * 0.56 * 10) / 10)
+  );
+  const infoLabelWidthMm = Math.round(calibration.cardWidthMm * 0.405 * 10) / 10;
   const engTopMm = calibration.nameTopMm + typography.nameToEngGapMm;
   const infoTopMm = engTopMm + typography.engToInfoGapMm;
 
@@ -485,8 +490,8 @@ export function PreprintOverlayCardFace({
           onUpdateBox={onUpdateBox}
           style={{
             position: 'absolute',
-            left: `${Math.max(1, photoCenterX - 18)}mm`,
-            width: '36mm',
+            left: `${Math.max(1, photoCenterX - idBoxWidthMm / 2).toFixed(2)}mm`,
+            width: `${idBoxWidthMm.toFixed(2)}mm`,
             top: `${calibration.idTopMm}mm`,
             color: bId.color || '#b91c1c',
             fontFamily: bId.fontFamily || typography.enFont,
@@ -603,11 +608,11 @@ export function PreprintOverlayCardFace({
           style={{
             position: 'absolute',
             left: `${calibration.infoLeftMm}mm`,
-            width: '29.2mm',
+            width: `${infoLabelWidthMm.toFixed(2)}mm`,
             top: `${infoTopMm.toFixed(2)}mm`,
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.35mm',
+            gap: '0.25mm',
             color: bInfoLbl.color || '#0f172a',
             fontFamily: bInfoLbl.fontFamily || typography.infoFont,
             fontSize: `${infoLblPt.toFixed(2)}pt`,
@@ -652,12 +657,12 @@ export function PreprintOverlayCardFace({
           onUpdateBox={onUpdateBox}
           style={{
             position: 'absolute',
-            left: `${(calibration.infoLeftMm + 30.2).toFixed(2)}mm`,
-            right: '2mm',
+            left: `${(calibration.infoLeftMm + infoLabelWidthMm + 0.8).toFixed(2)}mm`,
+            right: '1.8mm',
             top: `${infoTopMm.toFixed(2)}mm`,
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.35mm',
+            gap: '0.25mm',
             color: bInfoVal.color || '#0f172a',
             fontFamily: bInfoVal.fontFamily || typography.infoFont,
             fontSize: `${infoValPt.toFixed(2)}pt`,
@@ -1068,28 +1073,32 @@ export function ModernIdCardFront({
   const bInfoLbl = boxesLayout.infoLabels || DEFAULT_CARD_BOXES_LAYOUT.infoLabels;
   const bInfoVal = boxesLayout.infoValues || DEFAULT_CARD_BOXES_LAYOUT.infoValues;
 
-  const baseKhPt = bKh.fontSizePt ?? typography.khNameFontPt * 0.85;
+  const sw = widthMm / 56;
+  const sh = heightMm / 87;
+  const sf = Math.min(sw, sh);
+
+  const baseKhPt = bKh.fontSizePt ?? typography.khNameFontPt * 0.86;
   const baseEnPt = bEn.fontSizePt ?? typography.enNameFontPt * 0.88;
   const khNamePt = computeAutoNameFontPt(
     khName,
     baseKhPt,
     16,
-    Math.max(8.4, baseKhPt * 0.56)
+    Math.max(7.0, baseKhPt * 0.56)
   );
   const enNamePt = computeAutoNameFontPt(
     enName,
     baseEnPt,
     20,
-    Math.max(6.0, baseEnPt * 0.65)
+    Math.max(5.0, baseEnPt * 0.62)
   );
-  const idPt = bId.fontSizePt ?? typography.idFontPt * 0.86;
+  const idPt = bId.fontSizePt ?? typography.idFontPt * 0.9;
   const infoLblPt = bInfoLbl.fontSizePt ?? typography.infoFontPt * 0.88;
   const infoValPt = bInfoVal.fontSizePt ?? typography.infoFontPt * 0.88;
-  const photoW = bPhoto.widthMm ?? 20.5;
-  const photoH = bPhoto.heightMm ?? 25.5;
-  const khToEnMarginMm = Math.max(0, (typography.nameToEngGapMm - 8.0) * 0.45);
-  const infoTopMarginMm = Math.max(0.4, (typography.engToInfoGapMm - 4.5) * 0.5);
-  const infoRowGapMmInner = Math.max(0.2, (typography.infoRowGapMm - 4.6) * 0.55);
+  const photoW = bPhoto.widthMm ?? Math.round(15.6 * sw * 10) / 10;
+  const photoH = bPhoto.heightMm ?? Math.round(19.6 * sh * 10) / 10;
+  const khToEnMarginMm = Math.max(0, (typography.nameToEngGapMm - 6.6) * 0.45);
+  const infoTopMarginMm = Math.max(0.3, (typography.engToInfoGapMm - 4.0) * 0.45);
+  const infoRowGapMmInner = Math.max(0.18, (typography.infoRowGapMm - 3.8) * 0.5);
   const effectiveLogo = logoSrc || '/bsis_logo.png';
 
   return (
@@ -1115,21 +1124,21 @@ export function ModernIdCardFront({
         style={{
           position: 'relative',
           zIndex: 2,
-          padding: '2.6mm 3mm 1.5mm 3mm',
+          padding: `${(2.0 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm ${(1.0 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm`,
           display: 'flex',
           alignItems: 'center',
-          gap: '2.2mm',
-          height: '18mm',
+          gap: `${(1.6 * sw).toFixed(2)}mm`,
+          height: `${(14.2 * sh).toFixed(2)}mm`,
           flexShrink: 0,
         }}
       >
         <div
           style={{
-            width: '12.5mm',
-            height: '12.5mm',
+            width: `${(9.8 * sf).toFixed(2)}mm`,
+            height: `${(9.8 * sf).toFixed(2)}mm`,
             borderRadius: '999px',
             background: '#ffffff',
-            padding: '0.5mm',
+            padding: `${(0.4 * sf).toFixed(2)}mm`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1156,7 +1165,7 @@ export function ModernIdCardFront({
           <div
             style={{
               fontFamily: typography.infoFont,
-              fontSize: '8.7pt',
+              fontSize: `${(6.9 * sf).toFixed(2)}pt`,
               fontWeight: 700,
               color: theme.headerTextKh,
               lineHeight: 1.24,
@@ -1170,12 +1179,12 @@ export function ModernIdCardFront({
           <div
             style={{
               fontFamily: typography.enFont,
-              fontSize: '5.5pt',
+              fontSize: `${(4.4 * sf).toFixed(2)}pt`,
               fontWeight: 700,
               color: theme.headerTextEn,
               lineHeight: 1.15,
               letterSpacing: '0.03em',
-              marginTop: '0.4mm',
+              marginTop: `${(0.3 * sh).toFixed(2)}mm`,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -1186,12 +1195,12 @@ export function ModernIdCardFront({
           <div
             style={{
               fontFamily: typography.enFont,
-              fontSize: '4.6pt',
+              fontSize: `${(3.8 * sf).toFixed(2)}pt`,
               fontWeight: 700,
               color: theme.headerTextEn,
               opacity: 0.9,
-              letterSpacing: '0.14em',
-              marginTop: '0.5mm',
+              letterSpacing: '0.12em',
+              marginTop: `${(0.35 * sh).toFixed(2)}mm`,
             }}
           >
             STUDENT ID CARD
@@ -1206,7 +1215,7 @@ export function ModernIdCardFront({
           zIndex: 2,
           flex: 1,
           minHeight: 0,
-          padding: '0.8mm 3.4mm 1.3mm 3.4mm',
+          padding: `${(0.6 * sh).toFixed(2)}mm ${(2.4 * sw).toFixed(2)}mm ${(1.0 * sh).toFixed(2)}mm ${(2.4 * sw).toFixed(2)}mm`,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -1223,16 +1232,16 @@ export function ModernIdCardFront({
           onUpdateBox={onUpdateBox}
           style={{
             position: 'relative',
-            marginBottom: '1.3mm',
+            marginBottom: `${(1.0 * sh).toFixed(2)}mm`,
           }}
         >
           <div
             style={{
               background: theme.idBg,
               color: bId.color || theme.idText,
-              border: `0.35mm solid ${theme.idBorder}`,
+              border: `0.3mm solid ${theme.idBorder}`,
               borderRadius: '999px',
-              padding: '0.45mm 3.4mm',
+              padding: `${(0.35 * sh).toFixed(2)}mm ${(2.6 * sw).toFixed(2)}mm`,
               fontFamily: bId.fontFamily || typography.enFont,
               fontSize: `${idPt.toFixed(2)}pt`,
               fontWeight: bId.fontWeight ?? 700,
@@ -1269,7 +1278,7 @@ export function ModernIdCardFront({
             style={{
               width: '100%',
               height: '100%',
-              borderRadius: '2.6mm',
+              borderRadius: `${(2.0 * sf).toFixed(2)}mm`,
               border: theme.photoBorder,
               boxShadow: theme.photoShadow,
               overflow: 'hidden',
@@ -1292,7 +1301,7 @@ export function ModernIdCardFront({
           style={{
             position: 'relative',
             width: '100%',
-            marginTop: '1.2mm',
+            marginTop: `${(1.0 * sh).toFixed(2)}mm`,
             textAlign: bKh.textAlign || 'center',
             fontFamily: bKh.fontFamily || typography.khNameFont,
             fontSize: `${khNamePt.toFixed(2)}pt`,
@@ -1351,19 +1360,19 @@ export function ModernIdCardFront({
             onUpdateBox={onUpdateBox}
             style={{
               position: 'relative',
-              marginTop: '0.8mm',
+              marginTop: `${(0.6 * sh).toFixed(2)}mm`,
               maxWidth: '100%',
             }}
           >
             <div
               style={{
-                padding: '0.32mm 2.6mm',
+                padding: `${(0.25 * sh).toFixed(2)}mm ${(2.0 * sw).toFixed(2)}mm`,
                 borderRadius: '999px',
                 background: theme.classPillBg,
                 color: bClass.color || theme.classPillText,
-                border: `0.28mm solid ${theme.classPillBorder}`,
+                border: `0.25mm solid ${theme.classPillBorder}`,
                 fontFamily: bClass.fontFamily || typography.infoFont,
-                fontSize: `${(bClass.fontSizePt ?? 6.2).toFixed(2)}pt`,
+                fontSize: `${(bClass.fontSizePt ?? 5.1 * sf).toFixed(2)}pt`,
                 fontWeight: bClass.fontWeight ?? 600,
                 lineHeight: 1.24,
                 maxWidth: '100%',
@@ -1391,14 +1400,14 @@ export function ModernIdCardFront({
           <div
             style={{
               width: '100%',
-              marginBottom: '0.5mm',
-              padding: '1.3mm 2.1mm',
-              borderRadius: '2.2mm',
+              marginBottom: '0.4mm',
+              padding: `${(1.0 * sh).toFixed(2)}mm ${(1.6 * sw).toFixed(2)}mm`,
+              borderRadius: `${(1.8 * sf).toFixed(2)}mm`,
               background: theme.infoPanelBg,
-              border: `0.3mm solid ${theme.infoPanelBorder}`,
+              border: `0.25mm solid ${theme.infoPanelBorder}`,
               display: 'grid',
-              gridTemplateColumns: '26.2mm minmax(0, 1fr)',
-              columnGap: '1.2mm',
+              gridTemplateColumns: `${(21.2 * sw).toFixed(2)}mm minmax(0, 1fr)`,
+              columnGap: `${(0.9 * sw).toFixed(2)}mm`,
               alignItems: 'start',
             }}
           >
@@ -1430,7 +1439,7 @@ export function ModernIdCardFront({
                     display: 'flex',
                     alignItems: 'baseline',
                     justifyContent: 'space-between',
-                    gap: '0.6mm',
+                    gap: '0.5mm',
                     lineHeight: 1.25,
                   }}
                 >
@@ -1501,22 +1510,22 @@ export function ModernIdCardFront({
           background: theme.footerBg,
           color: theme.footerText,
           borderTop: theme.footerBorderTop,
-          padding: '1.5mm 3mm',
-          height: '11.8mm',
+          padding: `${(1.1 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm`,
+          height: `${(9.6 * sh).toFixed(2)}mm`,
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
-          gap: '0.65mm',
+          gap: `${(0.45 * sh).toFixed(2)}mm`,
         }}
       >
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '1.3mm',
+            gap: `${(1.0 * sw).toFixed(2)}mm`,
             fontFamily: typography.infoFont,
-            fontSize: '5.5pt',
+            fontSize: `${(4.3 * sf).toFixed(2)}pt`,
             fontWeight: 500,
             lineHeight: 1.2,
             whiteSpace: 'nowrap',
@@ -1524,7 +1533,13 @@ export function ModernIdCardFront({
             textOverflow: 'ellipsis',
           }}
         >
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
+          <svg
+            width={Math.max(5, Math.round(6.5 * sf))}
+            height={Math.max(5, Math.round(6.5 * sf))}
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            style={{ flexShrink: 0 }}
+          >
             <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6a2.5 2.5 0 0 1 0 5.5z" />
           </svg>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1535,14 +1550,20 @@ export function ModernIdCardFront({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '1.3mm',
+            gap: `${(1.0 * sw).toFixed(2)}mm`,
             fontFamily: typography.enFont,
-            fontSize: '6.3pt',
+            fontSize: `${(5.0 * sf).toFixed(2)}pt`,
             fontWeight: 700,
             lineHeight: 1.15,
           }}
         >
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
+          <svg
+            width={Math.max(5, Math.round(6.5 * sf))}
+            height={Math.max(5, Math.round(6.5 * sf))}
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            style={{ flexShrink: 0 }}
+          >
             <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.59a1 1 0 0 1-.25 1l-2.2 2.2z" />
           </svg>
           <span>{content.frontPhones}</span>
@@ -1573,13 +1594,18 @@ export function ModernIdCardBack({
   typography?: StudentCardTypographyConfig;
   logoSrc?: string;
 } & InteractiveCardBoxCallbacks) {
+  const sw = widthMm / 56;
+  const sh = heightMm / 87;
+  const sf = Math.min(sw, sh);
+  const iconPx = Math.max(5, Math.round(6.5 * sf));
+
   const theme = THEME_VISUALS[designId] || THEME_VISUALS['royal-wave'];
   const effectiveLogo = logoSrc || '/bsis_logo.png';
   const qrSrc = resolveCardQrImageSrc(content.qrImageUrl);
   const lines = content.curriculumLines.filter((line) => line.trim().length > 0);
   const bCurr = boxesLayout.backCurriculum || DEFAULT_CARD_BOXES_LAYOUT.backCurriculum;
   const curriculumFontPt =
-    bCurr.fontSizePt ?? (lines.length >= 8 ? 5.6 : lines.length >= 7 ? 5.95 : 6.35);
+    bCurr.fontSizePt ?? ((lines.length >= 8 ? 4.45 : lines.length >= 7 ? 4.7 : 5.0) * sf);
 
   return (
     <div
@@ -1604,8 +1630,8 @@ export function ModernIdCardBack({
         style={{
           position: 'relative',
           zIndex: 2,
-          padding: '2.8mm 3mm 1.5mm 3mm',
-          height: '28mm',
+          padding: `${(2.0 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm ${(1.0 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm`,
+          height: `${(22.0 * sh).toFixed(2)}mm`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -1614,16 +1640,16 @@ export function ModernIdCardBack({
       >
         <div
           style={{
-            width: '23.5mm',
-            height: '23.5mm',
+            width: `${(18.2 * sf).toFixed(2)}mm`,
+            height: `${(18.2 * sf).toFixed(2)}mm`,
             borderRadius: '999px',
             background: '#ffffff',
-            padding: '0.6mm',
+            padding: `${(0.45 * sf).toFixed(2)}mm`,
             boxShadow: '0 1.4mm 3.5mm rgba(0,0,0,0.14)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            marginRight: '10mm',
+            marginRight: `${(8.5 * sw).toFixed(2)}mm`,
           }}
         >
           <img
@@ -1645,14 +1671,14 @@ export function ModernIdCardBack({
         <div
           style={{
             position: 'absolute',
-            top: '2.6mm',
-            right: '2.8mm',
-            width: '16.5mm',
-            height: '16.5mm',
-            padding: '0.7mm',
-            borderRadius: '1.4mm',
+            top: `${(2.0 * sh).toFixed(2)}mm`,
+            right: `${(2.2 * sw).toFixed(2)}mm`,
+            width: `${(13.8 * sf).toFixed(2)}mm`,
+            height: `${(13.8 * sf).toFixed(2)}mm`,
+            padding: `${(0.55 * sf).toFixed(2)}mm`,
+            borderRadius: `${(1.2 * sf).toFixed(2)}mm`,
             background: '#ffffff',
-            border: `0.45mm solid ${theme.backQrBorder}`,
+            border: `0.38mm solid ${theme.backQrBorder}`,
             boxShadow: '0 1mm 2.5mm rgba(0,0,0,0.1)',
           }}
         >
@@ -1679,7 +1705,7 @@ export function ModernIdCardBack({
           zIndex: 2,
           flex: 1,
           minHeight: 0,
-          padding: '0.5mm 2.8mm 1.5mm 2.8mm',
+          padding: `${(0.4 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm ${(1.1 * sh).toFixed(2)}mm ${(2.2 * sw).toFixed(2)}mm`,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
@@ -1698,20 +1724,20 @@ export function ModernIdCardBack({
           <div
             style={{
               background: theme.backCurriculumBg,
-              border: `0.3mm solid ${theme.backCurriculumBorder}`,
-              borderRadius: '2.2mm',
-              padding: '1.6mm 2mm',
+              border: `0.25mm solid ${theme.backCurriculumBorder}`,
+              borderRadius: `${(1.8 * sf).toFixed(2)}mm`,
+              padding: `${(1.2 * sh).toFixed(2)}mm ${(1.5 * sw).toFixed(2)}mm`,
               textAlign: bCurr.textAlign || 'center',
             }}
           >
             <div
               style={{
                 fontFamily: bCurr.fontFamily || typography.infoFont,
-                fontSize: '7.8pt',
+                fontSize: `${(6.3 * sf).toFixed(2)}pt`,
                 fontWeight: 700,
                 color: theme.backHeadingColor,
                 lineHeight: 1.25,
-                marginBottom: '0.8mm',
+                marginBottom: `${(0.55 * sh).toFixed(2)}mm`,
               }}
             >
               {content.curriculumTitle}
@@ -1726,7 +1752,7 @@ export function ModernIdCardBack({
                 letterSpacing: `${bCurr.letterSpacingPx ?? 0}px`,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.35mm',
+                gap: `${(0.25 * sh).toFixed(2)}mm`,
               }}
             >
               {lines.map((line, idx) => (
@@ -1740,11 +1766,11 @@ export function ModernIdCardBack({
         {content.showPartnerLogos && (
           <div
             style={{
-              marginTop: '1.2mm',
+              marginTop: `${(0.9 * sh).toFixed(2)}mm`,
               background: '#ffffff',
-              borderRadius: '1.6mm',
-              padding: '0.7mm 1.5mm',
-              border: '0.25mm solid rgba(148, 163, 184, 0.25)',
+              borderRadius: `${(1.4 * sf).toFixed(2)}mm`,
+              padding: `${(0.5 * sh).toFixed(2)}mm ${(1.1 * sw).toFixed(2)}mm`,
+              border: '0.22mm solid rgba(148, 163, 184, 0.25)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1756,7 +1782,7 @@ export function ModernIdCardBack({
               style={{
                 width: '100%',
                 height: 'auto',
-                maxHeight: '11.2mm',
+                maxHeight: `${(9.2 * sh).toFixed(2)}mm`,
                 objectFit: 'contain',
                 display: 'block',
               }}
@@ -1773,21 +1799,21 @@ export function ModernIdCardBack({
           background: theme.footerBg,
           color: theme.footerText,
           borderTop: theme.footerBorderTop,
-          padding: '1.6mm 2.8mm',
-          height: '11.8mm',
+          padding: `${(1.1 * sh).toFixed(2)}mm ${(2.0 * sw).toFixed(2)}mm`,
+          height: `${(9.8 * sh).toFixed(2)}mm`,
           flexShrink: 0,
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
-          columnGap: '2mm',
-          rowGap: '0.8mm',
+          columnGap: `${(1.5 * sw).toFixed(2)}mm`,
+          rowGap: `${(0.55 * sh).toFixed(2)}mm`,
           alignContent: 'center',
           fontFamily: typography.enFont,
-          fontSize: '5.55pt',
+          fontSize: `${(4.35 * sf).toFixed(2)}pt`,
           fontWeight: 600,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.1mm', minWidth: 0 }}>
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: `${(0.85 * sw).toFixed(2)}mm`, minWidth: 0 }}>
+          <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
             <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z" />
           </svg>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1795,8 +1821,8 @@ export function ModernIdCardBack({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.1mm', minWidth: 0 }}>
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{ flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: `${(0.85 * sw).toFixed(2)}mm`, minWidth: 0 }}>
+          <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{ flexShrink: 0 }}>
             <circle cx="12" cy="12" r="10" />
             <line x1="2" y1="12" x2="22" y2="12" />
             <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
@@ -1806,8 +1832,8 @@ export function ModernIdCardBack({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.1mm', minWidth: 0 }}>
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: `${(0.85 * sw).toFixed(2)}mm`, minWidth: 0 }}>
+          <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
             <path d="M21.9 4.2 2.8 11.6c-1.3.5-1.3 1.3-.2 1.6l4.9 1.5 11.4-7.2c.5-.3 1-.1.6.2l-9.2 8.3-.3 5c.5 0 .7-.2 1-.5l2.4-2.3 5 3.7c.9.5 1.6.2 1.8-.8l3.2-15.1c.3-1.4-.5-2-1.5-1.8z" />
           </svg>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1815,8 +1841,8 @@ export function ModernIdCardBack({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.1mm', minWidth: 0 }}>
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: `${(0.85 * sw).toFixed(2)}mm`, minWidth: 0 }}>
+          <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
             <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7v-7h-2.3v-2.8H12V9.1c0-2.3 1.4-3.6 3.5-3.6 1 0 1.9.1 2.1.1v2.5h-1.4c-1.1 0-1.4.5-1.4 1.3v1.8h2.8l-.4 2.8h-2.4v7H19a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z" />
           </svg>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

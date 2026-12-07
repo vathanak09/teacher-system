@@ -37,6 +37,7 @@ import {
   clampNumber,
   deleteStudentCardPreset,
   formatCustomFontCss,
+  getA4DuplexPairsPerSheet,
   getCardDisplayName,
   getDefaultExpiryDateString,
   sanitizeCalibrationConfig,
@@ -53,7 +54,8 @@ import {
   PreprintOverlayCardFace,
 } from './StudentIdCardFace';
 
-const STORAGE_KEY = 'bsis_student_id_card_studio_v3';
+const STORAGE_KEY = 'bsis_student_id_card_studio_v4';
+const LEGACY_STORAGE_KEY_V3 = 'bsis_student_id_card_studio_v3';
 const PRESETS_STORAGE_KEY = 'bsis_student_id_card_presets_v1';
 const PRESETS_FIRESTORE_DOC_ID = 'studentCardPresets';
 const MM_TO_PX = 96 / 25.4;
@@ -104,8 +106,8 @@ function CropCornersOverlay({
   heightMm: number;
   showFoldCenterLine?: boolean;
 }) {
-  const tick = 3.2;
-  const pad = 4;
+  const tick = 2.0;
+  const pad = 3.0;
   const w = widthMm + pad * 2;
   const h = heightMm + pad * 2;
   const stroke = '#64748b';
@@ -137,15 +139,15 @@ function CropCornersOverlay({
         <>
           <line
             x1={pad + widthMm / 2}
-            y1={pad - 3}
+            y1={pad - 2.2}
             x2={pad + widthMm / 2}
-            y2={pad + heightMm + 3}
+            y2={pad + heightMm + 2.2}
             stroke="#475569"
             strokeWidth="0.3"
             strokeDasharray="1.4 1.2"
           />
-          <circle cx={pad + widthMm / 2} cy={pad - 1.5} r="0.45" fill="#475569" />
-          <circle cx={pad + widthMm / 2} cy={pad + heightMm + 1.5} r="0.45" fill="#475569" />
+          <circle cx={pad + widthMm / 2} cy={pad - 1.1} r="0.45" fill="#475569" />
+          <circle cx={pad + widthMm / 2} cy={pad + heightMm + 1.1} r="0.45" fill="#475569" />
         </>
       )}
     </svg>
@@ -197,10 +199,11 @@ function CutAssemblyPairCard({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          fontSize: '6.6pt',
+          fontSize: '6pt',
+          lineHeight: 1.15,
           fontWeight: 700,
           color: '#64748b',
-          marginBottom: '1.6mm',
+          marginBottom: '2.2mm',
           fontFamily: typography.infoFont,
         }}
       >
@@ -390,14 +393,12 @@ export default function StudentIdCardPrintModal({
   const [singlePageMode, setSinglePageMode] = useState<boolean>(false);
   const [activePageIdx, setActivePageIdx] = useState<number>(0);
 
-  // Load persisted studio settings once
+  // Load persisted studio settings once (migrating non-dimension prefs cleanly from v3 to 56x87mm v4)
   useEffect(() => {
     if (typeof window === 'undefined' || hydratedRef.current) return;
     hydratedRef.current = true;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedCardStudioPrefs>;
+      const applyNonDimensionPrefs = (parsed: Partial<PersistedCardStudioPrefs>) => {
         if (parsed.mode === 'preprint_overlay' || parsed.mode === 'modern_duplex') {
           setMode(parsed.mode);
         }
@@ -423,15 +424,6 @@ export default function StudentIdCardPrintModal({
         if (typeof parsed.expiryDate === 'string' && parsed.expiryDate.trim()) {
           setExpiryDate(parsed.expiryDate);
         }
-        if (parsed.calibration) {
-          setCalibration(sanitizeCalibrationConfig(parsed.calibration));
-        }
-        if (parsed.typography) {
-          setTypography(sanitizeTypographyConfig(parsed.typography));
-        }
-        if (parsed.boxesLayout) {
-          setBoxesLayout(sanitizeCardBoxesLayout(parsed.boxesLayout));
-        }
         if (parsed.backContent) {
           setBackContent({
             ...DEFAULT_CARD_BACK_CONTENT,
@@ -449,6 +441,27 @@ export default function StudentIdCardPrintModal({
         }
         if (parsed.perStudentPhotoPosY && typeof parsed.perStudentPhotoPosY === 'object') {
           setPerStudentPhotoPosY(parsed.perStudentPhotoPosY);
+        }
+      };
+
+      const rawV4 = localStorage.getItem(STORAGE_KEY);
+      if (rawV4) {
+        const parsed = JSON.parse(rawV4) as Partial<PersistedCardStudioPrefs>;
+        applyNonDimensionPrefs(parsed);
+        if (parsed.calibration) {
+          setCalibration(sanitizeCalibrationConfig(parsed.calibration));
+        }
+        if (parsed.typography) {
+          setTypography(sanitizeTypographyConfig(parsed.typography));
+        }
+        if (parsed.boxesLayout) {
+          setBoxesLayout(sanitizeCardBoxesLayout(parsed.boxesLayout));
+        }
+      } else {
+        const rawV3 = localStorage.getItem(LEGACY_STORAGE_KEY_V3);
+        if (rawV3) {
+          const parsedV3 = JSON.parse(rawV3) as Partial<PersistedCardStudioPrefs>;
+          applyNonDimensionPrefs(parsedV3);
         }
       }
 
@@ -606,9 +619,11 @@ export default function StudentIdCardPrintModal({
       .filter((s): s is StudentCardData => Boolean(s));
   }, [allStudents, selectedIds]);
 
+  const a4PairsPerSheet = getA4DuplexPairsPerSheet(calibration.cardHeightMm);
+
   const sheets = useMemo(
-    () => buildPrintSheets(selectedStudents, mode, duplexLayout),
-    [selectedStudents, mode, duplexLayout]
+    () => buildPrintSheets(selectedStudents, mode, duplexLayout, calibration.cardHeightMm),
+    [selectedStudents, mode, duplexLayout, calibration.cardHeightMm]
   );
 
   const isA4Preprint = mode === 'preprint_overlay' && preprintPaperMode === 'a4_top_center';
@@ -626,14 +641,14 @@ export default function StudentIdCardPrintModal({
     }
   }, [sheets.length, activePageIdx]);
 
-  // Responsive auto-zoom so 75x103mm cards appear comfortable on screen and A4 fits viewport width
+  // Responsive auto-zoom so 56x87mm cards appear comfortable on screen and A4 fits viewport width
   useEffect(() => {
     if (!isOpen || !autoFitZoom) return;
     const calc = () => {
       const containerW = previewWrapRef.current?.clientWidth || window.innerWidth - 420;
       if (isSingleCardSheet) {
-        const ideal = Math.min(1.55, Math.max(0.85, (containerW - 60) / sheetWidthPx));
-        setZoom(Math.round(Math.min(1.45, ideal) * 100) / 100);
+        const ideal = Math.min(1.85, Math.max(1.0, (containerW - 60) / sheetWidthPx));
+        setZoom(Math.round(Math.min(1.75, ideal) * 100) / 100);
       } else {
         const available = Math.max(320, containerW - 48);
         const fit = Math.min(1.05, Math.max(0.36, available / sheetWidthPx));
@@ -938,7 +953,7 @@ export default function StudentIdCardPrintModal({
               type="button"
               onClick={() => {
                 setAutoFitZoom(false);
-                setZoom((z) => clampNumber(z - 0.12, 0.3, 2, 1));
+                setZoom((z) => clampNumber(z - 0.12, 0.3, 2.5, 1));
               }}
               style={{
                 border: 'none',
@@ -966,7 +981,7 @@ export default function StudentIdCardPrintModal({
               type="button"
               onClick={() => {
                 setAutoFitZoom(false);
-                setZoom((z) => clampNumber(z + 0.12, 0.3, 2, 1));
+                setZoom((z) => clampNumber(z + 0.12, 0.3, 2.5, 1));
               }}
               style={{
                 border: 'none',
@@ -1354,7 +1369,7 @@ export default function StudentIdCardPrintModal({
                 <input
                   type="number"
                   step="0.5"
-                  min="50"
+                  min="40"
                   max="120"
                   value={calibration.cardWidthMm}
                   onChange={(e) => updateCalField('cardWidthMm', Number(e.target.value))}
@@ -1366,7 +1381,7 @@ export default function StudentIdCardPrintModal({
                 <input
                   type="number"
                   step="0.5"
-                  min="70"
+                  min="60"
                   max="150"
                   value={calibration.cardHeightMm}
                   onChange={(e) => updateCalField('cardHeightMm', Number(e.target.value))}
@@ -1374,6 +1389,35 @@ export default function StudentIdCardPrintModal({
                 />
               </label>
             </div>
+
+            {(calibration.cardWidthMm !== 56 || calibration.cardHeightMm !== 87) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCalibration(DEFAULT_CARD_CALIBRATION);
+                  setTypography(DEFAULT_CARD_TYPOGRAPHY);
+                  setBoxesLayout(DEFAULT_CARD_BOXES_LAYOUT);
+                  setSelectedBoxKey(null);
+                }}
+                style={{
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  background: 'rgba(14, 165, 233, 0.16)',
+                  color: '#bae6fd',
+                  borderRadius: '7px',
+                  padding: '0.32rem 0.55rem',
+                  fontSize: '0.71rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.3rem',
+                }}
+              >
+                <AppIcon name="refresh-cw" size={12} />
+                <span>កំណត់ខ្នាត 56×87mm</span>
+              </button>
+            )}
           </div>
 
           {/* 3A. Mode 1 Specific Controls: Calibration for Pre-printed Stock */}
@@ -1394,7 +1438,7 @@ export default function StudentIdCardPrintModal({
                 <b> តែអក្សរ និងរូបថតសិស្ស</b> (១ ទំព័រ ១ សន្លឹក) លើក្រដាសគំរូ!
               </div>
 
-              {/* Paper Alignment Selector: A4 Top-Center vs Exact 75x103mm */}
+              {/* Paper Alignment Selector: A4 Top-Center vs Exact 56x87mm */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
                 <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#e2e8f0' }}>
                   ទីតាំងលើក្រដាសព្រីន (Paper Alignment)
@@ -1705,16 +1749,16 @@ export default function StudentIdCardPrintModal({
                       {
                         id: 'a4_foldable_pair',
                         title: 'A4 បត់ផ្គុំមុខ-ក្រោយជាប់គ្នា (ណែនាំ)',
-                        desc: '២ នាក់/សន្លឹក A4 • កាត់ជុំវិញ រួចបត់តាមបន្ទាត់កណ្តាល',
+                        desc: `${a4PairsPerSheet === 3 ? '៣' : '២'} នាក់/សន្លឹក A4 • កាត់ជុំវិញ រួចបត់តាមបន្ទាត់កណ្តាល`,
                       },
                       {
                         id: 'a4_cut_separated',
                         title: 'A4 កាត់មុខ & ក្រោយដាច់ពីគ្នា',
-                        desc: '២ នាក់/សន្លឹក A4 • គម្លាត 7mm មានសញ្ញាកាត់ ៤ ជ្រុង',
+                        desc: `${a4PairsPerSheet === 3 ? '៣' : '២'} នាក់/សន្លឹក A4 • គម្លាត 7mm មានសញ្ញាកាត់ ៤ ជ្រុង`,
                       },
                       {
                         id: 'single_card_pages',
-                        title: 'ព្រីន ១ ទំព័រ ១ មុខ (75×103mm)',
+                        title: `ព្រីន ១ ទំព័រ ១ មុខ (${calibration.cardWidthMm}×${calibration.cardHeightMm}mm)`,
                         desc: 'ទំព័រមុខ បន្ទាប់មកទំព័រក្រោយ សម្រាប់ម៉ាស៊ីនព្រីនកាត',
                       },
                     ] as Array<{ id: DuplexSheetLayout; title: string; desc: string }>
@@ -2115,7 +2159,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="10"
+                      min="8"
                       max="24"
                       step="0.2"
                       value={typography.khNameFontPt}
@@ -2131,7 +2175,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="6.5"
+                      min="5"
                       max="16"
                       step="0.2"
                       value={typography.enNameFontPt}
@@ -2147,7 +2191,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="6.5"
+                      min="5"
                       max="14"
                       step="0.2"
                       value={typography.idFontPt}
@@ -2163,7 +2207,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="5.5"
+                      min="4.5"
                       max="12"
                       step="0.2"
                       value={typography.infoFontPt}
@@ -2186,7 +2230,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="4"
+                      min="2.5"
                       max="16"
                       step="0.2"
                       value={typography.nameToEngGapMm}
@@ -2202,7 +2246,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="2"
+                      min="1.5"
                       max="14"
                       step="0.2"
                       value={typography.engToInfoGapMm}
@@ -2218,7 +2262,7 @@ export default function StudentIdCardPrintModal({
                     </div>
                     <input
                       type="range"
-                      min="3.5"
+                      min="2.5"
                       max="9"
                       step="0.2"
                       value={typography.infoRowGapMm}
@@ -2611,9 +2655,9 @@ export default function StudentIdCardPrintModal({
                         <input
                           type="number"
                           step="0.5"
-                          min="10"
+                          min="6"
                           max="65"
-                          value={box.widthMm ?? (mode === 'preprint_overlay' ? calibration.photoWidthMm : 20.5)}
+                          value={box.widthMm ?? (mode === 'preprint_overlay' ? calibration.photoWidthMm : 15.6)}
                           onChange={(e) => handleUpdateBox(selectedBoxKey, { widthMm: Number(e.target.value) })}
                           style={{ ...ctrlInputStyle, width: '56px', padding: '0.2rem 0.35rem', fontSize: '0.7rem' }}
                         />
@@ -2621,9 +2665,9 @@ export default function StudentIdCardPrintModal({
                         <input
                           type="number"
                           step="0.5"
-                          min="10"
+                          min="6"
                           max="65"
-                          value={box.heightMm ?? (mode === 'preprint_overlay' ? calibration.photoHeightMm : 25.5)}
+                          value={box.heightMm ?? (mode === 'preprint_overlay' ? calibration.photoHeightMm : 19.6)}
                           onChange={(e) => handleUpdateBox(selectedBoxKey, { heightMm: Number(e.target.value) })}
                           style={{ ...ctrlInputStyle, width: '56px', padding: '0.2rem 0.35rem', fontSize: '0.7rem' }}
                         />
@@ -2970,14 +3014,18 @@ export default function StudentIdCardPrintModal({
                               style={{
                                 width: '100%',
                                 height: '100%',
-                                padding: '12mm 8mm',
+                                padding: sheet.students.length >= 3 ? '5.5mm 8mm' : '12mm 8mm',
                                 boxSizing: 'border-box',
                                 display: 'flex',
                                 flexDirection: 'column',
                                 alignItems: 'center',
                                 justifyContent:
-                                  sheet.students.length === 1 ? 'center' : 'space-evenly',
-                                gap: '10mm',
+                                  sheet.students.length === 1
+                                    ? 'center'
+                                    : sheet.students.length >= 3
+                                    ? 'flex-start'
+                                    : 'space-evenly',
+                                gap: sheet.students.length >= 3 ? '4mm' : '10mm',
                                 background: '#ffffff',
                               }}
                             >

@@ -193,24 +193,24 @@ export type PrintSheetDescriptor<T> =
 
 /**
  * Default millimeter coordinates measured directly from the 745x1024 pre-printed
- * front card template scaled to 75mm (W) x 103mm (H).
+ * front card template scaled to 56mm (W) x 87mm (H).
  */
 export const DEFAULT_CARD_CALIBRATION: StudentCardCalibrationConfig = {
-  cardWidthMm: 75,
-  cardHeightMm: 103,
+  cardWidthMm: 56,
+  cardHeightMm: 87,
   preprintTopMarginMm: 0,
   offsetXMm: 0,
   offsetYMm: 0,
-  idTopMm: 21.6,
-  photoLeftMm: 26.78,
-  photoTopMm: 26.45,
-  photoWidthMm: 19.53,
-  photoHeightMm: 24.44,
-  nameTopMm: 55.8,
-  engNameTopMm: 64.4,
-  infoTopMm: 70.4,
-  infoLeftMm: 5.5,
-  infoRowGapMm: 5.3,
+  idTopMm: 18.2,
+  photoLeftMm: 20.0,
+  photoTopMm: 22.35,
+  photoWidthMm: 14.6,
+  photoHeightMm: 20.65,
+  nameTopMm: 47.1,
+  engNameTopMm: 54.2,
+  infoTopMm: 59.2,
+  infoLeftMm: 3.4,
+  infoRowGapMm: 4.4,
   fontScale: 1.0,
   defaultPhotoPosY: 20,
 };
@@ -219,16 +219,16 @@ export const DEFAULT_CARD_TYPOGRAPHY: StudentCardTypographyConfig = {
   khNameFont: "'Niradei', sans-serif",
   enFont: "'Niradei', sans-serif",
   infoFont: "'Niradei Medium', 'Niradei', sans-serif",
-  khNameFontPt: 16.8,
-  enNameFontPt: 10.4,
-  idFontPt: 9.2,
-  infoFontPt: 8.2,
+  khNameFontPt: 13.4,
+  enNameFontPt: 8.2,
+  idFontPt: 7.4,
+  infoFontPt: 6.4,
   nameLetterSpacingPx: 0,
-  enLetterSpacingPx: 0.3,
-  nameToEngGapMm: 8.6,
-  engToInfoGapMm: 6.0,
-  infoRowGapMm: 5.3,
-  backLineHeight: 1.38,
+  enLetterSpacingPx: 0.2,
+  nameToEngGapMm: 7.1,
+  engToInfoGapMm: 5.0,
+  infoRowGapMm: 4.4,
+  backLineHeight: 1.34,
 };
 
 export const DEFAULT_CARD_BOXES_LAYOUT: CardBoxesLayoutMap = {
@@ -389,21 +389,21 @@ export function sanitizeCalibrationConfig(
   const src = raw && typeof raw === 'object' ? raw : {};
   const d = DEFAULT_CARD_CALIBRATION;
   return {
-    cardWidthMm: clampNumber(src.cardWidthMm, 50, 120, d.cardWidthMm),
-    cardHeightMm: clampNumber(src.cardHeightMm, 70, 150, d.cardHeightMm),
+    cardWidthMm: clampNumber(src.cardWidthMm, 40, 120, d.cardWidthMm),
+    cardHeightMm: clampNumber(src.cardHeightMm, 60, 150, d.cardHeightMm),
     preprintTopMarginMm: clampNumber(src.preprintTopMarginMm, 0, 40, d.preprintTopMarginMm),
     offsetXMm: clampNumber(src.offsetXMm, -15, 15, d.offsetXMm),
     offsetYMm: clampNumber(src.offsetYMm, -15, 15, d.offsetYMm),
     idTopMm: clampNumber(src.idTopMm, 5, 45, d.idTopMm),
-    photoLeftMm: clampNumber(src.photoLeftMm, 5, 65, d.photoLeftMm),
-    photoTopMm: clampNumber(src.photoTopMm, 10, 60, d.photoTopMm),
-    photoWidthMm: clampNumber(src.photoWidthMm, 10, 50, d.photoWidthMm),
-    photoHeightMm: clampNumber(src.photoHeightMm, 12, 55, d.photoHeightMm),
-    nameTopMm: clampNumber(src.nameTopMm, 35, 85, d.nameTopMm),
-    engNameTopMm: clampNumber(src.engNameTopMm, 40, 90, d.engNameTopMm),
-    infoTopMm: clampNumber(src.infoTopMm, 45, 92, d.infoTopMm),
+    photoLeftMm: clampNumber(src.photoLeftMm, 2, 65, d.photoLeftMm),
+    photoTopMm: clampNumber(src.photoTopMm, 8, 60, d.photoTopMm),
+    photoWidthMm: clampNumber(src.photoWidthMm, 8, 50, d.photoWidthMm),
+    photoHeightMm: clampNumber(src.photoHeightMm, 10, 55, d.photoHeightMm),
+    nameTopMm: clampNumber(src.nameTopMm, 25, 85, d.nameTopMm),
+    engNameTopMm: clampNumber(src.engNameTopMm, 30, 90, d.engNameTopMm),
+    infoTopMm: clampNumber(src.infoTopMm, 35, 92, d.infoTopMm),
     infoLeftMm: clampNumber(src.infoLeftMm, 1, 25, d.infoLeftMm),
-    infoRowGapMm: clampNumber(src.infoRowGapMm, 3.2, 10, d.infoRowGapMm),
+    infoRowGapMm: clampNumber(src.infoRowGapMm, 2.5, 10, d.infoRowGapMm),
     fontScale: clampNumber(src.fontScale, 0.75, 1.3, d.fontScale),
     defaultPhotoPosY: clampNumber(src.defaultPhotoPosY, 0, 100, d.defaultPhotoPosY),
   };
@@ -421,15 +421,15 @@ export function sanitizeTypographyConfig(
     khNameFont: pickFont(src.khNameFont, d.khNameFont),
     enFont: pickFont(src.enFont, d.enFont),
     infoFont: pickFont(src.infoFont, d.infoFont),
-    khNameFontPt: clampNumber(src.khNameFontPt, 9, 26, d.khNameFontPt),
-    enNameFontPt: clampNumber(src.enNameFontPt, 6, 18, d.enNameFontPt),
-    idFontPt: clampNumber(src.idFontPt, 6, 15, d.idFontPt),
-    infoFontPt: clampNumber(src.infoFontPt, 5.5, 13, d.infoFontPt),
+    khNameFontPt: clampNumber(src.khNameFontPt, 7, 26, d.khNameFontPt),
+    enNameFontPt: clampNumber(src.enNameFontPt, 5, 18, d.enNameFontPt),
+    idFontPt: clampNumber(src.idFontPt, 5, 15, d.idFontPt),
+    infoFontPt: clampNumber(src.infoFontPt, 4.5, 13, d.infoFontPt),
     nameLetterSpacingPx: clampNumber(src.nameLetterSpacingPx, -1, 6, d.nameLetterSpacingPx),
     enLetterSpacingPx: clampNumber(src.enLetterSpacingPx, -1, 6, d.enLetterSpacingPx),
-    nameToEngGapMm: clampNumber(src.nameToEngGapMm, 3, 18, d.nameToEngGapMm),
-    engToInfoGapMm: clampNumber(src.engToInfoGapMm, 2, 16, d.engToInfoGapMm),
-    infoRowGapMm: clampNumber(src.infoRowGapMm, 3.2, 10, d.infoRowGapMm),
+    nameToEngGapMm: clampNumber(src.nameToEngGapMm, 2, 18, d.nameToEngGapMm),
+    engToInfoGapMm: clampNumber(src.engToInfoGapMm, 1.5, 16, d.engToInfoGapMm),
+    infoRowGapMm: clampNumber(src.infoRowGapMm, 2.5, 10, d.infoRowGapMm),
     backLineHeight: clampNumber(src.backLineHeight, 1.05, 2.0, d.backLineHeight),
   };
 }
@@ -523,10 +523,17 @@ export function getCardDisplayName<T extends StudentCardData>(student: T): strin
   return kh || en || String(student.studentId || 'សិស្ស');
 }
 
+export function getA4DuplexPairsPerSheet(
+  cardHeightMm: number = DEFAULT_CARD_CALIBRATION.cardHeightMm
+): number {
+  return Number.isFinite(cardHeightMm) && cardHeightMm <= 88 ? 3 : 2;
+}
+
 export function buildPrintSheets<T extends StudentCardData>(
   students: T[],
   mode: StudentCardPrintMode,
-  duplexLayout: DuplexSheetLayout
+  duplexLayout: DuplexSheetLayout,
+  cardHeightMm: number = DEFAULT_CARD_CALIBRATION.cardHeightMm
 ): PrintSheetDescriptor<T>[] {
   if (!Array.isArray(students) || students.length === 0) return [];
 
@@ -560,10 +567,11 @@ export function buildPrintSheets<T extends StudentCardData>(
     return pages;
   }
 
-  // A4 portrait cut-and-assemble modes fit 2 students (Front + Back pairs = 150mm x 103mm each) per A4 sheet cleanly
+  // A4 portrait cut-and-assemble modes fit 3 students cleanly at 56x87mm (<=88mm height), or 2 when larger
+  const perSheet = getA4DuplexPairsPerSheet(cardHeightMm);
   const sheets: PrintSheetDescriptor<T>[] = [];
-  for (let i = 0; i < students.length; i += 2) {
-    const slice = students.slice(i, i + 2);
+  for (let i = 0; i < students.length; i += perSheet) {
+    const slice = students.slice(i, i + perSheet);
     const label = slice
       .map((s) => `${getCardDisplayName(s)}${s.studentId ? ` (${s.studentId})` : ''}`)
       .join(' • ');
@@ -608,16 +616,16 @@ export function sanitizeCardBoxTransform(
   };
 
   if (src.widthMm !== undefined && src.widthMm !== null && Number.isFinite(Number(src.widthMm))) {
-    result.widthMm = clampNumber(src.widthMm, 8, 75, 20);
+    result.widthMm = clampNumber(src.widthMm, 6, 75, 20);
   }
   if (src.heightMm !== undefined && src.heightMm !== null && Number.isFinite(Number(src.heightMm))) {
-    result.heightMm = clampNumber(src.heightMm, 8, 75, 24);
+    result.heightMm = clampNumber(src.heightMm, 6, 75, 24);
   }
   if (typeof src.fontFamily === 'string' && src.fontFamily.trim()) {
     result.fontFamily = src.fontFamily.trim();
   }
   if (src.fontSizePt !== undefined && src.fontSizePt !== null && Number.isFinite(Number(src.fontSizePt))) {
-    result.fontSizePt = clampNumber(src.fontSizePt, 5, 32, 12);
+    result.fontSizePt = clampNumber(src.fontSizePt, 4, 32, 12);
   }
   if (
     src.fontWeight !== undefined &&

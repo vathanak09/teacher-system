@@ -1438,7 +1438,7 @@ export default function StudentsPage() {
               fontWeight: 700,
               whiteSpace: 'nowrap',
             }}
-            title="រៀបចំ និងព្រីនកាតសិស្ស (75×103mm លើកាតស្រាប់ ឬ ឌីហ្សាញថ្មី មុខ-ក្រោយ)"
+            title="រៀបចំ និងព្រីនកាតសិស្ស (56×87mm លើកាតស្រាប់ ឬ ឌីហ្សាញថ្មី មុខ-ក្រោយ)"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="2" y="4" width="20" height="16" rx="2" />
