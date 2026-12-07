@@ -353,13 +353,15 @@ body.style-vibrant .desktop-sidebar {
   background: linear-gradient(170deg, var(--accent-primary), var(--accent-secondary) 55%, #ec4899 125%);
 }
 body.style-vibrant .glass-panel {
-  border-radius: 18px;
+  border-radius: calc(18px * var(--app-ui-scale, 1));
 }
 
 
 :root {
   --app-font-family: 'Kantumruy Pro', 'Inter', sans-serif;
   --app-font-size: 16px;
+  --app-ui-scale: 1;
+  --app-icon-scale: 1;
 }
 
 html {
@@ -467,7 +469,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--card-border);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--app-ui-scale, 1));
   box-shadow: var(--shadow-md);
   transition: all 0.3s ease;
 }
@@ -595,14 +597,14 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .nav-link {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.58rem 0.85rem;
-  min-height: 40px;
+  gap: calc(0.75rem * var(--app-ui-scale, 1));
+  padding: calc(0.58rem * var(--app-ui-scale, 1)) calc(0.85rem * var(--app-ui-scale, 1));
+  min-height: calc(40px * var(--app-ui-scale, 1));
   color: rgba(255,255,255,0.78);
   text-decoration: none;
-  border-radius: 11px;
+  border-radius: calc(11px * var(--app-ui-scale, 1));
   transition: all 0.18s ease;
-  font-size: 0.9rem;
+  font-size: calc(0.9rem * var(--app-ui-scale, 1));
   font-family: inherit;
   position: relative;
 }
@@ -652,8 +654,8 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 .nav-link svg {
-  width: 19px;
-  height: 19px;
+  width: calc(19px * var(--app-icon-scale, 1));
+  height: calc(19px * var(--app-icon-scale, 1));
   opacity: 0.92;
   flex-shrink: 0;
 }
@@ -671,15 +673,15 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem 1rem;
-  border-radius: 12px;
+  padding: calc(0.5rem * var(--app-ui-scale, 1)) calc(1rem * var(--app-ui-scale, 1));
+  border-radius: calc(12px * var(--app-ui-scale, 1));
   font-weight: 600;
   cursor: pointer;
   border: none;
   font-family: inherit;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   text-decoration: none;
-  font-size: 0.875rem;
+  font-size: calc(0.875rem * var(--app-ui-scale, 1));
   background: var(--button-secondary-bg);
   color: var(--button-secondary-text);
 }
@@ -708,10 +710,10 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 
 .input-field {
   width: 100%;
-  padding: 0.5rem 0.75rem;
+  padding: calc(0.5rem * var(--app-ui-scale, 1)) calc(0.75rem * var(--app-ui-scale, 1));
   background: var(--card-bg);
   border: 1px solid var(--border-color);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--app-ui-scale, 1));
   color: var(--input-value-color);
   caret-color: var(--input-value-color);
   font-family: inherit;
@@ -880,8 +882,8 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   color: var(--text-primary);
-  width: 44px;
-  height: 44px;
+  width: calc(44px * var(--app-ui-scale, 1));
+  height: calc(44px * var(--app-ui-scale, 1));
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -889,7 +891,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: all 0.2s;
-  font-size: 1.2rem;
+  font-size: calc(1.2rem * var(--app-ui-scale, 1));
 }
 .theme-toggle-btn:hover {
   transform: rotate(15deg);
@@ -1065,9 +1067,9 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-header-icon-btn {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
+    width: calc(36px * var(--app-ui-scale, 1));
+    height: calc(36px * var(--app-ui-scale, 1));
+    border-radius: calc(12px * var(--app-ui-scale, 1));
     border: 1px solid var(--border-color);
     background: var(--main-bg);
     color: var(--text-primary);
@@ -1076,6 +1078,11 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     justify-content: center;
     cursor: pointer;
     touch-action: manipulation;
+  }
+
+  .mobile-header-icon-btn svg {
+    width: calc(18px * var(--app-icon-scale, 1));
+    height: calc(18px * var(--app-icon-scale, 1));
   }
 
   .mobile-header-avatar-btn {
@@ -1149,10 +1156,10 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    min-height: 50px;
-    padding: 3px 2px;
-    border-radius: 14px;
+    gap: calc(3px * var(--app-ui-scale, 1));
+    min-height: calc(50px * var(--app-ui-scale, 1));
+    padding: calc(3px * var(--app-ui-scale, 1)) 2px;
+    border-radius: calc(14px * var(--app-ui-scale, 1));
     border: none;
     background: transparent;
     color: var(--text-secondary);
@@ -1168,9 +1175,9 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-bottom-tab-icon {
-    width: 36px;
-    height: 29px;
-    border-radius: 12px;
+    width: calc(36px * var(--app-ui-scale, 1));
+    height: calc(29px * var(--app-ui-scale, 1));
+    border-radius: calc(12px * var(--app-ui-scale, 1));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1178,17 +1185,17 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-bottom-tab-icon svg {
-    width: 18px;
-    height: 18px;
+    width: calc(18px * var(--app-icon-scale, 1));
+    height: calc(18px * var(--app-icon-scale, 1));
   }
 
   .mobile-bottom-tab.active .mobile-bottom-tab-icon {
-    width: 42px;
+    width: calc(42px * var(--app-ui-scale, 1));
     transform: translateY(-1px);
   }
 
   .mobile-bottom-tab-label {
-    font-size: 10.5px;
+    font-size: calc(10.5px * var(--app-ui-scale, 1));
     font-weight: 600;
     line-height: 1.28;
     white-space: nowrap;
@@ -1927,27 +1934,27 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 
   /* Compact Buttons, Dropdown Triggers & Inputs (matching Students page) */
   .dashboard-main .btn {
-    padding: 0.34rem 0.58rem !important;
-    font-size: 0.8rem !important;
-    border-radius: 8px !important;
-    gap: 0.28rem !important;
+    padding: calc(0.34rem * var(--app-ui-scale, 1)) calc(0.58rem * var(--app-ui-scale, 1)) !important;
+    font-size: calc(0.8rem * var(--app-ui-scale, 1)) !important;
+    border-radius: calc(8px * var(--app-ui-scale, 1)) !important;
+    gap: calc(0.28rem * var(--app-ui-scale, 1)) !important;
     line-height: 1.25 !important;
   }
 
   .dashboard-main .btn:has(> svg:only-child) {
-    padding: 0.36rem 0.46rem !important;
+    padding: calc(0.36rem * var(--app-ui-scale, 1)) calc(0.46rem * var(--app-ui-scale, 1)) !important;
   }
 
   .dashboard-main button:not(.btn):not(.input-field):not(.glass-panel):not(.theme-toggle-btn):not(.dashboard-kpi-card):not([data-search-clear="true"]):not([style*="border-radius: 50%"]):not([style*="width:"]):not([style*="height:"]):not([style*="padding: 0"]):not(:has(> svg:only-child)):not(table button) {
-    padding: 0.34rem 0.58rem !important;
-    font-size: 0.8rem !important;
+    padding: calc(0.34rem * var(--app-ui-scale, 1)) calc(0.58rem * var(--app-ui-scale, 1)) !important;
+    font-size: calc(0.8rem * var(--app-ui-scale, 1)) !important;
     line-height: 1.25 !important;
   }
 
   .dashboard-main .input-field {
-    padding: 0.34rem 0.58rem !important;
-    font-size: 0.82rem !important;
-    border-radius: 8px !important;
+    padding: calc(0.34rem * var(--app-ui-scale, 1)) calc(0.58rem * var(--app-ui-scale, 1)) !important;
+    font-size: calc(0.82rem * var(--app-ui-scale, 1)) !important;
+    border-radius: calc(8px * var(--app-ui-scale, 1)) !important;
   }
 
   .dashboard-main *:has(> button[data-search-clear="true"]) > input.input-field,
@@ -3562,17 +3569,17 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 .desktop-utility-btn {
-  padding: 0.34rem 0.68rem;
-  border-radius: 9px;
+  padding: calc(0.34rem * var(--app-ui-scale, 1)) calc(0.68rem * var(--app-ui-scale, 1));
+  border-radius: calc(9px * var(--app-ui-scale, 1));
   border: 1px solid var(--border-color);
   background: var(--main-bg);
   color: var(--text-primary);
-  font-size: 0.78rem;
+  font-size: calc(0.78rem * var(--app-ui-scale, 1));
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 0.34rem;
+  gap: calc(0.34rem * var(--app-ui-scale, 1));
   white-space: nowrap;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
@@ -3593,9 +3600,9 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 .desktop-utility-icon-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: calc(32px * var(--app-ui-scale, 1));
+  height: calc(32px * var(--app-ui-scale, 1));
+  border-radius: calc(9px * var(--app-ui-scale, 1));
   border: 1px solid var(--border-color);
   background: var(--main-bg);
   color: var(--text-primary);
@@ -3603,6 +3610,11 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.desktop-utility-icon-btn svg {
+  width: calc(16px * var(--app-icon-scale, 1));
+  height: calc(16px * var(--app-icon-scale, 1));
 }
 
 .desktop-bookmark-bar {
@@ -3648,14 +3660,14 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.36rem;
-  height: 31px;
-  padding: 0 0.62rem;
+  gap: calc(0.36rem * var(--app-ui-scale, 1));
+  height: calc(31px * var(--app-ui-scale, 1));
+  padding: 0 calc(0.62rem * var(--app-ui-scale, 1));
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-primary);
-  font-size: 0.8rem;
+  font-size: calc(0.8rem * var(--app-ui-scale, 1));
   font-weight: 600;
   font-family: inherit;
   text-decoration: none;
@@ -3735,14 +3747,14 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
+  width: calc(15px * var(--app-icon-scale, 1));
+  height: calc(15px * var(--app-icon-scale, 1));
   flex-shrink: 0;
 }
 
 .bookmark-pill-icon svg {
-  width: 15px;
-  height: 15px;
+  width: calc(15px * var(--app-icon-scale, 1));
+  height: calc(15px * var(--app-icon-scale, 1));
 }
 
 .bookmark-pill-label {
@@ -4162,4 +4174,24 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 [data-theme="dark"] .post-text-panel-sheet [style*="color: #111"],
 [data-theme="dark"] .post-text-panel-sheet [style*="color: #333"] {
   color: #f1f5f9 !important;
+}
+
+/* ==========================================================================
+   Preserve physical dimensions on Print Sheets, ID Cards, and Certificates
+   ========================================================================== */
+.print-custom-scope,
+.student-id-card-root,
+.cert-richtext-box,
+.bsis-print-doc-sheet,
+#payment-print-portal-root,
+#exam-notice-print-portal-root {
+  --app-ui-scale: 1;
+  --app-icon-scale: 1;
+}
+
+@media print {
+  :root {
+    --app-ui-scale: 1 !important;
+    --app-icon-scale: 1 !important;
+  }
 }

@@ -5,12 +5,171 @@ import { AppIcon } from '@/components/AppIcons';
 import {
   APP_FONT_OPTIONS,
   APP_FONT_SIZE_PRESETS,
+  APP_ICON_SCALE_PRESETS,
+  APP_UI_SCALE_PRESETS,
   AppTypographyConfig,
   MAX_APP_FONT_SIZE_PX,
+  MAX_APP_ICON_SCALE_PCT,
+  MAX_APP_UI_SCALE_PCT,
   MIN_APP_FONT_SIZE_PX,
+  MIN_APP_ICON_SCALE_PCT,
+  MIN_APP_UI_SCALE_PCT,
   clampAppFontSizePx,
+  clampAppIconScalePct,
+  clampAppUiScalePct,
   resolveAppFontCss,
 } from '@/utils/appTypography';
+
+interface ScalePresetItem {
+  label: string;
+  value: number;
+}
+
+interface ScaleControlCardProps {
+  title: string;
+  description: string;
+  unit: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  presets: ScalePresetItem[];
+  badgeBg: string;
+  badgeColor: string;
+  onUpdate: (nextValue: number) => void;
+}
+
+function ScaleControlCard({
+  title,
+  description,
+  unit,
+  value,
+  min,
+  max,
+  step,
+  presets,
+  badgeBg,
+  badgeColor,
+  onUpdate,
+}: ScaleControlCardProps) {
+  const clampVal = (v: number) => Math.max(min, Math.min(max, Math.round(v)));
+
+  return (
+    <div className="glass-panel" style={{ padding: '1.35rem', borderRadius: '16px' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+          flexWrap: 'wrap',
+          marginBottom: '0.95rem',
+        }}
+      >
+        <div>
+          <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+            {title}
+          </h2>
+          <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            {description}
+          </p>
+        </div>
+        <span
+          style={{
+            padding: '0.3rem 0.8rem',
+            borderRadius: '999px',
+            background: badgeBg,
+            color: badgeColor,
+            fontSize: '0.88rem',
+            fontWeight: 800,
+          }}
+        >
+          {value}
+          {unit}
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+        {presets.map((preset) => {
+          const active = value === preset.value;
+          return (
+            <button
+              key={preset.value}
+              type="button"
+              onClick={() => onUpdate(preset.value)}
+              style={{
+                padding: '0.45rem 0.85rem',
+                borderRadius: '9px',
+                border: active
+                  ? '1.5px solid var(--primary-color, #2563eb)'
+                  : '1px solid var(--border-color)',
+                background: active ? 'var(--primary-color, #2563eb)' : 'var(--main-bg)',
+                color: active ? '#ffffff' : 'var(--text-primary)',
+                fontSize: '0.82rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={() => onUpdate(clampVal(value - step))}
+          disabled={value <= min}
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '9px',
+            border: '1px solid var(--border-color)',
+            background: 'var(--main-bg)',
+            color: 'var(--text-primary)',
+            fontSize: '1.1rem',
+            fontWeight: 800,
+            cursor: value <= min ? 'not-allowed' : 'pointer',
+            opacity: value <= min ? 0.45 : 1,
+          }}
+        >
+          −
+        </button>
+
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onUpdate(Number(e.target.value))}
+          style={{ flex: '1 1 220px', accentColor: 'var(--primary-color, #2563eb)', cursor: 'pointer' }}
+        />
+
+        <button
+          type="button"
+          onClick={() => onUpdate(clampVal(value + step))}
+          disabled={value >= max}
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '9px',
+            border: '1px solid var(--border-color)',
+            background: 'var(--main-bg)',
+            color: 'var(--text-primary)',
+            fontSize: '1.1rem',
+            fontWeight: 800,
+            cursor: value >= max ? 'not-allowed' : 'pointer',
+            opacity: value >= max ? 0.45 : 1,
+          }}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export interface AppTypographySettingsPanelProps {
   config: AppTypographyConfig;
@@ -183,137 +342,77 @@ export default function AppTypographySettingsPanel({
       </div>
 
       {/* 2. App Font Size */}
+      <ScaleControlCard
+        title="ទំហំអក្សរទូទាំងកម្មវិធី (Font Size)"
+        description={`កែសម្រួលទំហំអក្សរគោលពី ${MIN_APP_FONT_SIZE_PX}px ដល់ ${MAX_APP_FONT_SIZE_PX}px`}
+        unit="px"
+        value={config.fontSizePx}
+        min={MIN_APP_FONT_SIZE_PX}
+        max={MAX_APP_FONT_SIZE_PX}
+        step={1}
+        presets={APP_FONT_SIZE_PRESETS.map((p) => ({ label: p.label, value: p.sizePx }))}
+        badgeBg="rgba(16, 185, 129, 0.14)"
+        badgeColor="#059669"
+        onUpdate={(nextPx) => onChange({ ...config, fontSizePx: clampAppFontSizePx(nextPx) })}
+      />
+
+      {/* 3. UI Element Scale (Buttons, Inputs, Menus & Cards) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+          gap: '1.15rem',
+        }}
+      >
+        <ScaleControlCard
+          title="ទំហំធាតុ UI (Buttons, Inputs & Menus)"
+          description={`សារ៉េទំហំប៊ូតុង ប្រអប់បញ្ចូល ម៉ឺនុយ និងគម្លាតពី ${MIN_APP_UI_SCALE_PCT}% ដល់ ${MAX_APP_UI_SCALE_PCT}%`}
+          unit="%"
+          value={config.uiScalePct}
+          min={MIN_APP_UI_SCALE_PCT}
+          max={MAX_APP_UI_SCALE_PCT}
+          step={5}
+          presets={APP_UI_SCALE_PRESETS.map((p) => ({ label: p.label, value: p.pct }))}
+          badgeBg="rgba(59, 130, 246, 0.14)"
+          badgeColor="#2563eb"
+          onUpdate={(nextPct) => onChange({ ...config, uiScalePct: clampAppUiScalePct(nextPct) })}
+        />
+
+        <ScaleControlCard
+          title="ទំហំអាយខុន (Icon Size)"
+          description={`សារ៉េទំហំអាយខុនទូទាំងកម្មវិធីពី ${MIN_APP_ICON_SCALE_PCT}% ដល់ ${MAX_APP_ICON_SCALE_PCT}%`}
+          unit="%"
+          value={config.iconScalePct}
+          min={MIN_APP_ICON_SCALE_PCT}
+          max={MAX_APP_ICON_SCALE_PCT}
+          step={5}
+          presets={APP_ICON_SCALE_PRESETS.map((p) => ({ label: p.label, value: p.pct }))}
+          badgeBg="rgba(168, 85, 247, 0.14)"
+          badgeColor="#7c3aed"
+          onUpdate={(nextPct) => onChange({ ...config, iconScalePct: clampAppIconScalePct(nextPct) })}
+        />
+      </div>
+
+      {/* 4. Live Preview & Actions */}
       <div className="glass-panel" style={{ padding: '1.35rem', borderRadius: '16px' }}>
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '0.75rem',
+            gap: '0.5rem',
             flexWrap: 'wrap',
-            marginBottom: '0.95rem',
-          }}
-        >
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              ទំហំអក្សរទូទាំងកម្មវិធី (Font Size)
-            </h2>
-            <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              កែសម្រួលទំហំអក្សរគោលពី {MIN_APP_FONT_SIZE_PX}px ដល់ {MAX_APP_FONT_SIZE_PX}px
-            </p>
-          </div>
-          <span
-            style={{
-              padding: '0.3rem 0.8rem',
-              borderRadius: '999px',
-              background: 'rgba(16, 185, 129, 0.14)',
-              color: '#059669',
-              fontSize: '0.88rem',
-              fontWeight: 800,
-            }}
-          >
-            {config.fontSizePx}px
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
-          {APP_FONT_SIZE_PRESETS.map((preset) => {
-            const active = config.fontSizePx === preset.sizePx;
-            return (
-              <button
-                key={preset.sizePx}
-                type="button"
-                onClick={() => onChange({ ...config, fontSizePx: preset.sizePx })}
-                style={{
-                  padding: '0.45rem 0.85rem',
-                  borderRadius: '9px',
-                  border: active
-                    ? '1.5px solid var(--primary-color, #2563eb)'
-                    : '1px solid var(--border-color)',
-                  background: active ? 'var(--primary-color, #2563eb)' : 'var(--main-bg)',
-                  color: active ? '#ffffff' : 'var(--text-primary)',
-                  fontSize: '0.82rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() =>
-              onChange({ ...config, fontSizePx: clampAppFontSizePx(config.fontSizePx - 1) })
-            }
-            disabled={config.fontSizePx <= MIN_APP_FONT_SIZE_PX}
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '9px',
-              border: '1px solid var(--border-color)',
-              background: 'var(--main-bg)',
-              color: 'var(--text-primary)',
-              fontSize: '1.1rem',
-              fontWeight: 800,
-              cursor: config.fontSizePx <= MIN_APP_FONT_SIZE_PX ? 'not-allowed' : 'pointer',
-              opacity: config.fontSizePx <= MIN_APP_FONT_SIZE_PX ? 0.45 : 1,
-            }}
-          >
-            −
-          </button>
-
-          <input
-            type="range"
-            min={MIN_APP_FONT_SIZE_PX}
-            max={MAX_APP_FONT_SIZE_PX}
-            step={1}
-            value={config.fontSizePx}
-            onChange={(e) =>
-              onChange({ ...config, fontSizePx: clampAppFontSizePx(e.target.value) })
-            }
-            style={{ flex: '1 1 220px', accentColor: 'var(--primary-color, #2563eb)', cursor: 'pointer' }}
-          />
-
-          <button
-            type="button"
-            onClick={() =>
-              onChange({ ...config, fontSizePx: clampAppFontSizePx(config.fontSizePx + 1) })
-            }
-            disabled={config.fontSizePx >= MAX_APP_FONT_SIZE_PX}
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '9px',
-              border: '1px solid var(--border-color)',
-              background: 'var(--main-bg)',
-              color: 'var(--text-primary)',
-              fontSize: '1.1rem',
-              fontWeight: 800,
-              cursor: config.fontSizePx >= MAX_APP_FONT_SIZE_PX ? 'not-allowed' : 'pointer',
-              opacity: config.fontSizePx >= MAX_APP_FONT_SIZE_PX ? 0.45 : 1,
-            }}
-          >
-            +
-          </button>
-        </div>
-      </div>
-
-      {/* 3. Live Preview & Actions */}
-      <div className="glass-panel" style={{ padding: '1.35rem', borderRadius: '16px' }}>
-        <div
-          style={{
-            fontSize: '0.82rem',
-            fontWeight: 700,
-            color: 'var(--text-secondary)',
             marginBottom: '0.65rem',
           }}
         >
-          មើលសាកល្បង (Live Preview)
+          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+            មើលសាកល្បង (Live Preview)
+          </span>
+          <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+            អក្សរ {config.fontSizePx}px · UI {config.uiScalePct}% · អាយខុន {config.iconScalePct}%
+          </span>
         </div>
+
         <div
           style={{
             padding: '1rem 1.15rem',
@@ -323,14 +422,61 @@ export default function AppTypographySettingsPanel({
             fontFamily: activeCssFamily,
             fontSize: `${config.fontSizePx}px`,
             lineHeight: 1.6,
-          }}
+            '--app-ui-scale': (config.uiScalePct / 100).toFixed(2),
+            '--app-icon-scale': (config.iconScalePct / 100).toFixed(2),
+          } as React.CSSProperties}
         >
           <div style={{ fontSize: '1.2em', fontWeight: 800, color: 'var(--text-primary)' }}>
             សាលាអន្តរជាតិប្រេនស្តម — BSIS Teacher & Student System
           </div>
-          <p style={{ margin: '0.4rem 0 0', color: 'var(--text-secondary)' }}>
-            នេះគឺជាទំហំ និងពុម្ពអក្សរដែលនឹងបង្ហាញលើផ្ទាំងគ្រប់គ្រង តារាងពិន្ទុ និងទម្រង់បំពេញទូទាំងប្រព័ន្ធ ({config.fontSizePx}px)។
+          <p style={{ margin: '0.4rem 0 0.85rem', color: 'var(--text-secondary)' }}>
+            នេះគឺជាទំហំអក្សរ ប៊ូតុង អាយខុន និងធាតុ UI ដែលនឹងបង្ហាញលើផ្ទាំងគ្រប់គ្រង ({config.fontSizePx}px, UI {config.uiScalePct}%, Icon {config.iconScalePct}%)។
           </p>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.65rem',
+              flexWrap: 'wrap',
+              paddingTop: '0.75rem',
+              borderTop: '1px dashed var(--border-color)',
+            }}
+          >
+            <button type="button" className="btn btn-primary" style={{ gap: '0.4rem' }}>
+              <AppIcon name="check" size={16} />
+              ប៊ូតុងគោល
+            </button>
+            <button type="button" className="btn" style={{ gap: '0.4rem' }}>
+              <AppIcon name="search" size={16} />
+              ស្វែងរក
+            </button>
+            <span className="bookmark-pill active" style={{ cursor: 'default' }}>
+              <span className="bookmark-pill-icon">
+                <AppIcon name="home" size={15} />
+              </span>
+              <span className="bookmark-pill-label">ម៉ឺនុយរហ័ស</span>
+            </span>
+            <input
+              type="text"
+              readOnly
+              value="ប្រអប់បញ្ចូល (Input)"
+              className="input-field"
+              style={{ width: 'auto', minWidth: '175px', flex: '0 1 220px' }}
+            />
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.55rem',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <AppIcon name="bell" size={18} />
+              <AppIcon name="users" size={18} />
+              <AppIcon name="sliders" size={18} />
+            </span>
+          </div>
         </div>
 
         <div
@@ -360,7 +506,7 @@ export default function AppTypographySettingsPanel({
             disabled={isSaving}
             className="btn btn-primary"
           >
-            {isSaving ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកពុម្ពអក្សរ និងទំហំ'}
+            {isSaving ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកពុម្ពអក្សរ និងទំហំ UI'}
           </button>
         </div>
       </div>

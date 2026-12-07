@@ -48,6 +48,12 @@ export default function RootLayout({
                     if (typo && typeof typo.fontSizePx === 'number' && typo.fontSizePx >= 12 && typo.fontSizePx <= 22) {
                       document.documentElement.style.setProperty('--app-font-size', typo.fontSizePx + 'px');
                     }
+                    if (typo && typeof typo.uiScalePct === 'number' && typo.uiScalePct >= 80 && typo.uiScalePct <= 125) {
+                      document.documentElement.style.setProperty('--app-ui-scale', (typo.uiScalePct / 100).toFixed(2));
+                    }
+                    if (typo && typeof typo.iconScalePct === 'number' && typo.iconScalePct >= 80 && typo.iconScalePct <= 140) {
+                      document.documentElement.style.setProperty('--app-icon-scale', (typo.iconScalePct / 100).toFixed(2));
+                    }
                     if (typo && typo.fontKey === 'custom' && typo.customFontName) {
                       var cleanCustom = String(typo.customFontName).replace(/["';{}<>]/g, '').trim();
                       if (cleanCustom) {

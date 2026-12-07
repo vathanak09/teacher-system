@@ -14,6 +14,8 @@ import {
   AppTypographyConfig,
   DEFAULT_APP_FONT_KEY,
   DEFAULT_APP_FONT_SIZE_PX,
+  DEFAULT_APP_ICON_SCALE_PCT,
+  DEFAULT_APP_UI_SCALE_PCT,
   applyAppTypographyToDocument,
   persistAppTypographyToLocalStorage,
   sanitizeAppTypography,
@@ -169,6 +171,8 @@ export default function SettingsPage() {
     fontKey: DEFAULT_APP_FONT_KEY,
     customFontName: '',
     fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
+    uiScalePct: DEFAULT_APP_UI_SCALE_PCT,
+    iconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
   });
   const [isSavingTypography, setIsSavingTypography] = useState(false);
 
@@ -557,7 +561,7 @@ export default function SettingsPage() {
       applyAppTypographyToDocument(clean);
       persistAppTypographyToLocalStorage(clean);
       await updateSettings({ appTypography: clean });
-      showToast('រក្សាទុកពុម្ពអក្សរ និងទំហំអក្សរដោយជោគជ័យ!');
+      showToast('រក្សាទុកពុម្ពអក្សរ និងទំហំ UI ដោយជោគជ័យ!');
     } finally {
       setIsSavingTypography(false);
     }
@@ -568,12 +572,14 @@ export default function SettingsPage() {
       fontKey: DEFAULT_APP_FONT_KEY,
       customFontName: '',
       fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
+      uiScalePct: DEFAULT_APP_UI_SCALE_PCT,
+      iconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
     };
     setAppTypography(defaults);
     applyAppTypographyToDocument(defaults);
     persistAppTypographyToLocalStorage(defaults);
     await updateSettings({ appTypography: defaults });
-    showToast('ត្រឡប់ពុម្ពអក្សរ និងទំហំដើមវិញដោយជោគជ័យ!');
+    showToast('ត្រឡប់ពុម្ពអក្សរ និងទំហំ UI ដើមវិញដោយជោគជ័យ!');
   };
 
   if (role !== 'admin') return null;
@@ -657,7 +663,7 @@ export default function SettingsPage() {
     },
     {
       key: 'appearance',
-      label: 'ពុម្ពអក្សរ & ទំហំ',
+      label: 'ពុម្ពអក្សរ & ទំហំ UI',
       icon: (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <polyline points="4 7 4 4 20 4 20 7"></polyline>

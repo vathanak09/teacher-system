@@ -78,6 +78,7 @@ export function AppIcon({
   style?: React.CSSProperties;
   className?: string;
 }) {
+  const scaledSize = `calc(${size}px * var(--app-icon-scale, 1))`;
   const common = {
     width: size,
     height: size,
@@ -87,7 +88,14 @@ export function AppIcon({
     strokeWidth,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    style: { flexShrink: 0, display: 'inline-block', verticalAlign: 'middle', ...style },
+    style: {
+      flexShrink: 0,
+      display: 'inline-block',
+      verticalAlign: 'middle',
+      width: scaledSize,
+      height: scaledSize,
+      ...style,
+    },
     className,
   };
 

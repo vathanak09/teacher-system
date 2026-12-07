@@ -10,6 +10,8 @@ export interface AppTypographyConfig {
   fontKey: string;
   customFontName: string;
   fontSizePx: number;
+  uiScalePct: number;
+  iconScalePct: number;
 }
 
 export const APP_TYPOGRAPHY_LS_KEY = 'bsis_app_typography_v1';
@@ -17,6 +19,12 @@ export const DEFAULT_APP_FONT_KEY = 'kantumruy-pro';
 export const DEFAULT_APP_FONT_SIZE_PX = 16;
 export const MIN_APP_FONT_SIZE_PX = 12;
 export const MAX_APP_FONT_SIZE_PX = 22;
+export const DEFAULT_APP_UI_SCALE_PCT = 100;
+export const MIN_APP_UI_SCALE_PCT = 80;
+export const MAX_APP_UI_SCALE_PCT = 125;
+export const DEFAULT_APP_ICON_SCALE_PCT = 100;
+export const MIN_APP_ICON_SCALE_PCT = 80;
+export const MAX_APP_ICON_SCALE_PCT = 140;
 
 export const APP_FONT_OPTIONS: AppFontOption[] = [
   {
@@ -113,10 +121,36 @@ export const APP_FONT_SIZE_PRESETS: { label: string; sizePx: number }[] = [
   { label: 'ធំខ្លាំង (20px)', sizePx: 20 },
 ];
 
+export const APP_UI_SCALE_PRESETS: { label: string; pct: number }[] = [
+  { label: 'បង្រួម (85%)', pct: 85 },
+  { label: 'លំនាំដើម (100%)', pct: 100 },
+  { label: 'ធំល្មម (110%)', pct: 110 },
+  { label: 'ធំ (120%)', pct: 120 },
+];
+
+export const APP_ICON_SCALE_PRESETS: { label: string; pct: number }[] = [
+  { label: 'តូច (85%)', pct: 85 },
+  { label: 'លំនាំដើម (100%)', pct: 100 },
+  { label: 'ធំល្មម (115%)', pct: 115 },
+  { label: 'ធំ (130%)', pct: 130 },
+];
+
 export function clampAppFontSizePx(val: unknown): number {
   const num = Number(val);
   if (!Number.isFinite(num)) return DEFAULT_APP_FONT_SIZE_PX;
   return Math.max(MIN_APP_FONT_SIZE_PX, Math.min(MAX_APP_FONT_SIZE_PX, Math.round(num)));
+}
+
+export function clampAppUiScalePct(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return DEFAULT_APP_UI_SCALE_PCT;
+  return Math.max(MIN_APP_UI_SCALE_PCT, Math.min(MAX_APP_UI_SCALE_PCT, Math.round(num)));
+}
+
+export function clampAppIconScalePct(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return DEFAULT_APP_ICON_SCALE_PCT;
+  return Math.max(MIN_APP_ICON_SCALE_PCT, Math.min(MAX_APP_ICON_SCALE_PCT, Math.round(num)));
 }
 
 export function sanitizeAppTypography(raw: any): AppTypographyConfig {
@@ -128,10 +162,14 @@ export function sanitizeAppTypography(raw: any): AppTypographyConfig {
       ? raw.customFontName.replace(/["';{}<>]/g, '').trim()
       : '';
   const fontSizePx = clampAppFontSizePx(raw?.fontSizePx);
+  const uiScalePct = clampAppUiScalePct(raw?.uiScalePct);
+  const iconScalePct = clampAppIconScalePct(raw?.iconScalePct);
   return {
     fontKey,
     customFontName,
     fontSizePx,
+    uiScalePct,
+    iconScalePct,
   };
 }
 
@@ -170,6 +208,8 @@ export function applyAppTypographyToDocument(cfg: AppTypographyConfig): void {
   const root = document.documentElement;
   root.style.setProperty('--app-font-family', cssFamily);
   root.style.setProperty('--app-font-size', `${safeCfg.fontSizePx}px`);
+  root.style.setProperty('--app-ui-scale', (safeCfg.uiScalePct / 100).toFixed(2));
+  root.style.setProperty('--app-icon-scale', (safeCfg.iconScalePct / 100).toFixed(2));
   if (safeCfg.fontKey === 'custom' && safeCfg.customFontName) {
     ensureCustomGoogleFontLoaded(safeCfg.customFontName);
   } else {
