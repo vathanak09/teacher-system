@@ -66,6 +66,21 @@ export default function ToolsMenuPage() {
       color: 'rgba(236, 72, 153, 0.1)',
       border: 'rgba(236, 72, 153, 0.3)'
     },
+    {
+      id: 'cover-studio',
+      title: 'កម្មវិធីបង្កើតក្រប Cover (Cover Studio)',
+      description: 'រចនាក្រប Blog Post, Facebook និងមេរៀនស្អាតៗ មាន ៣៦ Background, ១២ ទម្រង់ប្លង់, រក្សាទុកគម្រូក្នុង DB និងទាញយកគុណភាពច្បាស់ x1–x6។',
+      icon: (
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#4f46e5' }}>
+          <rect x="3" y="4" width="18" height="16" rx="3" />
+          <path d="M7 9h6M7 13h10M7 16h5" />
+          <circle cx="16.5" cy="8.5" r="1.5" />
+        </svg>
+      ),
+      path: '/dashboard/tools/cover-studio',
+      color: 'rgba(79, 70, 229, 0.12)',
+      border: 'rgba(79, 70, 229, 0.35)'
+    },
     // Future tools can be added here
   ];
 

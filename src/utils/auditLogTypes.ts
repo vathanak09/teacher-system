@@ -80,6 +80,7 @@ export const AUDIT_MODULE_META: Record<string, AuditModuleInfo> = {
   settings: { label: 'ការកំណត់ប្រព័ន្ធ', color: '#64748b', category: 'system' },
   photoFrameTemplates: { label: 'គម្រូស៊ុមរូប', color: '#7c3aed', category: 'content' },
   photoFrameConfig: { label: 'កំណត់ស៊ុមរូប', color: '#6d28d9', category: 'system' },
+  blogCoverPresets: { label: 'គម្រូក្រប Cover', color: '#4f46e5', category: 'content' },
 };
 
 export const AUDITED_MODULES: readonly string[] = [
