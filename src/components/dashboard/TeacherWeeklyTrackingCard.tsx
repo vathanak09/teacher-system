@@ -23,10 +23,20 @@ import {
   normalizeEntry,
   resolveCurrentWeekForMonth,
 } from '@/components/teacher-tracking/trackingModel';
-import { updateTeacherTrackingWeekEntry } from '@/services/db';
+import { updateTeacherTrackingWeekEntry, topicPrintRequestService } from '@/services/db';
+import type { EnrichedClassSummary } from './dashboardMetrics';
+import { TopicPrintCellList, TopicPrintRequestModal } from '@/components/teacher-tracking/TopicPrintRequestModal';
+import {
+  TeacherClassCopyOption,
+  TopicPrintRequest,
+  filterTopicPrintRequests,
+  mergeRequestIntoTopicTitle,
+} from '@/components/teacher-tracking/topicPrintModel';
 
 interface TeacherWeeklyTrackingCardProps {
   teacherId: string;
+  teacherName?: string;
+  classes?: EnrichedClassSummary[];
   trackingMonth: string;
   trackingMonthKh: string;
   trackingDoc: MonthlyTrackingDoc | null;
@@ -71,11 +81,32 @@ const hasWeekEntryActivity = (entry: TeacherWeekEntry): boolean =>
 
 export default function TeacherWeeklyTrackingCard({
   teacherId,
+  teacherName = '',
+  classes = [],
   trackingMonth,
   trackingMonthKh,
   trackingDoc,
   isAdminInspecting = false,
 }: TeacherWeeklyTrackingCardProps) {
+  const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [editingPrintRequest, setEditingPrintRequest] = useState<TopicPrintRequest | null>(null);
+
+  useEffect(() => {
+    const unsub = topicPrintRequestService.subscribeAll((list) => {
+      setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
+    });
+    return () => unsub();
+  }, []);
+
+  const classOptions = useMemo<TeacherClassCopyOption[]>(() => {
+    if (!Array.isArray(classes) || classes.length === 0) return [];
+    return classes.map((ec) => ({
+      id: String(ec.cls?.id || ''),
+      name: String(ec.cls?.className || ec.cls?.classCode || 'ថ្នាក់រៀន'),
+      activeStudentCount: Array.isArray(ec.activeStudents) ? ec.activeStudents.length : 0,
+    }));
+  }, [classes]);
   const enableWeek5 = useMemo(() => {
     const [y, m] = trackingMonth.split('-').map(Number);
     const daysInMonth = y && m ? new Date(y, m, 0).getDate() : 30;
@@ -101,6 +132,22 @@ export default function TeacherWeeklyTrackingCard({
   const serverEntry = useMemo(
     () => normalizeEntry(trackingDoc?.records?.[teacherId]?.[selectedWeek]),
     [trackingDoc, teacherId, selectedWeek]
+  );
+
+  const weekPrintRequests = useMemo(
+    () =>
+      allPrintRequests.filter(
+        (r) =>
+          r.monthKey === trackingMonth &&
+          r.weekKey === selectedWeek &&
+          r.teacherId === teacherId
+      ),
+    [allPrintRequests, trackingMonth, selectedWeek, teacherId]
+  );
+
+  const hasPrintedWeekRequest = useMemo(
+    () => weekPrintRequests.some((r) => r.status === 'printed'),
+    [weekPrintRequests]
   );
 
   const [draftEntry, setDraftEntry] = useState<TeacherWeekEntry>(serverEntry);
@@ -742,6 +789,32 @@ export default function TeacherWeeklyTrackingCard({
               <AppIcon name="book-open" size={15} style={{ color: '#059669' }} />
               រៀន Topic (ចំនួន & ចំណងជើង)
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPrintRequest(null);
+                setIsPrintModalOpen(true);
+              }}
+              style={{
+                height: '26px',
+                padding: '0 0.55rem',
+                borderRadius: '8px',
+                border: '1px solid rgba(59, 130, 246, 0.35)',
+                background: 'rgba(59, 130, 246, 0.12)',
+                color: '#2563eb',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.26rem',
+                whiteSpace: 'nowrap',
+              }}
+              title="ស្នើឱ្យសាលា Print Topic ដោយភ្ជាប់ Post ID"
+            >
+              <AppIcon name="printer" size={12} />
+              <span>+ ស្នើ Print Topic</span>
+            </button>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
@@ -821,6 +894,36 @@ export default function TeacherWeeklyTrackingCard({
               minHeight: '48px',
               fontFamily: 'inherit',
               outline: 'none',
+            }}
+          />
+
+          {hasPrintedWeekRequest && (
+            <div
+              style={{
+                padding: '0.38rem 0.55rem',
+                borderRadius: '8px',
+                background: 'rgba(16, 185, 129, 0.14)',
+                border: '1px solid rgba(16, 185, 129, 0.32)',
+                color: '#059669',
+                fontSize: '0.73rem',
+                fontWeight: 800,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+              }}
+            >
+              <AppIcon name="check-circle" size={14} />
+              <span>សាលាបាន Print Topic រួចរាល់ — អាចមកយកឯកសារបាន!</span>
+            </div>
+          )}
+
+          <TopicPrintCellList
+            requests={weekPrintRequests}
+            canToggleStatus={Boolean(isAdminInspecting)}
+            actorName={isAdminInspecting ? 'Admin' : teacherName}
+            onEdit={(req) => {
+              setEditingPrintRequest(req);
+              setIsPrintModalOpen(true);
             }}
           />
         </div>
@@ -1104,6 +1207,38 @@ export default function TeacherWeeklyTrackingCard({
           </div>
         )}
       </div>
+
+      <TopicPrintRequestModal
+        isOpen={isPrintModalOpen}
+        onClose={() => {
+          setIsPrintModalOpen(false);
+          setEditingPrintRequest(null);
+        }}
+        monthKey={trackingMonth}
+        weekKey={selectedWeek}
+        weekLabel={currentWeekMeta?.label || selectedWeek}
+        teacherId={teacherId}
+        teacherName={teacherName || 'គ្រូបង្រៀន'}
+        classOptions={classOptions}
+        editingRequest={editingPrintRequest}
+        onSaved={(saved, isNew) => {
+          if (isNew) {
+            applyMutation(
+              (prev) => ({
+                ...prev,
+                topicDone: true,
+                topicCount: Math.max(1, prev.topicCount, weekPrintRequests.length + 1),
+                topicTitle: mergeRequestIntoTopicTitle(
+                  prev.topicTitle,
+                  saved.postCode,
+                  saved.topicTitle
+                ),
+              }),
+              true
+            );
+          }
+        }}
+      />
     </div>
   );
 }

@@ -730,6 +730,8 @@ export default function TeacherDashboardView({
       {teacher?.id && teacher.id !== 'me' && ts ? (
         <TeacherWeeklyTrackingCard
           teacherId={teacher.id}
+          teacherName={displayName}
+          classes={classes}
           trackingMonth={trackingMonth || scoreMonth}
           trackingMonthKh={trackingMonthKh}
           trackingDoc={trackingDoc || null}

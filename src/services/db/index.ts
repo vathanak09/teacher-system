@@ -33,6 +33,7 @@ export const photoFrameConfigService = new RtdbDataService<any>('photoFrameConfi
 export const generalInvoiceService = new RtdbDataService<any>('generalInvoices', studentRtdb);
 export const generalInvoiceItemTemplateService = new RtdbDataService<any>('generalInvoiceItemTemplates', studentRtdb);
 export const blogCoverPresetService = new RtdbDataService<any>('blogCoverPresets', studentRtdb);
+export const topicPrintRequestService = new RtdbDataService<any>('topicPrintRequests', studentRtdb);
 
 /**
  * Atomically updates a single teacher+week entry inside `teacherTracking/{monthKey}`

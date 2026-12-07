@@ -19,6 +19,9 @@ import SearchClearButton from '@/components/SearchClearButton';
 import KhmerMonthPicker from '@/components/KhmerMonthPicker';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
+import TopicPrintQueuePanel from '@/components/teacher-tracking/TopicPrintQueuePanel';
+import { filterTopicPrintRequests, TopicPrintRequest } from '@/components/teacher-tracking/topicPrintModel';
+import { topicPrintRequestService } from '@/services/db';
 import {
   EnrichedClassSummary,
   TeacherReportRow,
@@ -66,6 +69,19 @@ export default function AdminOverviewView({
   const [teacherViewMode, setTeacherViewMode] = useState<'table' | 'cards'>('table');
   const [teacherSearch, setTeacherSearch] = useState('');
   const [chartGroupMode, setChartGroupMode] = useState<'shift' | 'level'>('shift');
+  const [topicPrintRequests, setTopicPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [adminActorName, setAdminActorName] = useState('Admin');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const name = localStorage.getItem('userName');
+      if (name) setAdminActorName(name);
+    }
+    const unsub = topicPrintRequestService.subscribeAll((list) => {
+      setTopicPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
+    });
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth <= 768) {
@@ -363,6 +379,16 @@ export default function AdminOverviewView({
           </Link>
         </div>
       </div>
+
+      {/* Admin Topic Print Notification Queue */}
+      {topicPrintRequests.some((r) => r.status === 'pending' || r.monthKey === scoreMonth) && (
+        <TopicPrintQueuePanel
+          requests={topicPrintRequests}
+          actorName={adminActorName}
+          title="សំណើ Print Topic ពីគ្រូបង្រៀន"
+          showTrackingPageLink={true}
+        />
+      )}
 
       {/* 1. Five School KPIs — Featured Span + 2x2 Grid on Mobile, 5 Columns on Desktop */}
       <div className="dashboard-admin-kpi-grid">

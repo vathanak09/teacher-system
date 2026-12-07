@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
+import TopicPrintBellMenu from '@/components/TopicPrintBellMenu';
 import { convertDriveImageLink } from '@/utils/driveLink';
 import {
   STYLE_THEME_OPTIONS,
@@ -607,6 +608,12 @@ export default function DesktopHeaderNavBar({
             menuMinWidth={135}
             style={{ width: 'auto', minWidth: '106px', padding: '0.3rem 0.65rem', background: 'var(--card-bg)', fontSize: '0.78rem' }}
             options={THEME_COLOR_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          />
+
+          <TopicPrintBellMenu
+            visible={isRealAdmin || role === 'admin'}
+            actorName={userName || 'Admin'}
+            variant="desktop-bar"
           />
 
           <button

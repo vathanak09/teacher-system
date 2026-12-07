@@ -12,6 +12,7 @@ import DashboardStickyTableHeaders from '@/components/DashboardStickyTableHeader
 import AdminRoleSwitchModal from '@/components/AdminRoleSwitchModal';
 import DesktopHeaderNavBar from '@/components/DesktopHeaderNavBar';
 import NavBookmarkCustomizeModal from '@/components/NavBookmarkCustomizeModal';
+import TopicPrintBellMenu from '@/components/TopicPrintBellMenu';
 import { useBackClose } from '@/utils/useBackClose';
 import {
   createDefaultNavBookmarkLayout,
@@ -451,6 +452,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <span>{isSwitchedToTeacher ? 'Admin' : 'គ្រូ'}</span>
               </button>
             )}
+            <TopicPrintBellMenu
+              visible={isRealAdmin || role === 'admin'}
+              actorName={actualUserName || userName || 'Admin'}
+              variant="mobile-header"
+            />
             <button
               type="button"
               onClick={toggleTheme}
@@ -836,6 +842,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   menuMinWidth={140}
                   style={{ width: 'auto', minWidth: '115px', padding: '0.4rem 0.75rem', background: 'var(--card-bg)' }}
                   options={THEME_COLOR_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                />
+                <TopicPrintBellMenu
+                  visible={isRealAdmin || role === 'admin'}
+                  actorName={actualUserName || userName || 'Admin'}
+                  variant="top-header"
                 />
                 <button onClick={toggleTheme} className="theme-toggle-btn" title="ប្តូរពន្លឺ (Theme)">
                   {theme === 'dark' ? (

@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { patchTeacherTrackingMonth, settingsService, teacherService, teacherTrackingService } from '@/services/db';
+import { patchTeacherTrackingMonth, settingsService, teacherService, teacherTrackingService, topicPrintRequestService } from '@/services/db';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -63,6 +63,13 @@ import {
   CustomColumnMonthlyCell,
 } from '@/components/teacher-tracking/CustomColumnCell';
 import ScreenshotReportBoard from '@/components/teacher-tracking/ScreenshotReportBoard';
+import TopicPrintQueuePanel from '@/components/teacher-tracking/TopicPrintQueuePanel';
+import { TopicPrintCellList, TopicPrintRequestModal } from '@/components/teacher-tracking/TopicPrintRequestModal';
+import {
+  TopicPrintRequest,
+  filterTopicPrintRequests,
+  mergeRequestIntoTopicTitle,
+} from '@/components/teacher-tracking/topicPrintModel';
 import ExamNoticeModal from '@/components/teacher-tracking/ExamNoticeModal';
 import { useBackClose } from '@/utils/useBackClose';
 
@@ -153,6 +160,13 @@ export default function TeacherTrackingPage() {
   const [isFullscreenShot, setIsFullscreenShot] = useState(false);
   const [hideFullscreenToolbar, setHideFullscreenToolbar] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [printModalTarget, setPrintModalTarget] = useState<{
+    teacherId: string;
+    teacherName: string;
+    weekKey: WeekKey;
+    editingRequest?: TopicPrintRequest | null;
+  } | null>(null);
   const [isExamNoticeOpen, setIsExamNoticeOpen] = useState(false);
 
   useBackClose(isColEditorOpen, () => setIsColEditorOpen(false), 'teacher-tracking:col-editor');
@@ -231,6 +245,10 @@ export default function TeacherTrackingPage() {
       }
     });
 
+    const unsubPrintRequests = topicPrintRequestService.subscribeAll((list) => {
+      setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
+    });
+
     const unsubTemplate = teacherTrackingService.subscribeOne('_template', (tplDoc: any) => {
       if (!tplDoc) return;
       const tpl: TrackingColumnTemplate = {
@@ -257,6 +275,7 @@ export default function TeacherTrackingPage() {
     return () => {
       unsubTeachers();
       unsubSettings();
+      unsubPrintRequests();
       unsubTemplate();
     };
   }, [router]);
@@ -1903,6 +1922,14 @@ export default function TeacherTrackingPage() {
         )}
       </div>
 
+      {/* Topic Print Queue Notification Panel */}
+      <TopicPrintQueuePanel
+        requests={allPrintRequests}
+        monthKey={monthKey}
+        actorName={adminName || 'Admin'}
+        title={`សំណើ Print Topic ពីគ្រូ (${monthDisplayKh})`}
+      />
+
       {/* TAB CONTENT 1: WEEKLY FAST-ENTRY TABLE */}
       {isWeekTab && (
         <div className="glass-panel" style={{ padding: '0', overflow: 'hidden' }}>
@@ -2497,6 +2524,57 @@ export default function TeacherTrackingPage() {
                                   outline: 'none',
                                 }}
                               />
+
+                              <TopicPrintCellList
+                                requests={allPrintRequests.filter(
+                                  (r) =>
+                                    r.monthKey === monthKey &&
+                                    r.weekKey === currentWeekKey &&
+                                    r.teacherId === teacher.id
+                                )}
+                                canToggleStatus={true}
+                                actorName={adminName || 'Admin'}
+                                compact={true}
+                                onEdit={(req) =>
+                                  setPrintModalTarget({
+                                    teacherId: teacher.id,
+                                    teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                                    weekKey: currentWeekKey,
+                                    editingRequest: req,
+                                  })
+                                }
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPrintModalTarget({
+                                    teacherId: teacher.id,
+                                    teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                                    weekKey: currentWeekKey,
+                                    editingRequest: null,
+                                  })
+                                }
+                                style={{
+                                  height: '24px',
+                                  padding: '0 0.48rem',
+                                  borderRadius: '6px',
+                                  border: '1px dashed rgba(59, 130, 246, 0.45)',
+                                  background: 'rgba(59, 130, 246, 0.08)',
+                                  color: '#2563eb',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '0.24rem',
+                                }}
+                                title="បន្ថែមសំណើ Print Topic & ភ្ជាប់ Post ID"
+                              >
+                                <AppIcon name="printer" size={11} />
+                                <span>+ ស្នើ Print</span>
+                              </button>
                             </div>
                           </td>
                           )}
@@ -3670,6 +3748,41 @@ export default function TeacherTrackingPage() {
         config={examSchedules?.[EXAM_WEEK_KEY] || {}}
         onChangeConfig={(nextCfg) => handleExamScheduleChange(EXAM_WEEK_KEY, nextCfg)}
       />
+
+      {printModalTarget && (
+        <TopicPrintRequestModal
+          isOpen={Boolean(printModalTarget)}
+          onClose={() => setPrintModalTarget(null)}
+          monthKey={monthKey}
+          weekKey={printModalTarget.weekKey}
+          weekLabel={
+            WEEK_META.find((w) => w.key === printModalTarget.weekKey)?.label ||
+            printModalTarget.weekKey
+          }
+          teacherId={printModalTarget.teacherId}
+          teacherName={printModalTarget.teacherName}
+          editingRequest={printModalTarget.editingRequest || null}
+          onSaved={(saved, isNew) => {
+            if (isNew && printModalTarget) {
+              updateTeacherWeek(
+                printModalTarget.teacherId,
+                printModalTarget.weekKey,
+                (prev) => ({
+                  ...prev,
+                  topicDone: true,
+                  topicCount: Math.max(1, prev.topicCount),
+                  topicTitle: mergeRequestIntoTopicTitle(
+                    prev.topicTitle,
+                    saved.postCode,
+                    saved.topicTitle
+                  ),
+                }),
+                true
+              );
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
