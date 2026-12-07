@@ -7,6 +7,15 @@ import {
   resolveGoogleDocAttachmentUrls,
 } from '@/utils/googleDocs';
 import type { GoogleDocOutlineItem } from '@/utils/googleDocHtmlParser';
+import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
+import {
+  buildOutlineTree,
+  collectAllParentOutlineIds,
+  flattenVisibleOutlineNodes,
+  getDefaultCollapsedOutlineIds,
+  toggleOutlineCollapseId,
+} from '@/utils/outlineTree';
+import OutlineTreeList from './OutlineTreeList';
 
 export interface PostGoogleDocViewerProps {
   googleDocs: PostGoogleDocAttachment[];
@@ -37,9 +46,9 @@ const DEFAULT_PREVIEW_SPACE_BEFORE_PT = 2;
 const DEFAULT_PREVIEW_SPACE_AFTER_PT = 2;
 const MIN_PARAGRAPH_SPACING_PT = 0;
 const MAX_PARAGRAPH_SPACING_PT = 24;
-const OUTLINE_LEVELS_STORAGE_KEY = 'bsis_gdoc_outline_levels_v2';
-const DEFAULT_OUTLINE_LEVELS = [1];
+const OUTLINE_LEVELS_STORAGE_KEY = 'bsis_gdoc_outline_levels_v3';
 const ALL_HEADING_LEVELS = [0, 1, 2, 3, 4, 5, 6];
+const DEFAULT_OUTLINE_LEVELS = ALL_HEADING_LEVELS;
 
 const PREVIEW_FONT_OPTIONS: { value: string; label: string }[] = [
   { value: 'Kantumruy Pro', label: 'Kantumruy Pro' },
@@ -775,6 +784,45 @@ export default function PostGoogleDocViewer({
     [outlineItems, selectedLevelSet]
   );
 
+  const isDarkMode = useIsDarkTheme();
+
+  const outlineTree = useMemo(
+    () => buildOutlineTree(levelFilteredOutline),
+    [levelFilteredOutline]
+  );
+
+  const allParentIds = useMemo(
+    () => collectAllParentOutlineIds(outlineTree),
+    [outlineTree]
+  );
+
+  const outlineTreeKey = useMemo(
+    () => levelFilteredOutline.map((it) => `${it.id}:${it.level}`).join('|'),
+    [levelFilteredOutline]
+  );
+
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() =>
+    getDefaultCollapsedOutlineIds(outlineTree)
+  );
+
+  useEffect(() => {
+    setCollapsedIds(getDefaultCollapsedOutlineIds(outlineTree));
+    // Intentionally keyed by outlineTreeKey so activeHeadingId scroll updates never reset toggles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlineTreeKey]);
+
+  const visibleOutlineRows = useMemo(
+    () => flattenVisibleOutlineNodes(outlineTree, collapsedIds, activeHeadingId, sidebarFilter),
+    [outlineTree, collapsedIds, activeHeadingId, sidebarFilter]
+  );
+
+  const allParentsCollapsed = useMemo(
+    () =>
+      allParentIds.size > 0 &&
+      Array.from(allParentIds).every((id) => collapsedIds.has(id)),
+    [allParentIds, collapsedIds]
+  );
+
   const selectedLevelSummary = useMemo(() => {
     const activeInAvail = availableLevelOptions.filter((lv) => selectedLevelSet.has(lv));
     if (activeInAvail.length === 0) return 'គ្មាន';
@@ -797,16 +845,6 @@ export default function PostGoogleDocViewer({
   const viewerId = `bsis-google-doc-viewer-${activeDoc.id}`;
 
   const normalizedFilter = sidebarFilter.trim().toLowerCase();
-  const filteredOutline = normalizedFilter
-    ? levelFilteredOutline.filter((item) =>
-        item.text.toLowerCase().includes(normalizedFilter)
-      )
-    : levelFilteredOutline;
-
-  const minOutlineLevel = levelFilteredOutline.reduce(
-    (min, item) => Math.min(min, item.level),
-    levelFilteredOutline[0]?.level ?? 1
-  );
 
   const sourceLabel =
     resolved.sourceType === 'google-doc-published'
@@ -1475,10 +1513,38 @@ export default function PostGoogleDocViewer({
                 }}
               >
                 <OutlineListIcon size={15} />
-                <span>មាតិកា ({levelFilteredOutline.length})</span>
+                <span>
+                  មាតិកា ({normalizedFilter ? visibleOutlineRows.length : levelFilteredOutline.length})
+                </span>
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                {docData?.ok && allParentIds.size > 0 && !normalizedFilter && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedIds(allParentsCollapsed ? new Set() : new Set(allParentIds))
+                    }
+                    style={{
+                      height: '24px',
+                      padding: '0 0.45rem',
+                      borderRadius: '6px',
+                      border: '1px solid rgba(148, 163, 184, 0.45)',
+                      background: 'var(--modal-bg, #ffffff)',
+                      color: isDarkMode ? '#60a5fa' : '#1a73e8',
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={allParentsCollapsed ? 'បង្ហាញកូនទាំងអស់' : 'លាក់កូនទាំងអស់'}
+                  >
+                    <span>{allParentsCollapsed ? 'ពង្រីក' : 'បង្រួម'}</span>
+                  </button>
+                )}
+
                 {/* H1, H2, H3... Multi-Checkbox Filter Dropdown */}
                 {docData?.ok && outlineItems.length > 0 && (
                   <div ref={levelDropdownRef} style={{ position: 'relative' }}>
@@ -1779,7 +1845,7 @@ export default function PostGoogleDocViewer({
                       'សូមបើកការចែករំលែក Share ក្នុង Google Docs ឱ្យទៅជា "Anyone with the link" ដើម្បីប្រើ Outline។'}
                   </div>
                 </div>
-              ) : filteredOutline.length === 0 ? (
+              ) : visibleOutlineRows.length === 0 ? (
                 <div
                   style={{
                     padding: '1rem 0.65rem',
@@ -1820,56 +1886,18 @@ export default function PostGoogleDocViewer({
                   )}
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
-                  {filteredOutline.map((item) => {
-                    const depth = Math.max(0, Math.min(3, item.level - minOutlineLevel));
-                    const isActive = activeHeadingId === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => handleJumpToTarget(item.id)}
-                        style={{
-                          width: '100%',
-                          textAlign: 'left',
-                          padding: '0.4rem 0.52rem',
-                          paddingLeft: `${0.52 + depth * 0.68}rem`,
-                          borderRadius: '7px',
-                          border: 'none',
-                          borderLeft: isActive
-                            ? '3px solid #1a73e8'
-                            : '3px solid transparent',
-                          background: isActive
-                            ? 'rgba(26, 115, 232, 0.12)'
-                            : 'transparent',
-                          color: isActive ? '#1a73e8' : 'var(--text-primary)',
-                          fontSize: depth === 0 ? '0.82rem' : depth === 1 ? '0.79rem' : '0.76rem',
-                          fontWeight: depth === 0 ? 700 : depth === 1 ? 600 : 500,
-                          lineHeight: 1.38,
-                          cursor: 'pointer',
-                          wordBreak: 'break-word',
-                          display: 'flex',
-                          alignItems: 'baseline',
-                          gap: '0.35rem',
-                        }}
-                        title={`${getHeadingLevelLabel(item.level)} · ${item.text}`}
-                      >
-                        <span
-                          style={{
-                            fontSize: '0.64rem',
-                            fontWeight: 700,
-                            color: isActive ? '#1a73e8' : 'var(--text-secondary)',
-                            opacity: 0.8,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {getHeadingLevelLabel(item.level)}
-                        </span>
-                        <span style={{ flex: 1, minWidth: 0 }}>{item.text}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <OutlineTreeList
+                  rows={visibleOutlineRows}
+                  getLevelBadge={(item) => getHeadingLevelLabel(item.level)}
+                  onJump={(item) => handleJumpToTarget(item.id)}
+                  onToggleCollapse={(id) =>
+                    setCollapsedIds((prev) => toggleOutlineCollapseId(prev, id))
+                  }
+                  isDarkMode={isDarkMode}
+                  isMobile={isMobile}
+                  accentLight="#1a73e8"
+                  accentDark="#60a5fa"
+                />
               )}
             </div>
           </aside>

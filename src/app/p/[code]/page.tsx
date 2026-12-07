@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, use } from 'react';
+import { useEffect, useMemo, useRef, useState, use } from 'react';
 import { settingsService, lessonService, methodologyService } from '@/services/db';
 import { AppIcon } from '@/components/AppIcons';
 import {
@@ -16,6 +16,13 @@ import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal'
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
 import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
+import {
+  PostContentOutlineDrawer,
+  PostOutlineHeaderButton,
+  PostOutlineQuickButton,
+  PostOutlineScrolledFab,
+  usePostContentOutline,
+} from '@/components/print-doc/PostContentOutline';
 import { extractFormattedTextForPrint } from '@/utils/postRichTextExtractor';
 import { adaptHtmlForDarkMode, buildPostIframeHtml } from '@/utils/darkModeHtmlAdapter';
 import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
@@ -50,6 +57,9 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
   const [viewAsTextMode, setViewAsTextMode] = useState(false);
   const [viewAsTextHtml, setViewAsTextHtml] = useState('');
   const htmlIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const wordContentRef = useRef<HTMLDivElement | null>(null);
+  const contentAreaRef = useRef<HTMLDivElement | null>(null);
+  const iframeResizeCleanupRef = useRef<(() => void) | null>(null);
 
   // Mobile Desktop View state
   const [isMobile, setIsMobile] = useState(false);
@@ -157,6 +167,53 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
     }
   };
 
+  useEffect(() => {
+    return () => {
+      iframeResizeCleanupRef.current?.();
+      iframeResizeCleanupRef.current = null;
+    };
+  }, []);
+
+  const hasPostBodyContent = useMemo(
+    () =>
+      Boolean(
+        post?.content &&
+          (String(post.content).replace(/<[^>]+>/g, '').trim() ||
+            /<(img|iframe|video|svg|table)\b/i.test(String(post.content)))
+      ),
+    [post?.content]
+  );
+
+  const postEditorMode: 'word' | 'html' = post?.editorMode === 'html' ? 'html' : 'word';
+
+  const iframeSrcDoc = useMemo(() => {
+    if (!post?.content || postEditorMode !== 'html') return '';
+    return getHtmlContent(post.content, isDarkMode);
+  }, [post?.content, postEditorMode, isDarkMode]);
+
+  const wordRenderedHtml = useMemo(() => {
+    if (!post?.content || postEditorMode === 'html') return '';
+    return isDarkMode ? adaptHtmlForDarkMode(post.content || '') : (post.content || '');
+  }, [post?.content, postEditorMode, isDarkMode]);
+
+  const wordInnerHtmlObj = useMemo(() => ({ __html: wordRenderedHtml }), [wordRenderedHtml]);
+
+  const outlineContentKey = `${post?.id || ''}:${postEditorMode}:${isDarkMode ? 'dark' : 'light'}:${String(post?.content || '').length}`;
+
+  const outline = usePostContentOutline({
+    enabled: Boolean(post && hasPostBodyContent),
+    mode: postEditorMode,
+    contentKey: outlineContentKey,
+    wordContainerRef: wordContentRef,
+    iframeRef: htmlIframeRef,
+    contentAreaRef,
+    desktopMode,
+    zoomLevel,
+    topOffset: 20,
+    viewAsTextMode,
+    onExitViewAsText: () => setViewAsTextMode(false),
+  });
+
   if (loading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: 'var(--bg-main)' }}>
@@ -245,11 +302,15 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             })}
 
             <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              {Boolean(
-                post.content &&
-                  (String(post.content).replace(/<[^>]+>/g, '').trim() ||
-                    /<(img|iframe|video|svg|table)\b/i.test(String(post.content)))
-              ) && (
+              {hasPostBodyContent && (
+                <PostOutlineHeaderButton
+                  isOpen={outline.showOutline}
+                  count={outline.outlineItems.length}
+                  isDarkMode={isDarkMode}
+                  onClick={outline.toggleOutline}
+                />
+              )}
+              {hasPostBodyContent && (
                 <button
                   type="button"
                   onClick={() => {
@@ -326,13 +387,9 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
         )}
 
         {/* Content */}
-        {((!hasSavedPdfFiles(post) && !hasSavedGoogleDocs(post)) ||
-          Boolean(
-            post.content &&
-              (String(post.content).replace(/<[^>]+>/g, '').trim() ||
-                /<(img|iframe|video|svg|table)\b/i.test(String(post.content)))
-          )) && (
+        {((!hasSavedPdfFiles(post) && !hasSavedGoogleDocs(post)) || hasPostBodyContent) && (
         <div 
+          ref={contentAreaRef}
           id="post-content-area" 
           className="post-content-container" 
           style={desktopMode ? {
@@ -357,6 +414,14 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
         >
           {!viewAsTextMode && (
           <div style={{ position: 'fixed', top: '1rem', right: '1rem', zIndex: 10000, display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '90%' }}>
+            {hasPostBodyContent && (
+              <PostOutlineQuickButton
+                isOpen={outline.showOutline}
+                count={outline.outlineItems.length}
+                isDarkMode={isDarkMode}
+                onClick={outline.toggleOutline}
+              />
+            )}
             
             {desktopMode && (
               <div style={{ display: 'flex', background: 'var(--card-bg)', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-color)', boxShadow: '0 2px 5px rgba(0,0,0,0.1)' }}>
@@ -435,38 +500,73 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             ) : post.editorMode === 'html' ? (
               <iframe 
                 ref={htmlIframeRef}
-                srcDoc={getHtmlContent(post.content, isDarkMode)}
+                srcDoc={iframeSrcDoc}
                 style={{ width: '100%', minHeight: desktopMode ? `${100 / zoomLevel}vh` : '100vh', border: 'none', background: 'transparent' }} 
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                 title="HTML Content"
                 onLoad={(e) => {
                   const iframe = e.target as HTMLIFrameElement;
+                  iframeResizeCleanupRef.current?.();
+                  iframeResizeCleanupRef.current = null;
                   try {
                     const doc = iframe.contentWindow?.document;
-                    if (!doc) return;
-                    const setHeight = () => {
-                      iframe.style.height = doc.documentElement.scrollHeight + 'px';
-                    };
-                    setHeight();
-                    if ((iframe.contentWindow as any)?.ResizeObserver) {
-                      new (iframe.contentWindow as any).ResizeObserver(setHeight).observe(doc.body);
-                    } else {
-                      setInterval(setHeight, 1500);
+                    if (doc) {
+                      const setHeight = () => {
+                        const nextH = Math.max(
+                          doc.documentElement?.scrollHeight || 0,
+                          doc.body?.scrollHeight || 0
+                        );
+                        if (nextH > 0) {
+                          iframe.style.height = nextH + 'px';
+                        }
+                      };
+                      setHeight();
+                      if ((iframe.contentWindow as any)?.ResizeObserver && doc.body) {
+                        const ro = new (iframe.contentWindow as any).ResizeObserver(setHeight);
+                        ro.observe(doc.body);
+                        iframeResizeCleanupRef.current = () => ro.disconnect();
+                      } else {
+                        const tid = window.setInterval(setHeight, 1500);
+                        iframeResizeCleanupRef.current = () => window.clearInterval(tid);
+                      }
                     }
-                  } catch(err) {}
+                  } catch {}
+                  outline.onIframeLoaded();
                 }}
               />
             ) : (
               <div 
+                ref={wordContentRef}
                 className="ql-editor rich-text-content" 
-                dangerouslySetInnerHTML={{
-                  __html: isDarkMode ? adaptHtmlForDarkMode(post.content || '') : (post.content || ''),
-                }} 
+                dangerouslySetInnerHTML={wordInnerHtmlObj} 
                 style={{ padding: desktopMode ? '2rem' : 0, color: 'var(--text-primary)' }}
               />
             )}
           </div>
         </div>
+        )}
+
+        {hasPostBodyContent && (
+          <>
+            <PostOutlineScrolledFab
+              visible={outline.showScrolledFab}
+              isOpen={outline.showOutline}
+              count={outline.outlineItems.length}
+              isMobile={isMobile}
+              onClick={outline.toggleOutline}
+            />
+            <PostContentOutlineDrawer
+              isOpen={outline.showOutline}
+              onClose={() => outline.setShowOutline(false)}
+              items={outline.outlineItems}
+              activeId={outline.activeOutlineId}
+              onSelectItem={(id) => outline.jumpToItem(id, isMobile)}
+              onRescan={outline.rescanOutline}
+              isDarkMode={isDarkMode}
+              isMobile={isMobile}
+              mode={postEditorMode}
+            />
+          </>
         )}
 
         {hasSavedPrintPages(post) && (

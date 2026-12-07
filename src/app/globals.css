@@ -1558,6 +1558,36 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .post-content-container { padding: 2.5rem 2rem; border-radius: 16px; }
 @media (max-width: 768px) { .post-content-container { padding: 0; border-radius: 0; border-left: none; border-right: none;  } }
 
+/* Lesson & Post Outline jump highlight + scroll offset */
+[data-bsis-outline-id] {
+  scroll-margin-top: 84px;
+}
+
+.bsis-post-outline-flash {
+  background: rgba(59, 130, 246, 0.2) !important;
+  outline: 2px solid rgba(59, 130, 246, 0.58) !important;
+  outline-offset: 3px;
+  border-radius: 6px !important;
+  transition: background-color 0.5s ease, outline-color 0.5s ease;
+}
+
+[data-theme="dark"] .bsis-post-outline-flash {
+  background: rgba(96, 165, 250, 0.24) !important;
+  outline-color: rgba(96, 165, 250, 0.65) !important;
+}
+
+.bsis-outline-item-btn {
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bsis-outline-item-btn:hover {
+  background: rgba(59, 130, 246, 0.1) !important;
+}
+
+[data-theme="dark"] .bsis-outline-item-btn:hover {
+  background: rgba(96, 165, 250, 0.14) !important;
+}
+
 
 .page-wrapper { padding: 2rem; }
 @media (max-width: 768px) { .page-wrapper { padding: 0.22rem; } }
