@@ -4115,7 +4115,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 background: isColumnsDropdownOpen ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.09)',
                 border: '1px solid rgba(16, 185, 129, 0.38)',
                 borderRadius: '8px',
-                color: '#047857',
+                color: '#10b981',
                 cursor: 'pointer',
                 fontWeight: 600,
               }}
@@ -4449,7 +4449,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                         borderRadius: '8px',
                         border: '1px solid rgba(79, 70, 229, 0.35)',
                         background: 'rgba(79, 70, 229, 0.08)',
-                        color: '#4338ca',
+                        color: '#6366f1',
                         fontSize: '0.78rem',
                         fontWeight: 700,
                         cursor: 'pointer',

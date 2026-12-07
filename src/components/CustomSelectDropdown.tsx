@@ -263,7 +263,8 @@ export default function CustomSelectDropdown({
             else setIsOpen(true);
           }
         }}
-        className="input-field"
+        className="input-field custom-select-trigger"
+        data-has-value={selectedOption ? 'true' : 'false'}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -274,7 +275,11 @@ export default function CustomSelectDropdown({
           textAlign: 'left',
           cursor: disabled ? 'not-allowed' : 'pointer',
           opacity: disabled ? 0.65 : 1,
-          color: selectedOption ? 'var(--text-primary)' : 'var(--text-secondary)',
+          fontSize: '1rem',
+          fontWeight: selectedOption ? 600 : 400,
+          color: selectedOption
+            ? 'var(--input-value-color, #1d4ed8)'
+            : 'var(--input-placeholder-color, #94a3b8)',
           ...style,
         }}
       >

@@ -466,7 +466,7 @@ Make sure the Khmer translation is very short, concise, and easy to understand.`
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {results.map((item, index) => (
-              <div key={index} style={{ padding: '1.5rem', background: 'rgba(0,0,0,0.02)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+              <div key={index} style={{ padding: '1.5rem', background: 'var(--bg-secondary)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                   <h3 style={{ margin: 0, fontSize: '1.4rem', color: 'var(--accent-primary)' }}>{index + 1}. {item.word.replace(/\(.*?\)/g, '').trim()}</h3>
@@ -474,10 +474,10 @@ Make sure the Khmer translation is very short, concise, and easy to understand.`
                   {item.ipa && <span style={{ color: 'var(--text-secondary)', fontSize: '1.1rem' }}>//{item.ipa}//</span>}
                   
                   <div style={{ display: 'flex', gap: '0.5rem', marginLeft: 'auto' }}>
-                    <button onClick={() => playAudio(item.word, 'en-US')} className="btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem', background: 'white', border: '1px solid var(--border-color)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <button onClick={() => playAudio(item.word, 'en-US')} className="btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem', background: 'var(--button-secondary-bg)', border: '1px solid var(--border-color)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                       <AppIcon name="volume" size={15} /> US
                     </button>
-                    <button onClick={() => playAudio(item.word, 'en-GB')} className="btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem', background: 'white', border: '1px solid var(--border-color)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <button onClick={() => playAudio(item.word, 'en-GB')} className="btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem', background: 'var(--button-secondary-bg)', border: '1px solid var(--border-color)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                       <AppIcon name="volume" size={15} /> UK
                     </button>
                   </div>

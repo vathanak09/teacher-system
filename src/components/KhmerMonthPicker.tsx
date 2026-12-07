@@ -31,6 +31,7 @@ export default function KhmerMonthPicker({
 
   return (
     <div
+      className="khmer-month-picker"
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -96,9 +97,9 @@ export default function KhmerMonthPicker({
           style={{
             border: 'none',
             background: 'transparent',
-            color: 'var(--text-primary)',
+            color: 'var(--input-value-color, #1d4ed8)',
             fontWeight: 800,
-            fontSize: '0.79rem',
+            fontSize: '0.9rem',
             outline: 'none',
             cursor: 'pointer',
             padding: 0,
@@ -123,9 +124,9 @@ export default function KhmerMonthPicker({
           style={{
             border: 'none',
             background: 'transparent',
-            color: 'var(--text-primary)',
+            color: 'var(--input-value-color, #1d4ed8)',
             fontWeight: 800,
-            fontSize: '0.79rem',
+            fontSize: '0.9rem',
             outline: 'none',
             cursor: 'pointer',
             padding: 0,

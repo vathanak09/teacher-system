@@ -80,24 +80,21 @@ export default function PostViewAsTextPanel({
 
   return (
     <div
+      className="post-text-panel"
       style={{
         display: 'flex',
         flexDirection: 'column',
-        background: '#f8fafc',
         borderRadius: '12px',
-        border: '1px solid #cbd5e1',
         overflow: 'hidden',
-        color: '#0f172a',
       }}
     >
       <style dangerouslySetInnerHTML={{ __html: PRINT_DOC_CONTENT_CSS }} />
 
       {/* Top Sticky Action Bar for View as Text */}
       <div
+        className="post-text-panel-header"
         style={{
           padding: '0.6rem 0.85rem',
-          background: '#eef2ff',
-          borderBottom: '1px solid #c7d2fe',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -122,10 +119,10 @@ export default function PostViewAsTextPanel({
             <AppIcon name="file-text" size={15} />
           </div>
           <div>
-            <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#312e81' }}>
+            <div className="post-text-panel-title" style={{ fontSize: '0.84rem', fontWeight: 800 }}>
               របៀបមើលជាអក្សរ (View as Text)
             </div>
-            <div style={{ fontSize: '0.72rem', color: '#4338ca' }}>
+            <div className="post-text-panel-subtitle" style={{ fontSize: '0.72rem' }}>
               យកតែអក្សរសុទ្ធ និង Format តួអក្សរ (Font, ពណ៌, Bold, Italic, Underline) — មិនជាប់ Table, ទំហំអក្សរ ឬ Highlight ទេ
             </div>
           </div>
@@ -194,6 +191,7 @@ export default function PostViewAsTextPanel({
           <button
             type="button"
             onClick={handleResetOriginal}
+            className="post-text-panel-btn"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -202,9 +200,6 @@ export default function PostViewAsTextPanel({
               borderRadius: '8px',
               borderWidth: '1px',
               borderStyle: 'solid',
-              borderColor: '#cbd5e1',
-              background: '#ffffff',
-              color: '#334155',
               fontSize: '0.76rem',
               fontWeight: 700,
               cursor: 'pointer',
@@ -218,6 +213,7 @@ export default function PostViewAsTextPanel({
           <button
             type="button"
             onClick={onClose}
+            className="post-text-panel-btn post-text-panel-btn--strong"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -226,9 +222,6 @@ export default function PostViewAsTextPanel({
               borderRadius: '8px',
               borderWidth: '1px',
               borderStyle: 'solid',
-              borderColor: '#94a3b8',
-              background: '#ffffff',
-              color: '#0f172a',
               fontSize: '0.76rem',
               fontWeight: 700,
               cursor: 'pointer',
@@ -242,9 +235,9 @@ export default function PostViewAsTextPanel({
 
       {/* Editable Rich Text Sheet (preserves Bold, Headings, Colors, Fonts, Tables, Lists) */}
       <div
+        className="post-text-panel-body"
         style={{
           padding: 'clamp(0.9rem, 2.5vw, 1.8rem)',
-          background: '#ffffff',
           minHeight: '360px',
           overflowX: 'auto',
         }}
@@ -253,14 +246,13 @@ export default function PostViewAsTextPanel({
           ref={editorRef}
           contentEditable
           suppressContentEditableWarning
-          className="bsis-print-doc-sheet bsis-print-doc-content"
+          className="bsis-print-doc-sheet bsis-print-doc-content post-text-panel-sheet"
           style={{
             maxWidth: '860px',
             margin: '0 auto',
             minHeight: '300px',
             fontSize: '12pt',
             lineHeight: 1.65,
-            color: '#0f172a',
             outline: 'none',
             WebkitUserSelect: 'text',
             userSelect: 'text',

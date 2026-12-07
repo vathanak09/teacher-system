@@ -334,7 +334,7 @@ export default function PostsManagementPage() {
               className="btn"
               style={{
                 background: 'rgba(79, 70, 229, 0.12)',
-                color: '#4338ca',
+                color: '#6366f1',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '0.45rem',
@@ -455,7 +455,7 @@ export default function PostsManagementPage() {
                           style={{
                             padding: '0.3rem 0.5rem',
                             background: 'rgba(26, 115, 232, 0.12)',
-                            color: '#1a73e8',
+                            color: '#3b82f6',
                             border: '1px solid rgba(26, 115, 232, 0.3)',
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -480,7 +480,7 @@ export default function PostsManagementPage() {
                           style={{
                             padding: '0.3rem 0.5rem',
                             background: 'rgba(220, 38, 38, 0.1)',
-                            color: '#dc2626',
+                            color: '#ef4444',
                             border: '1px solid rgba(220, 38, 38, 0.28)',
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -505,7 +505,7 @@ export default function PostsManagementPage() {
                           style={{
                             padding: '0.3rem 0.5rem',
                             background: 'rgba(79, 70, 229, 0.12)',
-                            color: '#4f46e5',
+                            color: '#6366f1',
                             border: '1px solid rgba(79, 70, 229, 0.28)',
                             display: 'inline-flex',
                             alignItems: 'center',

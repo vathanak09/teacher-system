@@ -145,7 +145,9 @@ const DateInputWrapper = forwardRef<HTMLDivElement, DateInputWrapperProps>(
           borderRadius: '8px',
           border: '1px solid var(--border-color)',
           background: 'var(--bg-secondary, var(--main-bg))',
-          color: 'var(--text-primary)',
+          color: 'var(--input-value-color, #1d4ed8)',
+          fontSize: '1rem',
+          fontWeight: 600,
           ...style,
           paddingRight: textValue && !disabled ? '4.25rem' : '2.75rem',
         }}

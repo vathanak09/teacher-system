@@ -2893,7 +2893,7 @@ export default function PaymentsPage() {
                             <div>
                               <div>{formatRiels(baseAmt)}</div>
                               {penAmt > 0 && (
-                                <div style={{ fontSize: '0.74rem', color: '#1d4ed8', fontWeight: 700, marginTop: '0.1rem' }}>
+                                <div style={{ fontSize: '0.74rem', color: 'var(--input-value-color, #2563eb)', fontWeight: 700, marginTop: '0.1rem' }}>
                                   សរុប៖ {formatRiels(baseAmt + penAmt)}
                                 </div>
                               )}
@@ -3146,7 +3146,7 @@ export default function PaymentsPage() {
                               padding: '0.32rem 0.65rem',
                               fontSize: '0.82rem',
                               borderColor: '#f59e0b',
-                              color: '#d97706',
+                              color: '#f59e0b',
                             }}
                             title="បង្កើត/បោះពុម្ព លិខិតដល់ថ្ងៃបង់ (10.5cm × 9.9cm)"
                           >
@@ -3166,7 +3166,7 @@ export default function PaymentsPage() {
                               padding: '0.32rem 0.62rem',
                               fontSize: '0.8rem',
                               borderColor: '#0284c7',
-                              color: '#0284c7',
+                              color: '#0ea5e9',
                             }}
                             title="បង្កើតលិខិតជូនដំណឹង Online ទំហំ A6 ផ្ដេក ភ្ជាប់ QR Code សម្រាប់ផ្ញើតាមឆាត"
                           >
@@ -3210,7 +3210,7 @@ export default function PaymentsPage() {
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#4338ca' }}>
+              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#6366f1' }}>
                 បញ្ជីវិក្កយបត្រត្រូវ Print ({printQueueEntries.length} វិក្កយបត្រ •{' '}
                 {Math.max(1, Math.ceil((selectedQueueIds.length || printQueueEntries.length || 1) / 4))}{' '}
                 ទំព័រ A4 ផ្ដេក)
@@ -3333,7 +3333,7 @@ export default function PaymentsPage() {
                           />
                         </td>
                         <td>
-                          <strong style={{ color: '#b91c1c' }}>{row.receiptNo}</strong>
+                          <strong style={{ color: '#ef4444' }}>{row.receiptNo}</strong>
                         </td>
                         <td>{formatDMYSlash(row.paymentDate) || '-'}</td>
                         <td
@@ -3363,7 +3363,7 @@ export default function PaymentsPage() {
                               padding: '0.2rem 0.55rem',
                               borderRadius: '8px',
                               background: 'rgba(79, 70, 229, 0.1)',
-                              color: '#4338ca',
+                              color: '#6366f1',
                               fontWeight: 600,
                               fontSize: '0.84rem',
                             }}
@@ -3869,7 +3869,7 @@ export default function PaymentsPage() {
                               })
                             }
                             className="btn btn-outline"
-                            style={{ padding: '0.3rem 0.6rem', fontSize: '0.82rem', borderColor: '#f59e0b', color: '#d97706' }}
+                            style={{ padding: '0.3rem 0.6rem', fontSize: '0.82rem', borderColor: '#f59e0b', color: '#f59e0b' }}
                           >
                             លិខិត
                           </button>

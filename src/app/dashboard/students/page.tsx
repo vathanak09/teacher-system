@@ -1430,7 +1430,7 @@ export default function StudentsPage() {
               padding: '0.45rem 0.78rem',
               background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(14, 165, 233, 0.16))',
               border: '1px solid rgba(37, 99, 235, 0.35)',
-              color: '#1d4ed8',
+              color: 'var(--input-value-color, #2563eb)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.38rem',

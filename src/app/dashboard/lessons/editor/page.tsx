@@ -773,7 +773,7 @@ function LessonEditorPageInner() {
             borderRadius: '10px',
             background: 'rgba(16, 185, 129, 0.12)',
             border: '1px solid rgba(16, 185, 129, 0.35)',
-            color: '#047857',
+            color: '#10b981',
             fontSize: '0.85rem',
             fontWeight: 700,
           }}
@@ -1434,7 +1434,7 @@ function LessonEditorPageInner() {
                               padding: '0.28rem 0.55rem',
                               borderRadius: '6px',
                               background: 'rgba(79, 70, 229, 0.12)',
-                              color: '#4338ca',
+                              color: '#6366f1',
                               fontSize: '0.75rem',
                               fontWeight: 700,
                               textDecoration: 'none',
@@ -1620,7 +1620,7 @@ function LessonEditorPageInner() {
                           padding: '0.28rem 0.55rem',
                           borderRadius: '6px',
                           background: 'rgba(79, 70, 229, 0.12)',
-                          color: '#4338ca',
+                          color: '#6366f1',
                           fontSize: '0.75rem',
                           fontWeight: 700,
                           textDecoration: 'none',
@@ -1856,7 +1856,7 @@ function LessonEditorPageInner() {
           __html: `
             .ql-container { flex: 1; overflow-y: auto; font-family: inherit !important; font-size: 1rem !important; }
             .ql-editor { min-height: 320px; padding: 1.25rem !important; }
-            .ql-toolbar { border: none !important; border-bottom: 1px solid #e2e8f0 !important; background: #f8fafc; padding: 10px !important; }
+            .ql-toolbar { border: none !important; border-bottom: 1px solid var(--border-color) !important; background: var(--bg-secondary); padding: 10px !important; }
           `,
         }}
       />

@@ -17,24 +17,30 @@ import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
 import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
 import { extractFormattedTextForPrint } from '@/utils/postRichTextExtractor';
+import { adaptHtmlForDarkMode, buildPostIframeHtml } from '@/utils/darkModeHtmlAdapter';
+import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
 
-function getHtmlContent(content: string) {
+function getHtmlContent(content: string, isDark = false) {
   const fontInject = `<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@100;300;400;700;900&family=Suwannaphum:wght@100;300;400;700;900&family=Hanuman:wght@100;300;400;700;900&display=swap');</style>`;
   const defaultBodyCss = `<style>body { font-family: 'Kantumruy Pro', 'Battambang', 'Inter', sans-serif; margin: 0; padding: 0.5rem; }</style>`;
-  
+
+  let fullHtml: string;
   if (content.includes('<html')) {
     if (content.toLowerCase().includes('<head>')) {
-      return content.replace(/<head[^>]*>/i, match => match + fontInject);
+      fullHtml = content.replace(/<head[^>]*>/i, match => match + fontInject);
     } else {
-      return content.replace(/<html[^>]*>/i, match => match + '<head>' + fontInject + '</head>');
+      fullHtml = content.replace(/<html[^>]*>/i, match => match + '<head>' + fontInject + '</head>');
     }
   } else {
-    return `<head><meta name="viewport" content="width=device-width, initial-scale=1">${fontInject}${defaultBodyCss}</head><body>${content}</body>`;
+    fullHtml = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">${fontInject}${defaultBodyCss}</head><body>${content}</body></html>`;
   }
+
+  return buildPostIframeHtml(fullHtml, isDark);
 }
 
 export default function PublicPostPage(props: { params: Promise<{ code: string }> }) {
   const params = use(props.params);
+  const isDarkMode = useIsDarkTheme();
   const [post, setPost] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -262,8 +268,8 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
                   className="btn"
                   style={{
                     padding: '0.35rem 0.72rem',
-                    background: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.12)',
-                    color: viewAsTextMode ? '#ffffff' : '#047857',
+                    background: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.14)',
+                    color: viewAsTextMode ? '#ffffff' : (isDarkMode ? '#34d399' : '#047857'),
                     borderWidth: '1px',
                     borderStyle: 'solid',
                     borderColor: viewAsTextMode ? '#059669' : 'rgba(16, 185, 129, 0.35)',
@@ -429,7 +435,7 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             ) : post.editorMode === 'html' ? (
               <iframe 
                 ref={htmlIframeRef}
-                srcDoc={getHtmlContent(post.content)}
+                srcDoc={getHtmlContent(post.content, isDarkMode)}
                 style={{ width: '100%', minHeight: desktopMode ? `${100 / zoomLevel}vh` : '100vh', border: 'none', background: 'transparent' }} 
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                 title="HTML Content"
@@ -453,8 +459,10 @@ export default function PublicPostPage(props: { params: Promise<{ code: string }
             ) : (
               <div 
                 className="ql-editor rich-text-content" 
-                dangerouslySetInnerHTML={{ __html: post.content }} 
-                style={{ padding: desktopMode ? '2rem' : 0 }}
+                dangerouslySetInnerHTML={{
+                  __html: isDarkMode ? adaptHtmlForDarkMode(post.content || '') : (post.content || ''),
+                }} 
+                style={{ padding: desktopMode ? '2rem' : 0, color: 'var(--text-primary)' }}
               />
             )}
           </div>

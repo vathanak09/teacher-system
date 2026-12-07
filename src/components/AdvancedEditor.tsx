@@ -273,7 +273,7 @@ export default function AdvancedEditor({
                   borderRadius: '8px',
                   border: currentTab === 'print' ? 'none' : '1px solid rgba(79, 70, 229, 0.35)',
                   background: currentTab === 'print' ? '#4f46e5' : 'rgba(79, 70, 229, 0.08)',
-                  color: currentTab === 'print' ? '#ffffff' : '#4338ca',
+                  color: currentTab === 'print' ? '#ffffff' : '#6366f1',
                   fontWeight: 700,
                   fontSize: '0.86rem',
                   cursor: 'pointer',

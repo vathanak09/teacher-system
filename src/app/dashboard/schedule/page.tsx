@@ -793,7 +793,7 @@ export default function SchedulePage() {
             borderRadius: '12px',
             background: 'rgba(16, 185, 129, 0.1)',
             border: '1px solid rgba(16, 185, 129, 0.3)',
-            color: '#047857',
+            color: '#10b981',
             fontSize: '0.84rem',
             fontWeight: 700,
             display: 'flex',

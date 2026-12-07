@@ -22,7 +22,26 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body>
+      <body suppressHydrationWarning>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                try {
+                  var b = document.body;
+                  if (!b) return;
+                  var theme = localStorage.getItem('theme');
+                  if (theme === 'dark' || theme === 'light') {
+                    b.setAttribute('data-theme', theme);
+                  }
+                  var color = localStorage.getItem('theme-color') || 'ocean';
+                  var style = localStorage.getItem('theme-style') || 'classic';
+                  b.classList.add('theme-' + color, 'style-' + style);
+                } catch (e) {}
+              })();
+            `,
+          }}
+        />
         {children}
         <script
           dangerouslySetInnerHTML={{

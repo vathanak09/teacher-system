@@ -22,9 +22,12 @@ import {
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 import { useBackClose } from '@/utils/useBackClose';
+import { adaptHtmlForDarkMode } from '@/utils/darkModeHtmlAdapter';
+import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
 
 export default function FavoritesPage() {
   const router = useRouter();
+  const isDarkMode = useIsDarkTheme();
 
 
   const [lessonsPosts, setLessonsPosts] = useState<any[]>([]);
@@ -438,7 +441,7 @@ export default function FavoritesPage() {
                </button>
              </div>
           </div>
-          <div style={{ flex: 1, background: 'white', position: 'relative' }}>
+          <div style={{ flex: 1, background: isDarkMode ? '#0f172a' : 'white', position: 'relative' }}>
             <iframe 
               srcDoc={`
                 <!DOCTYPE html>
@@ -448,23 +451,25 @@ export default function FavoritesPage() {
                     <meta name="viewport" content="width=device-width, initial-scale=1">
                     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&display=swap" rel="stylesheet">
                     <style>
-                      body { font-family: 'Kantumruy Pro', 'Inter', sans-serif; margin: 0; padding: 2.5rem; color: #0f172a; line-height: 1.8; font-size: 1.05rem; }
+                      ${isDarkMode ? ':root { color-scheme: dark; }' : ''}
+                      body { font-family: 'Kantumruy Pro', 'Inter', sans-serif; margin: 0; padding: 2.5rem; background: ${isDarkMode ? '#0f172a' : '#ffffff'}; color: ${isDarkMode ? '#f1f5f9' : '#0f172a'}; line-height: 1.8; font-size: 1.05rem; }
                       img { max-width: 100%; height: auto; border-radius: 8px; margin: 1.5rem 0; }
-                      pre { background: #0f172a; color: #f8fafc; padding: 1.5rem; border-radius: 8px; overflow-x: auto; margin: 1.5rem 0; }
+                      pre { background: ${isDarkMode ? '#1e293b' : '#0f172a'}; color: #f8fafc; padding: 1.5rem; border-radius: 8px; overflow-x: auto; margin: 1.5rem 0; ${isDarkMode ? 'border: 1px solid rgba(148, 163, 184, 0.22);' : ''} }
                       code { font-family: monospace; }
-                      h1, h2, h3, h4 { color: #1e3a8a; margin-top: 1.5rem; margin-bottom: 1rem; }
+                      a { color: ${isDarkMode ? '#60a5fa' : '#2563eb'}; }
+                      h1, h2, h3, h4 { color: ${isDarkMode ? '#93c5fd' : '#1e3a8a'}; margin-top: 1.5rem; margin-bottom: 1rem; }
                       p { margin-bottom: 1.2rem; }
                       ul, ol { padding-left: 2rem; margin-bottom: 1.5rem; }
-                      blockquote { border-left: 4px solid #3b82f6; padding-left: 1rem; color: #475569; font-style: italic; margin: 1.5rem 0; }
+                      blockquote { border-left: 4px solid ${isDarkMode ? '#60a5fa' : '#3b82f6'}; padding-left: 1rem; color: ${isDarkMode ? '#cbd5e1' : '#475569'}; font-style: italic; margin: 1.5rem 0; }
                       .ql-align-center { text-align: center; } .ql-align-right { text-align: right; } .ql-align-justify { text-align: justify; }
                     </style>
                   </head>
                   <body>
-                    ${selectedPost.content}
+                    ${isDarkMode ? adaptHtmlForDarkMode(selectedPost.content || '') : (selectedPost.content || '')}
                   </body>
                 </html>
               `}
-              style={{ width: '100%', height: '100%', border: 'none', background: 'white' }}
+              style={{ width: '100%', height: '100%', border: 'none', background: isDarkMode ? '#0f172a' : 'white' }}
               title="Post Content"
             />
           </div>
