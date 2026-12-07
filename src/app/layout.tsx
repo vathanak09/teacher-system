@@ -2,16 +2,18 @@ import type { Metadata } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'BSIS International School',
+  title: 'BSIS-ប្រេនស្តម',
   description: 'A modern platform for teachers and students.',
   manifest: '/manifest.json',
   icons: {
+    icon: '/logo.png',
+    shortcut: '/logo.png',
     apple: '/logo.png',
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'BSIS',
+    title: 'BSIS-ប្រេនស្តម',
   },
 }
 
