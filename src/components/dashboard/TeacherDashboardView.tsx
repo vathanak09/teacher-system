@@ -14,7 +14,6 @@ import {
   YAxis,
 } from 'recharts';
 import { CLASS_COLORS, CLASS_ICONS } from '@/constants/classAppearance';
-import { formatDateToDMY } from '@/utils/dateFormatter';
 import { AppIcon } from '@/components/AppIcons';
 import KhmerMonthPicker from '@/components/KhmerMonthPicker';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
@@ -28,6 +27,7 @@ import {
   getAutoExamPrepareDate,
 } from '@/components/teacher-tracking/trackingModel';
 import TeacherWeeklyTrackingCard from './TeacherWeeklyTrackingCard';
+import TeacherClassActivitySection from './TeacherClassActivitySection';
 import {
   EnrichedClassSummary,
   TeacherReportRow,
@@ -134,44 +134,6 @@ export default function TeacherDashboardView({
       })),
     [classes]
   );
-
-  // Recent teaching records
-  const recentRecords = useMemo(() => {
-    const classMap = new Map<string, any>();
-    classes.forEach((ec) => classMap.set(ec.cls.id, ec.cls));
-    return teachingRecords
-      .filter((r) => myClassIds.has(r.classId))
-      .sort((a, b) =>
-        String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || ''))
-      )
-      .slice(0, 6)
-      .map((r) => {
-        const cls = classMap.get(r.classId);
-        const book = Array.isArray(cls?.books)
-          ? cls.books.find((bk: any) => bk.id === r.bookId)
-          : null;
-        return {
-          ...r,
-          className: cls?.className || cls?.classCode || 'ថ្នាក់',
-          bookTitle: book?.title || r.bookName || '',
-        };
-      });
-  }, [teachingRecords, myClassIds, classes]);
-
-  // Ongoing class tasks
-  const myOngoingTasks = useMemo(() => {
-    const classMap = new Map<string, any>();
-    classes.forEach((ec) => classMap.set(ec.cls.id, ec.cls));
-    return tasks
-      .filter((t) => myClassIds.has(t.classId) && !t.success && Number(t.progress || 0) < 100)
-      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-      .slice(0, 6)
-      .map((t) => ({
-        ...t,
-        className:
-          classMap.get(t.classId)?.className || classMap.get(t.classId)?.classCode || '',
-      }));
-  }, [tasks, myClassIds, classes]);
 
   // Special tasks assigned by Admin in teacherTracking for this month
   const adminSpecialTasks = useMemo(() => {
@@ -754,6 +716,13 @@ export default function TeacherDashboardView({
         </Link>
       </div>
 
+      {/* Per-Class Teaching Records & Class Tasks (Latest 3 per class + Direct Add) */}
+      <TeacherClassActivitySection
+        classes={classes}
+        teachingRecords={teachingRecords}
+        tasks={tasks}
+      />
+
       {/* Interactive Weekly Self-Tracking (Topic, Homework, Video & Special Task / Class) */}
       {teacher?.id && teacher.id !== 'me' && ts ? (
         <TeacherWeeklyTrackingCard
@@ -1290,180 +1259,6 @@ export default function TeacherDashboardView({
                 <span>ចូលទៅបញ្ចូលពិន្ទុឥឡូវនេះ</span>
                 <AppIcon name="chevron-right" size={14} />
               </Link>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 5. Recent Teaching Records & Ongoing Class Tasks */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 315px), 1fr))',
-          gap: '0.95rem',
-        }}
-      >
-        <div className="glass-panel" style={{ padding: '1.15rem', borderRadius: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <AppIcon name="book-open" size={17} style={{ color: '#2563eb' }} />
-              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                កំណត់ត្រាបង្រៀនចុងក្រោយ
-              </h3>
-            </div>
-            <Link
-              href="/dashboard/classes"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.2rem',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                color: 'var(--primary-color)',
-                textDecoration: 'none',
-              }}
-            >
-              <span>មើលទាំងអស់</span>
-              <AppIcon name="chevron-right" size={13} />
-            </Link>
-          </div>
-
-          {recentRecords.length === 0 ? (
-            <div style={{ padding: '1.6rem 0', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.83rem' }}>
-              មិនទាន់មានកំណត់ត្រាបង្រៀនទេ
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-              {recentRecords.map((rec) => (
-                <div
-                  key={rec.id}
-                  style={{
-                    padding: '0.68rem 0.8rem',
-                    borderRadius: '10px',
-                    background: 'var(--main-bg)',
-                    border: '1px solid var(--border-color)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.22rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--text-primary)' }}>
-                      {rec.className}
-                      {rec.bookTitle ? ` • ${rec.bookTitle}` : ''}
-                    </span>
-                    <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      {rec.date ? formatDateToDMY(rec.date) : ''}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.77rem', color: 'var(--text-secondary)' }}>
-                    {rec.pages ? <strong style={{ color: '#2563eb' }}>ទំព័រ {rec.pages}៖ </strong> : null}
-                    {rec.content || rec.other || 'បានកត់ត្រាការបង្រៀន'}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="glass-panel" style={{ padding: '1.15rem', borderRadius: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <AppIcon name="pin" size={17} style={{ color: '#0d9488' }} />
-              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                កិច្ចការក្នុងថ្នាក់កំពុងអនុវត្ត
-              </h3>
-            </div>
-            <Link
-              href="/dashboard/classes"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.2rem',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                color: 'var(--primary-color)',
-                textDecoration: 'none',
-              }}
-            >
-              <span>គ្រប់គ្រង</span>
-              <AppIcon name="chevron-right" size={13} />
-            </Link>
-          </div>
-
-          {myOngoingTasks.length === 0 ? (
-            <div
-              style={{
-                padding: '1.6rem 0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.4rem',
-                color: '#10b981',
-                fontWeight: 700,
-                fontSize: '0.83rem',
-              }}
-            >
-              <AppIcon name="check-circle" size={16} />
-              <span>មិនមានកិច្ចការដែលនៅសល់ទេ</span>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-              {myOngoingTasks.map((task) => {
-                const pct = Math.min(100, Math.max(0, Number(task.progress) || 0));
-                return (
-                  <div
-                    key={task.id}
-                    style={{
-                      padding: '0.7rem 0.8rem',
-                      borderRadius: '10px',
-                      background: 'var(--main-bg)',
-                      border: '1px solid var(--border-color)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.38rem' }}>
-                      <strong style={{ fontSize: '0.83rem', color: 'var(--text-primary)' }}>{task.title}</strong>
-                      {task.className && (
-                        <span
-                          style={{
-                            padding: '0.12rem 0.48rem',
-                            borderRadius: '999px',
-                            background: 'rgba(59, 130, 246, 0.12)',
-                            color: '#2563eb',
-                            fontSize: '0.71rem',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {task.className}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <div
-                        style={{
-                          flex: 1,
-                          height: '6px',
-                          borderRadius: '999px',
-                          background: 'var(--border-color)',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            height: '100%',
-                            background: '#3b82f6',
-                            borderRadius: '999px',
-                          }}
-                        />
-                      </div>
-                      <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                        {pct}%
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           )}
         </div>
