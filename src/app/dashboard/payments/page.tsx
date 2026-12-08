@@ -35,7 +35,7 @@ import {
   getEffectiveNoticePrintCount,
 } from '@/components/receipts/DueNoticeCard';
 import { AppIcon } from '@/components/AppIcons';
-import { isStudentActive } from '@/components/dashboard/dashboardMetrics';
+import { formatYearMonthKh, isStudentActive } from '@/components/dashboard/dashboardMetrics';
 import { useBackClose } from '@/utils/useBackClose';
 import {
   addMonthsWithAnniversary,
@@ -112,6 +112,8 @@ function getPaymentRowHighlightClass(
   return isChecked ? `${base} is-checked` : base;
 }
 
+const PAYMENT_SORT_FIELDS = PAYMENT_SORT_OPTIONS.map((o) => o.value);
+
 function compareSortValues(valA: string | number, valB: string | number): number {
   if (typeof valA === 'number' && typeof valB === 'number') {
     return valA - valB;
@@ -157,11 +159,43 @@ export default function PaymentsPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('due_overdue');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
-  const [sortRules, setSortRules] = usePersistedSortRules(
-    'bsis_sort_rules_payments_v1',
-    PAYMENT_SORT_OPTIONS.map((o) => o.value),
+  // Independent persisted sort rules per tab so each tab keeps its own view/print order
+  const [dueOverdueSortRules, setDueOverdueSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_payments_due_overdue_v1',
+    PAYMENT_SORT_FIELDS,
     []
   );
+  const [printQueueSortRules, setPrintQueueSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_payments_print_queue_v1',
+    PAYMENT_SORT_FIELDS,
+    []
+  );
+  const [printedArchiveSortRules, setPrintedArchiveSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_payments_printed_archive_v1',
+    PAYMENT_SORT_FIELDS,
+    []
+  );
+  const [allStudentsSortRules, setAllStudentsSortRules] = usePersistedSortRules(
+    'bsis_sort_rules_payments_all_students_v1',
+    PAYMENT_SORT_FIELDS,
+    []
+  );
+  const activeTabSortRules =
+    activeTab === 'due_overdue'
+      ? dueOverdueSortRules
+      : activeTab === 'print_queue'
+        ? printQueueSortRules
+        : activeTab === 'printed_archive'
+          ? printedArchiveSortRules
+          : allStudentsSortRules;
+  const setActiveTabSortRules =
+    activeTab === 'due_overdue'
+      ? setDueOverdueSortRules
+      : activeTab === 'print_queue'
+        ? setPrintQueueSortRules
+        : activeTab === 'printed_archive'
+          ? setPrintedArchiveSortRules
+          : setAllStudentsSortRules;
   const [dueSubFilter, setDueSubFilter] = useState<
     'all' | 'due_only' | 'overdue_only' | 'include_upcoming' | 'upcoming_only' | 'date_range' | 'select_days'
   >('all');
@@ -214,6 +248,8 @@ export default function PaymentsPage() {
   const [paidMonthFilter, setPaidMonthFilter] = useState('all'); // 'all' or 'YYYY-MM'
   const [queueDateFilter, setQueueDateFilter] = useState('all'); // 'all' or 'YYYY-MM-DD'
   const [printedDateFilter, setPrintedDateFilter] = useState('all'); // 'all' or 'YYYY-MM-DD'
+  const [showPreviousPrintedMonths, setShowPreviousPrintedMonths] = useState(false);
+  const [expandedPreviousMonths, setExpandedPreviousMonths] = useState<Record<string, boolean>>({});
   const [showInactiveStudents, setShowInactiveStudents] = useState(false);
   const [allStudentsStatusFilter, setAllStudentsStatusFilter] = useState<
     'all' | 'due_overdue' | 'upcoming'
@@ -592,9 +628,10 @@ export default function PaymentsPage() {
   const compareBillingByRules = (
     a: StudentBillingInfo,
     b: StudentBillingInfo,
+    rules: SortRule[],
     fallback: (x: StudentBillingInfo, y: StudentBillingInfo) => number
   ): number => {
-    for (const rule of sortRules) {
+    for (const rule of rules) {
       const cmp = compareSortValues(
         getBillingSortValue(a, rule.field),
         getBillingSortValue(b, rule.field)
@@ -650,7 +687,7 @@ export default function PaymentsPage() {
         return b.statusKey === 'due' || b.statusKey === 'overdue';
       })
       .sort((a, b) =>
-        compareBillingByRules(a, b, (x, y) => {
+        compareBillingByRules(a, b, dueOverdueSortRules, (x, y) => {
           const rankX = STATUS_SORT_RANK[x.statusKey] ?? 9;
           const rankY = STATUS_SORT_RANK[y.statusKey] ?? 9;
           if (rankX !== rankY) return rankX - rankY;
@@ -668,7 +705,7 @@ export default function PaymentsPage() {
     effectiveUpcomingDays,
     searchQuery,
     selectedClasses,
-    sortRules,
+    dueOverdueSortRules,
   ]);
 
   // All Due/Overdue rows for Sync (ignores temporary UI sub-filter except class/search if desired — let's sync full active due/overdue cleanly!)
@@ -819,11 +856,12 @@ export default function PaymentsPage() {
   };
 
   const sortPaidEntriesByRules = (
-    list: typeof allEnrichedPaidEntries
+    list: typeof allEnrichedPaidEntries,
+    rules: SortRule[]
   ): typeof allEnrichedPaidEntries => {
-    if (sortRules.length === 0) return list;
+    if (rules.length === 0) return list;
     return [...list].sort((a, b) => {
-      for (const rule of sortRules) {
+      for (const rule of rules) {
         const cmp = compareSortValues(
           getPaidEntrySortValue(a, rule.field),
           getPaidEntrySortValue(b, rule.field)
@@ -849,8 +887,8 @@ export default function PaymentsPage() {
         item.roomAndTeacher
       );
     });
-    return sortPaidEntriesByRules(filtered);
-  }, [allEnrichedPaidEntries, queueDateFilter, searchQuery, selectedClasses, sortRules]);
+    return sortPaidEntriesByRules(filtered, printQueueSortRules);
+  }, [allEnrichedPaidEntries, queueDateFilter, searchQuery, selectedClasses, printQueueSortRules]);
 
   const printedDateOptions = useMemo(() => {
     const set = new Set<string>();
@@ -865,6 +903,9 @@ export default function PaymentsPage() {
   }, [allEnrichedPaidEntries]);
 
   // Separate Archive: Receipts already printed (kept isolated from new pending payments)
+  const currentMonthYM = useMemo(() => toISODateString(new Date()).slice(0, 7), []);
+  const currentMonthLabelKh = useMemo(() => formatYearMonthKh(currentMonthYM), [currentMonthYM]);
+
   const printedArchiveEntries = useMemo(() => {
     let list = allEnrichedPaidEntries.filter((item) => item.printStatus === 'printed');
     if (paidViewMode === 'latest_per_student') {
@@ -893,7 +934,7 @@ export default function PaymentsPage() {
         item.roomAndTeacher
       );
     });
-    return sortPaidEntriesByRules(filtered);
+    return sortPaidEntriesByRules(filtered, printedArchiveSortRules);
   }, [
     allEnrichedPaidEntries,
     paidViewMode,
@@ -901,8 +942,58 @@ export default function PaymentsPage() {
     printedDateFilter,
     searchQuery,
     selectedClasses,
-    sortRules,
+    printedArchiveSortRules,
   ]);
+
+  const isPrintedArchiveExplicitlyFiltered =
+    paidMonthFilter !== 'all' || printedDateFilter !== 'all';
+
+  const {
+    currentMonthPrintedEntries,
+    previousMonthPrintedGroups,
+    previousMonthsPrintedCount,
+  } = useMemo(() => {
+    const current: typeof printedArchiveEntries = [];
+    const olderByMonth = new Map<string, typeof printedArchiveEntries>();
+
+    for (const item of printedArchiveEntries) {
+      const isCurrentMonth =
+        (item.printedDateKey && item.printedDateKey.startsWith(currentMonthYM)) ||
+        (item.paymentDate && item.paymentDate.startsWith(currentMonthYM));
+      if (isCurrentMonth) {
+        current.push(item);
+      } else {
+        const ym =
+          (item.printedDateKey && item.printedDateKey.length >= 7
+            ? item.printedDateKey.slice(0, 7)
+            : item.paymentDate && item.paymentDate.length >= 7
+              ? item.paymentDate.slice(0, 7)
+              : '') || 'unknown';
+        const bucket = olderByMonth.get(ym) || [];
+        bucket.push(item);
+        olderByMonth.set(ym, bucket);
+      }
+    }
+
+    const groups = Array.from(olderByMonth.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([ym, entries]) => ({
+        ym,
+        label: ym === 'unknown' ? 'ខែមុនៗ (មិនមានកាលបរិច្ឆេទ)' : formatYearMonthKh(ym),
+        entries,
+      }));
+
+    const olderCount = groups.reduce((sum, g) => sum + g.entries.length, 0);
+    return {
+      currentMonthPrintedEntries: current,
+      previousMonthPrintedGroups: groups,
+      previousMonthsPrintedCount: olderCount,
+    };
+  }, [printedArchiveEntries, currentMonthYM]);
+
+  const primaryPrintedArchiveEntries = isPrintedArchiveExplicitlyFiltered
+    ? printedArchiveEntries
+    : currentMonthPrintedEntries;
 
   // Combined paid entries for Google Sheets Sync
   const paidEntries = allEnrichedPaidEntries;
@@ -1293,7 +1384,7 @@ export default function PaymentsPage() {
     const targets =
       selectedPrintedIds.length > 0
         ? printedArchiveEntries.filter((r) => selectedPrintedIds.includes(String(r.payment.id)))
-        : printedArchiveEntries;
+        : primaryPrintedArchiveEntries;
     if (targets.length === 0) {
       showToast('សូមជ្រើសរើសវិក្កយបត្រដែលចង់ Print ម្តងទៀត!', 'error');
       return;
@@ -1336,11 +1427,11 @@ export default function PaymentsPage() {
         return true;
       })
       .sort((a, b) =>
-        compareBillingByRules(a, b, (x, y) =>
+        compareBillingByRules(a, b, allStudentsSortRules, (x, y) =>
           (x.student.studentId || '').localeCompare(y.student.studentId || '')
         )
       );
-  }, [matchedBillingStudents, allStudentsStatusFilter, effectiveUpcomingDays, sortRules]);
+  }, [matchedBillingStudents, allStudentsStatusFilter, effectiveUpcomingDays, allStudentsSortRules]);
 
   // Dashboard Statistics
   const stats = useMemo(() => {
@@ -1762,6 +1853,221 @@ export default function PaymentsPage() {
 
   const liveModalValidity = formatKhmerValidityPeriod(payValidFrom || payDate, payValidUntil);
 
+  const renderPrintedArchiveTable = (
+    entries: typeof printedArchiveEntries,
+    emptyText: string
+  ) => {
+    const entryIds = entries.map((r) => String(r.payment.id));
+    const allInGroupSelected =
+      entryIds.length > 0 && entryIds.every((id) => selectedPrintedIds.includes(id));
+
+    return (
+      <div
+        className="table-responsive"
+        style={{ overflowX: 'auto' }}
+        onScroll={handleTableHorizontalScroll('printed_archive')}
+      >
+        <table {...getPaymentsTableProps('printed_archive', '1200px')}>
+          <thead>
+            <tr style={{ background: 'rgba(16, 185, 129, 0.08)', borderBottom: '1px solid var(--border-color)' }}>
+              <th style={{ width: '42px', textAlign: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={allInGroupSelected}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setSelectedPrintedIds((prev) => Array.from(new Set([...prev, ...entryIds])));
+                    } else {
+                      const removeSet = new Set(entryIds);
+                      setSelectedPrintedIds((prev) => prev.filter((id) => !removeSet.has(id)));
+                    }
+                  }}
+                />
+              </th>
+              <th>លេខវិក្កយបត្រ</th>
+              <th>ថ្ងៃ Print រួច</th>
+              {renderStudentNameTh('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'color-mix(in srgb, #10b981 9%, var(--modal-bg))')}
+              <th>ភេទ</th>
+              <th>វគ្គ & វេន</th>
+              <th>សុពលភាព</th>
+              <th>ថ្ងៃបង់បន្ទាប់</th>
+              <th>ទឹកប្រាក់</th>
+              <th>បន្ទប់ & គ្រូ</th>
+              <th style={{ textAlign: 'right' }}>ជម្រើស</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((row) => {
+              const idStr = String(row.payment.id);
+              const isChecked = selectedPrintedIds.includes(idStr);
+              return (
+                <tr
+                  key={idStr}
+                  style={{
+                    borderBottom: '1px solid var(--border-color)',
+                    background: isChecked ? 'rgba(16, 185, 129, 0.05)' : 'transparent',
+                  }}
+                >
+                  <td style={{ textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={(e) =>
+                        setSelectedPrintedIds((prev) =>
+                          e.target.checked
+                            ? [...prev, idStr]
+                            : prev.filter((x) => x !== idStr)
+                        )
+                      }
+                    />
+                  </td>
+                  <td>
+                    <strong style={{ color: '#059669' }}>{row.receiptNo}</strong>
+                  </td>
+                  <td>
+                    <span
+                      style={{
+                        padding: '0.18rem 0.5rem',
+                        borderRadius: '999px',
+                        background: 'rgba(16, 185, 129, 0.12)',
+                        color: '#059669',
+                        fontWeight: 700,
+                        fontSize: '0.78rem',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {row.printedDateKey ? formatDMYSlash(row.printedDateKey) : 'Print រួច'}
+                    </span>
+                  </td>
+                  <td
+                    className="pay-student-col"
+                    title={row.studentName || ''}
+                    style={{
+                      background: isChecked
+                        ? 'color-mix(in srgb, #10b981 7%, var(--modal-bg))'
+                        : 'var(--modal-bg)',
+                    }}
+                  >
+                    <div className="pay-student-name" style={{ fontWeight: 700 }}>{row.studentName || '-'}</div>
+                    <div className="pay-student-id-sub" style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                      <code>{row.studentIdCode || '-'}</code>
+                    </div>
+                  </td>
+                  <td>{row.gender || '-'}</td>
+                  <td>
+                    <div style={{ fontWeight: 600, fontSize: '0.86rem' }}>{row.courseName || row.level || '-'}</div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                      {[row.level, row.shift].filter(Boolean).join(' • ') || '-'}
+                    </div>
+                  </td>
+                  <td>
+                    <span
+                      style={{
+                        padding: '0.2rem 0.55rem',
+                        borderRadius: '8px',
+                        background: 'rgba(16, 185, 129, 0.12)',
+                        color: '#059669',
+                        fontWeight: 600,
+                        fontSize: '0.84rem',
+                      }}
+                    >
+                      {row.validityPeriod || '-'}
+                    </span>
+                  </td>
+                  <td style={{ fontWeight: 600 }}>{formatDMYSlash(row.validUntil) || '-'}</td>
+                  <td style={{ fontWeight: 700 }}>{formatRiels(row.amount)}</td>
+                  <td>{row.roomAndTeacher || '-'}</td>
+                  <td className="actions-cell" style={{ textAlign: 'right' }}>
+                    <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openStudentQuickEdit(
+                            row.student || row.payment.studentDocId || row.payment.studentId,
+                            row.roomAndTeacher
+                          )
+                        }
+                        className="btn btn-outline"
+                        style={{
+                          padding: '0.3rem 0.55rem',
+                          fontSize: '0.78rem',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          flexShrink: 0,
+                        }}
+                        title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
+                      >
+                        <AppIcon name="edit" size={13} />
+                        <span>ព័ត៌មាន</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintDoc({
+                            type: 'receipt',
+                            ...buildReceiptItem(row),
+                            roomAndTeacher: row.roomAndTeacher,
+                          })
+                        }
+                        className="btn btn-outline"
+                        style={{
+                          padding: '0.3rem 0.6rem',
+                          fontSize: '0.8rem',
+                          borderColor: '#3b82f6',
+                          color: '#3b82f6',
+                        }}
+                        title="Print វិក្កយបត្រម្តងទៀត"
+                      >
+                        Print ម្តងទៀត
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isUpdatingPrintStatus}
+                        onClick={() => handleMovePaymentsToQueue([idStr])}
+                        className="btn btn-outline"
+                        style={{
+                          padding: '0.3rem 0.55rem',
+                          fontSize: '0.8rem',
+                          borderColor: '#f59e0b',
+                          color: '#d97706',
+                        }}
+                        title="ផ្ទេរត្រឡប់ទៅត្រូវ Print វិញ"
+                      >
+                        ផ្ទេរវិញ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePayment(row.payment)}
+                        className="btn"
+                        style={{
+                          padding: '0.3rem 0.55rem',
+                          fontSize: '0.8rem',
+                          background: 'rgba(239, 68, 68, 0.1)',
+                          color: '#ef4444',
+                          border: 'none',
+                        }}
+                      >
+                        លុប
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {entries.length === 0 && (
+              <tr>
+                <td colSpan={11} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  {emptyText}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
   return (
     <div style={{ maxWidth: '1480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       {/* Toast Notification */}
@@ -2075,7 +2381,7 @@ export default function PaymentsPage() {
             },
             {
               id: 'printed_archive' as ActiveTab,
-              label: `Print រួច (${printedArchiveEntries.length})`,
+              label: `Print រួច (${primaryPrintedArchiveEntries.length})`,
               color: '#10b981',
             },
             {
@@ -2142,9 +2448,10 @@ export default function PaymentsPage() {
           />
 
           <MultiSortDropdown
+            key={`payments-sort-${activeTab}`}
             options={PAYMENT_SORT_OPTIONS}
-            rules={sortRules}
-            onChange={setSortRules}
+            rules={activeTabSortRules}
+            onChange={setActiveTabSortRules}
           />
 
           {activeTab === 'due_overdue' && (
@@ -3485,17 +3792,53 @@ export default function PaymentsPage() {
           >
             <div>
               <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#059669' }}>
-                បញ្ជីវិក្កយបត្រដែលបាន Print រួច ({printedArchiveEntries.length} វិក្កយបត្រ)
+                {isPrintedArchiveExplicitlyFiltered
+                  ? `បញ្ជីវិក្កយបត្រដែលបាន Print រួច (${primaryPrintedArchiveEntries.length} វិក្កយបត្រ)`
+                  : `បញ្ជីវិក្កយបត្រ Print រួច ខែនេះ — ${currentMonthLabelKh} (${currentMonthPrintedEntries.length} វិក្កយបត្រ)`}
               </div>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                ទិន្នន័យ Print រួចត្រូវបានរក្សាទុកដាច់ដោយឡែកពីបញ្ជីត្រូវ Print ថ្មី។ អ្នកអាច Print ម្តងទៀត ឬផ្ទេរត្រឡប់ទៅ «ត្រូវ Print» វិញបានគ្រប់ពេល។
+                {isPrintedArchiveExplicitlyFiltered
+                  ? 'កំពុងបង្ហាញតាមការច្រោះខែ/ថ្ងៃ Print ដែលអ្នកបានជ្រើសរើស។'
+                  : 'បង្ហាញតែវិក្កយបត្រក្នុងខែនេះជាលំនាំដើម។ វិក្កយបត្រខែមុនៗត្រូវបានលាក់ទុក ដើម្បីមើលសូមចុចបើកខាងក្រោម។'}
               </div>
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+              {!isPrintedArchiveExplicitlyFiltered && previousMonthsPrintedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowPreviousPrintedMonths((v) => !v)}
+                  className="btn btn-outline"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    padding: '0.5rem 0.9rem',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                    fontWeight: 700,
+                  }}
+                >
+                  <AppIcon name="folder" size={14} />
+                  <span>
+                    {showPreviousPrintedMonths
+                      ? `លាក់ខែមុនៗ (${previousMonthsPrintedCount})`
+                      : `មើលខែមុនៗ (${previousMonthsPrintedCount})`}
+                  </span>
+                  <AppIcon
+                    name="chevron-down"
+                    size={13}
+                    style={{
+                      transform: showPreviousPrintedMonths ? 'rotate(180deg)' : 'none',
+                      transition: 'transform 0.15s ease',
+                    }}
+                  />
+                </button>
+              )}
+
               <button
                 type="button"
-                disabled={printedArchiveEntries.length === 0}
+                disabled={selectedPrintedIds.length === 0 && primaryPrintedArchiveEntries.length === 0}
                 onClick={handleBatchPrintArchive}
                 className="btn btn-outline"
                 style={{
@@ -3509,7 +3852,7 @@ export default function PaymentsPage() {
                 }}
               >
                 <AppIcon name="printer" size={15} />
-                Print ម្តងទៀត A4 ({selectedPrintedIds.length > 0 ? selectedPrintedIds.length : printedArchiveEntries.length})
+                Print ម្តងទៀត A4 ({selectedPrintedIds.length > 0 ? selectedPrintedIds.length : primaryPrintedArchiveEntries.length})
               </button>
 
               {selectedPrintedIds.length > 0 && (
@@ -3536,208 +3879,162 @@ export default function PaymentsPage() {
           </div>
 
           <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
-            <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('printed_archive')}>
-              <table {...getPaymentsTableProps('printed_archive', '1200px')}>
-                <thead>
-                  <tr style={{ background: 'rgba(16, 185, 129, 0.08)', borderBottom: '1px solid var(--border-color)' }}>
-                    <th style={{ width: '42px', textAlign: 'center' }}>
-                      <input
-                        type="checkbox"
-                        checked={
-                          printedArchiveEntries.length > 0 &&
-                          selectedPrintedIds.length === printedArchiveEntries.length
-                        }
-                        onChange={(e) =>
-                          setSelectedPrintedIds(
-                            e.target.checked
-                              ? printedArchiveEntries.map((r) => String(r.payment.id))
-                              : []
-                          )
-                        }
-                      />
-                    </th>
-                    <th>លេខវិក្កយបត្រ</th>
-                    <th>ថ្ងៃ Print រួច</th>
-                    {renderStudentNameTh('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'color-mix(in srgb, #10b981 9%, var(--modal-bg))')}
-                    <th>ភេទ</th>
-                    <th>វគ្គ & វេន</th>
-                    <th>សុពលភាព</th>
-                    <th>ថ្ងៃបង់បន្ទាប់</th>
-                    <th>ទឹកប្រាក់</th>
-                    <th>បន្ទប់ & គ្រូ</th>
-                    <th style={{ textAlign: 'right' }}>ជម្រើស</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {printedArchiveEntries.map((row) => {
-                    const idStr = String(row.payment.id);
-                    const isChecked = selectedPrintedIds.includes(idStr);
+            {renderPrintedArchiveTable(
+              primaryPrintedArchiveEntries,
+              isPrintedArchiveExplicitlyFiltered
+                ? 'មិនមានវិក្កយបត្រដែលត្រូវនឹងការច្រោះនេះទេ។'
+                : `មិនទាន់មានវិក្កយបត្រដែលបាន Print រួចក្នុង${currentMonthLabelKh}ទេ។`
+            )}
+          </div>
+
+          {/* Collapsible Previous Months Archive (Hidden by Default) */}
+          {!isPrintedArchiveExplicitlyFiltered && previousMonthsPrintedCount > 0 && (
+            <div
+              className="glass-panel"
+              style={{
+                overflow: 'hidden',
+                border: '1px solid var(--border-color)',
+                borderRadius: '14px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setShowPreviousPrintedMonths((v) => !v)}
+                style={{
+                  width: '100%',
+                  padding: '0.82rem 1.15rem',
+                  border: 'none',
+                  background: 'var(--main-bg)',
+                  color: 'var(--text-primary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                  <AppIcon name="folder" size={16} style={{ color: '#64748b' }} />
+                  <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                    វិក្កយបត្រខែមុនៗ ({previousMonthsPrintedCount} វិក្កយបត្រ • {previousMonthPrintedGroups.length} ខែ)
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    {showPreviousPrintedMonths
+                      ? 'ចុចដើម្បីលាក់វិញ'
+                      : 'បានលាក់ទុក — ចុចដើម្បីបើកមើលតាមខែ'}
+                  </span>
+                </div>
+                <AppIcon
+                  name="chevron-down"
+                  size={16}
+                  style={{
+                    color: 'var(--text-secondary)',
+                    transform: showPreviousPrintedMonths ? 'rotate(180deg)' : 'none',
+                    transition: 'transform 0.15s ease',
+                    flexShrink: 0,
+                  }}
+                />
+              </button>
+
+              {showPreviousPrintedMonths && (
+                <div
+                  style={{
+                    padding: '0.85rem',
+                    borderTop: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.7rem',
+                  }}
+                >
+                  {previousMonthPrintedGroups.map((group) => {
+                    const isMonthOpen = Boolean(expandedPreviousMonths[group.ym]);
                     return (
-                      <tr
-                        key={idStr}
+                      <div
+                        key={group.ym}
                         style={{
-                          borderBottom: '1px solid var(--border-color)',
-                          background: isChecked ? 'rgba(16, 185, 129, 0.05)' : 'transparent',
+                          border: '1px solid var(--border-color)',
+                          borderRadius: '12px',
+                          overflow: 'hidden',
+                          background: 'var(--card-bg)',
                         }}
                       >
-                        <td style={{ textAlign: 'center' }}>
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) =>
-                              setSelectedPrintedIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, idStr]
-                                  : prev.filter((x) => x !== idStr)
-                              )
-                            }
-                          />
-                        </td>
-                        <td>
-                          <strong style={{ color: '#059669' }}>{row.receiptNo}</strong>
-                        </td>
-                        <td>
-                          <span
-                            style={{
-                              padding: '0.18rem 0.5rem',
-                              borderRadius: '999px',
-                              background: 'rgba(16, 185, 129, 0.12)',
-                              color: '#059669',
-                              fontWeight: 700,
-                              fontSize: '0.78rem',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {row.printedDateKey ? formatDMYSlash(row.printedDateKey) : 'Print រួច'}
-                          </span>
-                        </td>
-                        <td
-                          className="pay-student-col"
-                          title={row.studentName || ''}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedPreviousMonths((prev) => ({
+                              ...prev,
+                              [group.ym]: !prev[group.ym],
+                            }))
+                          }
                           style={{
-                            background: isChecked
-                              ? 'color-mix(in srgb, #10b981 7%, var(--modal-bg))'
-                              : 'var(--modal-bg)',
+                            width: '100%',
+                            padding: '0.68rem 1rem',
+                            border: 'none',
+                            background: isMonthOpen
+                              ? 'rgba(16, 185, 129, 0.08)'
+                              : 'var(--bg-secondary)',
+                            color: 'var(--text-primary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.65rem',
+                            cursor: 'pointer',
+                            textAlign: 'left',
                           }}
                         >
-                          <div className="pay-student-name" style={{ fontWeight: 700 }}>{row.studentName || '-'}</div>
-                          <div className="pay-student-id-sub" style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                            <code>{row.studentIdCode || '-'}</code>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <AppIcon name="calendar" size={14} style={{ color: '#059669' }} />
+                            <span style={{ fontWeight: 800, fontSize: '0.86rem' }}>
+                              {group.label}
+                            </span>
+                            <span
+                              style={{
+                                padding: '0.1rem 0.5rem',
+                                borderRadius: '999px',
+                                background: 'rgba(16, 185, 129, 0.14)',
+                                color: '#059669',
+                                fontSize: '0.74rem',
+                                fontWeight: 800,
+                              }}
+                            >
+                              {group.entries.length} វិក្កយបត្រ
+                            </span>
                           </div>
-                        </td>
-                        <td>{row.gender || '-'}</td>
-                        <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.86rem' }}>{row.courseName || row.level || '-'}</div>
-                          <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                            {[row.level, row.shift].filter(Boolean).join(' • ') || '-'}
-                          </div>
-                        </td>
-                        <td>
                           <span
                             style={{
-                              padding: '0.2rem 0.55rem',
-                              borderRadius: '8px',
-                              background: 'rgba(16, 185, 129, 0.12)',
-                              color: '#059669',
-                              fontWeight: 600,
-                              fontSize: '0.84rem',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.28rem',
+                              fontSize: '0.76rem',
+                              fontWeight: 700,
+                              color: 'var(--text-secondary)',
                             }}
                           >
-                            {row.validityPeriod || '-'}
+                            <span>{isMonthOpen ? 'បង្រួម' : 'ចុចមើល'}</span>
+                            <AppIcon
+                              name="chevron-down"
+                              size={14}
+                              style={{
+                                transform: isMonthOpen ? 'rotate(180deg)' : 'none',
+                                transition: 'transform 0.15s ease',
+                              }}
+                            />
                           </span>
-                        </td>
-                        <td style={{ fontWeight: 600 }}>{formatDMYSlash(row.validUntil) || '-'}</td>
-                        <td style={{ fontWeight: 700 }}>{formatRiels(row.amount)}</td>
-                        <td>{row.roomAndTeacher || '-'}</td>
-                        <td className="actions-cell" style={{ textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openStudentQuickEdit(
-                                  row.student || row.payment.studentDocId || row.payment.studentId,
-                                  row.roomAndTeacher
-                                )
-                              }
-                              className="btn btn-outline"
-                              style={{
-                                padding: '0.3rem 0.55rem',
-                                fontSize: '0.78rem',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.25rem',
-                                flexShrink: 0,
-                              }}
-                              title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
-                            >
-                              <AppIcon name="edit" size={13} />
-                              <span>ព័ត៌មាន</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPrintDoc({
-                                  type: 'receipt',
-                                  ...buildReceiptItem(row),
-                                  roomAndTeacher: row.roomAndTeacher,
-                                })
-                              }
-                              className="btn btn-outline"
-                              style={{
-                                padding: '0.3rem 0.6rem',
-                                fontSize: '0.8rem',
-                                borderColor: '#3b82f6',
-                                color: '#3b82f6',
-                              }}
-                              title="Print វិក្កយបត្រម្តងទៀត"
-                            >
-                              Print ម្តងទៀត
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isUpdatingPrintStatus}
-                              onClick={() => handleMovePaymentsToQueue([idStr])}
-                              className="btn btn-outline"
-                              style={{
-                                padding: '0.3rem 0.55rem',
-                                fontSize: '0.8rem',
-                                borderColor: '#f59e0b',
-                                color: '#d97706',
-                              }}
-                              title="ផ្ទេរត្រឡប់ទៅត្រូវ Print វិញ"
-                            >
-                              ផ្ទេរវិញ
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePayment(row.payment)}
-                              className="btn"
-                              style={{
-                                padding: '0.3rem 0.55rem',
-                                fontSize: '0.8rem',
-                                background: 'rgba(239, 68, 68, 0.1)',
-                                color: '#ef4444',
-                                border: 'none',
-                              }}
-                            >
-                              លុប
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                        </button>
+
+                        {isMonthOpen &&
+                          renderPrintedArchiveTable(
+                            group.entries,
+                            `គ្មានវិក្កយបត្រក្នុង${group.label}ទេ។`
+                          )}
+                      </div>
                     );
                   })}
-                  {printedArchiveEntries.length === 0 && (
-                    <tr>
-                      <td colSpan={11} style={{ padding: '2.75rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                        មិនទាន់មានវិក្កយបត្រដែលបាន Print រួចនៅឡើយទេ។
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
       )}
 
