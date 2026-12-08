@@ -1,6 +1,6 @@
 "use client";
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppIcon } from '@/components/AppIcons';
 import {
   APP_FONT_OPTIONS,
@@ -187,6 +187,58 @@ export default function AppTypographySettingsPanel({
   isSaving,
 }: AppTypographySettingsPanelProps) {
   const activeCssFamily = resolveAppFontCss(config);
+  const [activeDevice, setActiveDevice] = useState<'desktop' | 'mobile'>('desktop');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+      setActiveDevice('mobile');
+    }
+  }, []);
+
+  const isMobileTab = activeDevice === 'mobile';
+  const deviceLabel = isMobileTab ? 'ទូរស័ព្ទ (Mobile)' : 'កុំព្យូទ័រ (Desktop)';
+  const currentFontSizePx = isMobileTab ? config.mobileFontSizePx : config.fontSizePx;
+  const currentUiScalePct = isMobileTab ? config.mobileUiScalePct : config.uiScalePct;
+  const currentIconScalePct = isMobileTab ? config.mobileIconScalePct : config.iconScalePct;
+
+  const updateCurrentFontSize = (nextPx: number) => {
+    const safe = clampAppFontSizePx(nextPx);
+    onChange(
+      isMobileTab ? { ...config, mobileFontSizePx: safe } : { ...config, fontSizePx: safe }
+    );
+  };
+
+  const updateCurrentUiScale = (nextPct: number) => {
+    const safe = clampAppUiScalePct(nextPct);
+    onChange(
+      isMobileTab ? { ...config, mobileUiScalePct: safe } : { ...config, uiScalePct: safe }
+    );
+  };
+
+  const updateCurrentIconScale = (nextPct: number) => {
+    const safe = clampAppIconScalePct(nextPct);
+    onChange(
+      isMobileTab ? { ...config, mobileIconScalePct: safe } : { ...config, iconScalePct: safe }
+    );
+  };
+
+  const handleCopyFromOtherDevice = () => {
+    if (isMobileTab) {
+      onChange({
+        ...config,
+        mobileFontSizePx: config.fontSizePx,
+        mobileUiScalePct: config.uiScalePct,
+        mobileIconScalePct: config.iconScalePct,
+      });
+    } else {
+      onChange({
+        ...config,
+        fontSizePx: config.mobileFontSizePx,
+        uiScalePct: config.mobileUiScalePct,
+        iconScalePct: config.mobileIconScalePct,
+      });
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -341,22 +393,155 @@ export default function AppTypographySettingsPanel({
         )}
       </div>
 
-      {/* 2. App Font Size */}
+      {/* 2. Desktop vs Mobile Device Selector */}
+      <div className="glass-panel" style={{ padding: '1.15rem 1.35rem', borderRadius: '16px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '0.85rem',
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              កំណត់ទំហំដាច់ដោយឡែក៖ កុំព្យូទ័រ និង ទូរស័ព្ទ
+            </h2>
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              ជ្រើសឧបករណ៍ខាងក្រោម ដើម្បីសារ៉េទំហំអក្សរ, ប៊ូតុង UI និង Logo/អាយខុន ដាច់ដោយឡែកពីគ្នា
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyFromOtherDevice}
+            className="btn"
+            style={{
+              fontSize: '0.78rem',
+              padding: '0.38rem 0.75rem',
+              gap: '0.32rem',
+              background: 'var(--main-bg)',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <AppIcon name="copy" size={14} />
+            <span>{isMobileTab ? 'ចម្លងទំហំពីកុំព្យូទ័រ' : 'ចម្លងទំហំពីទូរស័ព្ទ'}</span>
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '0.7rem',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setActiveDevice('desktop')}
+            style={{
+              textAlign: 'left',
+              padding: '0.8rem 0.95rem',
+              borderRadius: '12px',
+              border: !isMobileTab
+                ? '2px solid var(--primary-color, #2563eb)'
+                : '1px solid var(--border-color)',
+              background: !isMobileTab ? 'rgba(37, 99, 235, 0.1)' : 'var(--main-bg)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.6rem',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                កុំព្យូទ័រ (Desktop)
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.18rem' }}>
+                អក្សរ {config.fontSizePx}px · UI {config.uiScalePct}% · Logo/Icon {config.iconScalePct}%
+              </div>
+            </div>
+            {!isMobileTab && (
+              <span
+                style={{
+                  padding: '0.18rem 0.52rem',
+                  borderRadius: '999px',
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  flexShrink: 0,
+                }}
+              >
+                កំពុងកែ
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDevice('mobile')}
+            style={{
+              textAlign: 'left',
+              padding: '0.8rem 0.95rem',
+              borderRadius: '12px',
+              border: isMobileTab
+                ? '2px solid #7c3aed'
+                : '1px solid var(--border-color)',
+              background: isMobileTab ? 'rgba(124, 58, 237, 0.1)' : 'var(--main-bg)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.6rem',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                ទូរស័ព្ទ (Mobile ≤ 768px)
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.18rem' }}>
+                អក្សរ {config.mobileFontSizePx}px · UI {config.mobileUiScalePct}% · Logo/Icon {config.mobileIconScalePct}%
+              </div>
+            </div>
+            {isMobileTab && (
+              <span
+                style={{
+                  padding: '0.18rem 0.52rem',
+                  borderRadius: '999px',
+                  background: '#7c3aed',
+                  color: '#ffffff',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  flexShrink: 0,
+                }}
+              >
+                កំពុងកែ
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* 3. App Font Size for Selected Device */}
       <ScaleControlCard
-        title="ទំហំអក្សរទូទាំងកម្មវិធី (Font Size)"
-        description={`កែសម្រួលទំហំអក្សរគោលពី ${MIN_APP_FONT_SIZE_PX}px ដល់ ${MAX_APP_FONT_SIZE_PX}px`}
+        title={`ទំហំអក្សរ — ${deviceLabel}`}
+        description={`កែសម្រួលទំហំអក្សរគោលសម្រាប់${deviceLabel} ពី ${MIN_APP_FONT_SIZE_PX}px ដល់ ${MAX_APP_FONT_SIZE_PX}px`}
         unit="px"
-        value={config.fontSizePx}
+        value={currentFontSizePx}
         min={MIN_APP_FONT_SIZE_PX}
         max={MAX_APP_FONT_SIZE_PX}
         step={1}
         presets={APP_FONT_SIZE_PRESETS.map((p) => ({ label: p.label, value: p.sizePx }))}
         badgeBg="rgba(16, 185, 129, 0.14)"
         badgeColor="#059669"
-        onUpdate={(nextPx) => onChange({ ...config, fontSizePx: clampAppFontSizePx(nextPx) })}
+        onUpdate={updateCurrentFontSize}
       />
 
-      {/* 3. UI Element Scale (Buttons, Inputs, Menus & Cards) */}
+      {/* 4. UI Element Scale & Logo/Icon Scale for Selected Device */}
       <div
         style={{
           display: 'grid',
@@ -365,35 +550,35 @@ export default function AppTypographySettingsPanel({
         }}
       >
         <ScaleControlCard
-          title="ទំហំធាតុ UI (Buttons, Inputs & Menus)"
+          title={`ទំហំធាតុ UI — ${deviceLabel}`}
           description={`សារ៉េទំហំប៊ូតុង ប្រអប់បញ្ចូល ម៉ឺនុយ និងគម្លាតពី ${MIN_APP_UI_SCALE_PCT}% ដល់ ${MAX_APP_UI_SCALE_PCT}%`}
           unit="%"
-          value={config.uiScalePct}
+          value={currentUiScalePct}
           min={MIN_APP_UI_SCALE_PCT}
           max={MAX_APP_UI_SCALE_PCT}
           step={5}
           presets={APP_UI_SCALE_PRESETS.map((p) => ({ label: p.label, value: p.pct }))}
           badgeBg="rgba(59, 130, 246, 0.14)"
           badgeColor="#2563eb"
-          onUpdate={(nextPct) => onChange({ ...config, uiScalePct: clampAppUiScalePct(nextPct) })}
+          onUpdate={updateCurrentUiScale}
         />
 
         <ScaleControlCard
-          title="ទំហំអាយខុន (Icon Size)"
-          description={`សារ៉េទំហំអាយខុនទូទាំងកម្មវិធីពី ${MIN_APP_ICON_SCALE_PCT}% ដល់ ${MAX_APP_ICON_SCALE_PCT}%`}
+          title={`ទំហំ Logo & អាយខុន — ${deviceLabel}`}
+          description={`សារ៉េទំហំ Logo សាលា និងអាយខុនទូទាំងកម្មវិធីពី ${MIN_APP_ICON_SCALE_PCT}% ដល់ ${MAX_APP_ICON_SCALE_PCT}%`}
           unit="%"
-          value={config.iconScalePct}
+          value={currentIconScalePct}
           min={MIN_APP_ICON_SCALE_PCT}
           max={MAX_APP_ICON_SCALE_PCT}
           step={5}
           presets={APP_ICON_SCALE_PRESETS.map((p) => ({ label: p.label, value: p.pct }))}
           badgeBg="rgba(168, 85, 247, 0.14)"
           badgeColor="#7c3aed"
-          onUpdate={(nextPct) => onChange({ ...config, iconScalePct: clampAppIconScalePct(nextPct) })}
+          onUpdate={updateCurrentIconScale}
         />
       </div>
 
-      {/* 4. Live Preview & Actions */}
+      {/* 5. Live Preview & Actions */}
       <div className="glass-panel" style={{ padding: '1.35rem', borderRadius: '16px' }}>
         <div
           style={{
@@ -406,31 +591,41 @@ export default function AppTypographySettingsPanel({
           }}
         >
           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-            មើលសាកល្បង (Live Preview)
+            មើលសាកល្បង ({deviceLabel})
           </span>
           <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-            អក្សរ {config.fontSizePx}px · UI {config.uiScalePct}% · អាយខុន {config.iconScalePct}%
+            អក្សរ {currentFontSizePx}px · UI {currentUiScalePct}% · Logo/Icon {currentIconScalePct}%
           </span>
         </div>
 
         <div
           style={{
+            maxWidth: isMobileTab ? '410px' : '100%',
+            margin: isMobileTab ? '0 auto' : '0',
             padding: '1rem 1.15rem',
-            borderRadius: '12px',
+            borderRadius: isMobileTab ? '18px' : '12px',
             background: 'var(--main-bg)',
-            border: '1px solid var(--border-color)',
+            border: isMobileTab
+              ? '2px solid rgba(124, 58, 237, 0.35)'
+              : '1px solid var(--border-color)',
             fontFamily: activeCssFamily,
-            fontSize: `${config.fontSizePx}px`,
+            fontSize: `${currentFontSizePx}px`,
             lineHeight: 1.6,
-            '--app-ui-scale': (config.uiScalePct / 100).toFixed(2),
-            '--app-icon-scale': (config.iconScalePct / 100).toFixed(2),
+            '--app-ui-scale': (currentUiScalePct / 100).toFixed(2),
+            '--app-icon-scale': (currentIconScalePct / 100).toFixed(2),
           } as React.CSSProperties}
         >
-          <div style={{ fontSize: '1.2em', fontWeight: 800, color: 'var(--text-primary)' }}>
-            សាលាអន្តរជាតិប្រេនស្តម — BSIS Teacher & Student System
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.45rem' }}>
+            <span className="desktop-brand-badge" style={{ overflow: 'hidden' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo.png" alt="BSIS Logo" />
+            </span>
+            <div style={{ fontSize: '1.15em', fontWeight: 800, color: 'var(--text-primary)' }}>
+              សាលាអន្តរជាតិប្រេនស្តម — BSIS
+            </div>
           </div>
-          <p style={{ margin: '0.4rem 0 0.85rem', color: 'var(--text-secondary)' }}>
-            នេះគឺជាទំហំអក្សរ ប៊ូតុង អាយខុន និងធាតុ UI ដែលនឹងបង្ហាញលើផ្ទាំងគ្រប់គ្រង ({config.fontSizePx}px, UI {config.uiScalePct}%, Icon {config.iconScalePct}%)។
+          <p style={{ margin: '0.2rem 0 0.85rem', color: 'var(--text-secondary)' }}>
+            នេះគឺជាទំហំអក្សរ ប៊ូតុង Logo និងអាយខុនសម្រាប់{deviceLabel} ({currentFontSizePx}px, UI {currentUiScalePct}%, Logo/Icon {currentIconScalePct}%)។
           </p>
 
           <div
@@ -462,7 +657,7 @@ export default function AppTypographySettingsPanel({
               readOnly
               value="ប្រអប់បញ្ចូល (Input)"
               className="input-field"
-              style={{ width: 'auto', minWidth: '175px', flex: '0 1 220px' }}
+              style={{ width: 'auto', minWidth: '160px', flex: '0 1 210px' }}
             />
             <span
               style={{

@@ -12,10 +12,7 @@ import SchoolInfoSettingsPanel, {
 import AppTypographySettingsPanel from '@/components/settings/AppTypographySettingsPanel';
 import {
   AppTypographyConfig,
-  DEFAULT_APP_FONT_KEY,
-  DEFAULT_APP_FONT_SIZE_PX,
-  DEFAULT_APP_ICON_SCALE_PCT,
-  DEFAULT_APP_UI_SCALE_PCT,
+  DEFAULT_APP_TYPOGRAPHY,
   applyAppTypographyToDocument,
   persistAppTypographyToLocalStorage,
   sanitizeAppTypography,
@@ -167,13 +164,7 @@ export default function SettingsPage() {
   const [isSavingSchoolInfo, setIsSavingSchoolInfo] = useState(false);
 
   // App Typography States
-  const [appTypography, setAppTypography] = useState<AppTypographyConfig>({
-    fontKey: DEFAULT_APP_FONT_KEY,
-    customFontName: '',
-    fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
-    uiScalePct: DEFAULT_APP_UI_SCALE_PCT,
-    iconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
-  });
+  const [appTypography, setAppTypography] = useState<AppTypographyConfig>(DEFAULT_APP_TYPOGRAPHY);
   const [isSavingTypography, setIsSavingTypography] = useState(false);
 
   useBackClose(isOptionModalOpen, () => setIsOptionModalOpen(false), 'settings:option-modal');
@@ -568,13 +559,7 @@ export default function SettingsPage() {
   };
 
   const handleResetTypography = async () => {
-    const defaults: AppTypographyConfig = {
-      fontKey: DEFAULT_APP_FONT_KEY,
-      customFontName: '',
-      fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
-      uiScalePct: DEFAULT_APP_UI_SCALE_PCT,
-      iconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
-    };
+    const defaults: AppTypographyConfig = { ...DEFAULT_APP_TYPOGRAPHY };
     setAppTypography(defaults);
     applyAppTypographyToDocument(defaults);
     persistAppTypographyToLocalStorage(defaults);

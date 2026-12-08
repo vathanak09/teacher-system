@@ -12,6 +12,9 @@ export interface AppTypographyConfig {
   fontSizePx: number;
   uiScalePct: number;
   iconScalePct: number;
+  mobileFontSizePx: number;
+  mobileUiScalePct: number;
+  mobileIconScalePct: number;
 }
 
 export const APP_TYPOGRAPHY_LS_KEY = 'bsis_app_typography_v1';
@@ -25,6 +28,17 @@ export const MAX_APP_UI_SCALE_PCT = 125;
 export const DEFAULT_APP_ICON_SCALE_PCT = 100;
 export const MIN_APP_ICON_SCALE_PCT = 80;
 export const MAX_APP_ICON_SCALE_PCT = 140;
+
+export const DEFAULT_APP_TYPOGRAPHY: AppTypographyConfig = {
+  fontKey: DEFAULT_APP_FONT_KEY,
+  customFontName: '',
+  fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
+  uiScalePct: DEFAULT_APP_UI_SCALE_PCT,
+  iconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
+  mobileFontSizePx: DEFAULT_APP_FONT_SIZE_PX,
+  mobileUiScalePct: DEFAULT_APP_UI_SCALE_PCT,
+  mobileIconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
+};
 
 export const APP_FONT_OPTIONS: AppFontOption[] = [
   {
@@ -164,12 +178,27 @@ export function sanitizeAppTypography(raw: any): AppTypographyConfig {
   const fontSizePx = clampAppFontSizePx(raw?.fontSizePx);
   const uiScalePct = clampAppUiScalePct(raw?.uiScalePct);
   const iconScalePct = clampAppIconScalePct(raw?.iconScalePct);
+  const mobileFontSizePx =
+    raw?.mobileFontSizePx !== undefined
+      ? clampAppFontSizePx(raw.mobileFontSizePx)
+      : DEFAULT_APP_FONT_SIZE_PX;
+  const mobileUiScalePct =
+    raw?.mobileUiScalePct !== undefined
+      ? clampAppUiScalePct(raw.mobileUiScalePct)
+      : DEFAULT_APP_UI_SCALE_PCT;
+  const mobileIconScalePct =
+    raw?.mobileIconScalePct !== undefined
+      ? clampAppIconScalePct(raw.mobileIconScalePct)
+      : DEFAULT_APP_ICON_SCALE_PCT;
   return {
     fontKey,
     customFontName,
     fontSizePx,
     uiScalePct,
     iconScalePct,
+    mobileFontSizePx,
+    mobileUiScalePct,
+    mobileIconScalePct,
   };
 }
 
@@ -207,9 +236,18 @@ export function applyAppTypographyToDocument(cfg: AppTypographyConfig): void {
   const cssFamily = resolveAppFontCss(safeCfg);
   const root = document.documentElement;
   root.style.setProperty('--app-font-family', cssFamily);
-  root.style.setProperty('--app-font-size', `${safeCfg.fontSizePx}px`);
-  root.style.setProperty('--app-ui-scale', (safeCfg.uiScalePct / 100).toFixed(2));
-  root.style.setProperty('--app-icon-scale', (safeCfg.iconScalePct / 100).toFixed(2));
+  // Desktop scale variables (> 768px)
+  root.style.setProperty('--app-font-size-desktop', `${safeCfg.fontSizePx}px`);
+  root.style.setProperty('--app-ui-scale-desktop', (safeCfg.uiScalePct / 100).toFixed(2));
+  root.style.setProperty('--app-icon-scale-desktop', (safeCfg.iconScalePct / 100).toFixed(2));
+  // Mobile scale variables (<= 768px)
+  root.style.setProperty('--app-font-size-mobile', `${safeCfg.mobileFontSizePx}px`);
+  root.style.setProperty('--app-ui-scale-mobile', (safeCfg.mobileUiScalePct / 100).toFixed(2));
+  root.style.setProperty('--app-icon-scale-mobile', (safeCfg.mobileIconScalePct / 100).toFixed(2));
+  // Clean up any legacy direct inline properties so @media (max-width: 768px) controls active values
+  root.style.removeProperty('--app-font-size');
+  root.style.removeProperty('--app-ui-scale');
+  root.style.removeProperty('--app-icon-scale');
   if (safeCfg.fontKey === 'custom' && safeCfg.customFontName) {
     ensureCustomGoogleFontLoaded(safeCfg.customFontName);
   } else {

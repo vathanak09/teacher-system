@@ -46,13 +46,22 @@ export default function RootLayout({
                       document.documentElement.style.setProperty('--app-font-family', typo.cssFamily);
                     }
                     if (typo && typeof typo.fontSizePx === 'number' && typo.fontSizePx >= 12 && typo.fontSizePx <= 22) {
-                      document.documentElement.style.setProperty('--app-font-size', typo.fontSizePx + 'px');
+                      document.documentElement.style.setProperty('--app-font-size-desktop', typo.fontSizePx + 'px');
                     }
                     if (typo && typeof typo.uiScalePct === 'number' && typo.uiScalePct >= 80 && typo.uiScalePct <= 125) {
-                      document.documentElement.style.setProperty('--app-ui-scale', (typo.uiScalePct / 100).toFixed(2));
+                      document.documentElement.style.setProperty('--app-ui-scale-desktop', (typo.uiScalePct / 100).toFixed(2));
                     }
                     if (typo && typeof typo.iconScalePct === 'number' && typo.iconScalePct >= 80 && typo.iconScalePct <= 140) {
-                      document.documentElement.style.setProperty('--app-icon-scale', (typo.iconScalePct / 100).toFixed(2));
+                      document.documentElement.style.setProperty('--app-icon-scale-desktop', (typo.iconScalePct / 100).toFixed(2));
+                    }
+                    if (typo && typeof typo.mobileFontSizePx === 'number' && typo.mobileFontSizePx >= 12 && typo.mobileFontSizePx <= 22) {
+                      document.documentElement.style.setProperty('--app-font-size-mobile', typo.mobileFontSizePx + 'px');
+                    }
+                    if (typo && typeof typo.mobileUiScalePct === 'number' && typo.mobileUiScalePct >= 80 && typo.mobileUiScalePct <= 125) {
+                      document.documentElement.style.setProperty('--app-ui-scale-mobile', (typo.mobileUiScalePct / 100).toFixed(2));
+                    }
+                    if (typo && typeof typo.mobileIconScalePct === 'number' && typo.mobileIconScalePct >= 80 && typo.mobileIconScalePct <= 140) {
+                      document.documentElement.style.setProperty('--app-icon-scale-mobile', (typo.mobileIconScalePct / 100).toFixed(2));
                     }
                     if (typo && typo.fontKey === 'custom' && typo.customFontName) {
                       var cleanCustom = String(typo.customFontName).replace(/["';{}<>]/g, '').trim();

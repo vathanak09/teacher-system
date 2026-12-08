@@ -359,9 +359,23 @@ body.style-vibrant .glass-panel {
 
 :root {
   --app-font-family: 'Kantumruy Pro', 'Inter', sans-serif;
-  --app-font-size: 16px;
-  --app-ui-scale: 1;
-  --app-icon-scale: 1;
+  --app-font-size-desktop: 16px;
+  --app-ui-scale-desktop: 1;
+  --app-icon-scale-desktop: 1;
+  --app-font-size-mobile: 16px;
+  --app-ui-scale-mobile: 1;
+  --app-icon-scale-mobile: 1;
+  --app-font-size: var(--app-font-size-desktop, 16px);
+  --app-ui-scale: var(--app-ui-scale-desktop, 1);
+  --app-icon-scale: var(--app-icon-scale-desktop, 1);
+}
+
+@media screen and (max-width: 768px) {
+  :root {
+    --app-font-size: var(--app-font-size-mobile, 16px);
+    --app-ui-scale: var(--app-ui-scale-mobile, 1);
+    --app-icon-scale: var(--app-icon-scale-mobile, 1);
+  }
 }
 
 html {
@@ -515,14 +529,21 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 .sidebar-brand-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: calc(36px * var(--app-icon-scale, 1));
+  height: calc(36px * var(--app-icon-scale, 1));
+  border-radius: calc(10px * var(--app-ui-scale, 1));
   background: rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.sidebar-brand-icon img,
+.sidebar-brand-icon svg {
+  width: calc(22px * var(--app-icon-scale, 1));
+  height: calc(22px * var(--app-icon-scale, 1));
+  object-fit: contain;
 }
 
 .sidebar-collapse-btn {
@@ -1018,9 +1039,9 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-header-menu-btn {
-    width: 38px;
-    height: 38px;
-    border-radius: 12px;
+    width: calc(38px * var(--app-ui-scale, 1));
+    height: calc(38px * var(--app-ui-scale, 1));
+    border-radius: calc(12px * var(--app-ui-scale, 1));
     border: 1px solid var(--border-color);
     background: var(--main-bg);
     color: var(--text-primary);
@@ -1033,9 +1054,9 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-header-page-badge {
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
+    width: calc(32px * var(--app-icon-scale, 1));
+    height: calc(32px * var(--app-icon-scale, 1));
+    border-radius: calc(10px * var(--app-ui-scale, 1));
     color: #ffffff;
     display: flex;
     align-items: center;
@@ -1044,12 +1065,12 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-header-page-badge svg {
-    width: 17px;
-    height: 17px;
+    width: calc(17px * var(--app-icon-scale, 1));
+    height: calc(17px * var(--app-icon-scale, 1));
   }
 
   .mobile-header-title {
-    font-size: 14.5px;
+    font-size: calc(14.5px * var(--app-ui-scale, 1));
     font-weight: 700;
     color: var(--text-primary);
     line-height: 1.2;
@@ -1059,7 +1080,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   }
 
   .mobile-header-subtitle {
-    font-size: 11px;
+    font-size: calc(11px * var(--app-ui-scale, 1));
     color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
@@ -3494,9 +3515,9 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 .desktop-brand-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: calc(28px * var(--app-icon-scale, 1));
+  height: calc(28px * var(--app-icon-scale, 1));
+  border-radius: calc(8px * var(--app-ui-scale, 1));
   background: var(--accent-gradient);
   color: #ffffff;
   display: inline-flex;
@@ -3506,8 +3527,15 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-primary) 30%, transparent);
 }
 
+.desktop-brand-badge img,
+.desktop-brand-badge svg {
+  width: calc(18px * var(--app-icon-scale, 1));
+  height: calc(18px * var(--app-icon-scale, 1));
+  object-fit: contain;
+}
+
 .desktop-brand-name {
-  font-size: 0.88rem;
+  font-size: calc(0.88rem * var(--app-ui-scale, 1));
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
