@@ -43,7 +43,10 @@ export default function RootLayout({
                   if (typoRaw) {
                     var typo = JSON.parse(typoRaw);
                     if (typo && typo.cssFamily) {
-                      document.documentElement.style.setProperty('--app-font-family', typo.cssFamily);
+                      document.documentElement.style.setProperty('--app-font-family-desktop', typo.cssFamily);
+                    }
+                    if (typo && (typo.mobileCssFamily || typo.cssFamily)) {
+                      document.documentElement.style.setProperty('--app-font-family-mobile', typo.mobileCssFamily || typo.cssFamily);
                     }
                     if (typo && typeof typo.fontSizePx === 'number' && typo.fontSizePx >= 12 && typo.fontSizePx <= 22) {
                       document.documentElement.style.setProperty('--app-font-size-desktop', typo.fontSizePx + 'px');
@@ -63,15 +66,20 @@ export default function RootLayout({
                     if (typo && typeof typo.mobileIconScalePct === 'number' && typo.mobileIconScalePct >= 80 && typo.mobileIconScalePct <= 140) {
                       document.documentElement.style.setProperty('--app-icon-scale-mobile', (typo.mobileIconScalePct / 100).toFixed(2));
                     }
+                    var loadCustomFont = function(fontName, id) {
+                      var cleanCustom = String(fontName || '').replace(/["';{}<>]/g, '').trim();
+                      if (!cleanCustom) return;
+                      var link = document.createElement('link');
+                      link.id = id;
+                      link.rel = 'stylesheet';
+                      link.href = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(cleanCustom).replace(/%20/g, '+') + ':wght@300;400;500;600;700&display=swap';
+                      document.head.appendChild(link);
+                    };
                     if (typo && typo.fontKey === 'custom' && typo.customFontName) {
-                      var cleanCustom = String(typo.customFontName).replace(/["';{}<>]/g, '').trim();
-                      if (cleanCustom) {
-                        var link = document.createElement('link');
-                        link.id = 'bsis-custom-google-font';
-                        link.rel = 'stylesheet';
-                        link.href = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(cleanCustom).replace(/%20/g, '+') + ':wght@300;400;500;600;700&display=swap';
-                        document.head.appendChild(link);
-                      }
+                      loadCustomFont(typo.customFontName, 'bsis-custom-google-font');
+                    }
+                    if (typo && typo.mobileFontKey === 'custom' && typo.mobileCustomFontName) {
+                      loadCustomFont(typo.mobileCustomFontName, 'bsis-custom-google-font-mobile');
                     }
                   }
                 } catch (e) {}

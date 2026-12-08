@@ -18,6 +18,7 @@ import {
   clampAppIconScalePct,
   clampAppUiScalePct,
   resolveAppFontCss,
+  resolveMobileAppFontCss,
 } from '@/utils/appTypography';
 
 interface ScalePresetItem {
@@ -186,7 +187,6 @@ export default function AppTypographySettingsPanel({
   onReset,
   isSaving,
 }: AppTypographySettingsPanelProps) {
-  const activeCssFamily = resolveAppFontCss(config);
   const [activeDevice, setActiveDevice] = useState<'desktop' | 'mobile'>('desktop');
 
   useEffect(() => {
@@ -197,9 +197,35 @@ export default function AppTypographySettingsPanel({
 
   const isMobileTab = activeDevice === 'mobile';
   const deviceLabel = isMobileTab ? 'ទូរស័ព្ទ (Mobile)' : 'កុំព្យូទ័រ (Desktop)';
+  const activeCssFamily = isMobileTab
+    ? resolveMobileAppFontCss(config)
+    : resolveAppFontCss(config);
+  const currentFontKey = isMobileTab ? config.mobileFontKey : config.fontKey;
+  const currentCustomFontName = isMobileTab ? config.mobileCustomFontName : config.customFontName;
   const currentFontSizePx = isMobileTab ? config.mobileFontSizePx : config.fontSizePx;
   const currentUiScalePct = isMobileTab ? config.mobileUiScalePct : config.uiScalePct;
   const currentIconScalePct = isMobileTab ? config.mobileIconScalePct : config.iconScalePct;
+
+  const resolveFontLabel = (fontKey: string, customName: string) => {
+    if (fontKey === 'custom' && customName.trim()) return customName.trim();
+    return APP_FONT_OPTIONS.find((o) => o.key === fontKey)?.label || 'Custom';
+  };
+  const desktopFontLabel = resolveFontLabel(config.fontKey, config.customFontName);
+  const mobileFontLabel = resolveFontLabel(config.mobileFontKey, config.mobileCustomFontName);
+
+  const updateCurrentFontKey = (nextKey: string) => {
+    onChange(
+      isMobileTab ? { ...config, mobileFontKey: nextKey } : { ...config, fontKey: nextKey }
+    );
+  };
+
+  const updateCurrentCustomFontName = (nextName: string) => {
+    onChange(
+      isMobileTab
+        ? { ...config, mobileCustomFontName: nextName }
+        : { ...config, customFontName: nextName }
+    );
+  };
 
   const updateCurrentFontSize = (nextPx: number) => {
     const safe = clampAppFontSizePx(nextPx);
@@ -226,6 +252,8 @@ export default function AppTypographySettingsPanel({
     if (isMobileTab) {
       onChange({
         ...config,
+        mobileFontKey: config.fontKey,
+        mobileCustomFontName: config.customFontName,
         mobileFontSizePx: config.fontSizePx,
         mobileUiScalePct: config.uiScalePct,
         mobileIconScalePct: config.iconScalePct,
@@ -233,6 +261,8 @@ export default function AppTypographySettingsPanel({
     } else {
       onChange({
         ...config,
+        fontKey: config.mobileFontKey,
+        customFontName: config.mobileCustomFontName,
         fontSizePx: config.mobileFontSizePx,
         uiScalePct: config.mobileUiScalePct,
         iconScalePct: config.mobileIconScalePct,
@@ -242,158 +272,7 @@ export default function AppTypographySettingsPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      {/* 1. Google Font Choice */}
-      <div className="glass-panel" style={{ padding: '1.35rem', borderRadius: '16px' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
-            flexWrap: 'wrap',
-            marginBottom: '1rem',
-          }}
-        >
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              ពុម្ពអក្សរកម្មវិធី (Google Font & Google Sans KH)
-            </h2>
-            <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              ជ្រើសរើសពុម្ពអក្សរ Google Font ដែលប្រើទូទាំងកម្មវិធី (រួមទាំង Google Sans + Google Sans KH / Noto Sans Khmer)
-            </p>
-          </div>
-          <span
-            style={{
-              padding: '0.28rem 0.7rem',
-              borderRadius: '999px',
-              background: 'rgba(59, 130, 246, 0.12)',
-              color: '#2563eb',
-              fontSize: '0.78rem',
-              fontWeight: 700,
-            }}
-          >
-            {APP_FONT_OPTIONS.find((o) => o.key === config.fontKey)?.label || 'Custom'}
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(235px, 1fr))',
-            gap: '0.75rem',
-          }}
-        >
-          {APP_FONT_OPTIONS.map((opt) => {
-            const active = config.fontKey === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => onChange({ ...config, fontKey: opt.key })}
-                style={{
-                  textAlign: 'left',
-                  padding: '0.85rem 0.95rem',
-                  borderRadius: '12px',
-                  border: active
-                    ? '2px solid var(--primary-color, #2563eb)'
-                    : '1px solid var(--border-color)',
-                  background: active
-                    ? 'rgba(59, 130, 246, 0.1)'
-                    : 'var(--main-bg)',
-                  color: 'var(--text-primary)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.32rem',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.4rem',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontFamily: opt.cssFamily,
-                      fontSize: '0.92rem',
-                      fontWeight: 800,
-                      color: active ? 'var(--primary-color, #2563eb)' : 'var(--text-primary)',
-                    }}
-                  >
-                    {opt.label}
-                  </span>
-                  {active && (
-                    <AppIcon
-                      name="check-circle"
-                      size={16}
-                      style={{ color: 'var(--primary-color, #2563eb)', flexShrink: 0 }}
-                    />
-                  )}
-                </div>
-                <div
-                  style={{
-                    fontFamily: opt.cssFamily,
-                    fontSize: '0.76rem',
-                    color: 'var(--text-secondary)',
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {opt.subtitle}
-                </div>
-                <div
-                  style={{
-                    fontFamily: opt.cssFamily,
-                    fontSize: '0.85rem',
-                    marginTop: '0.2rem',
-                    paddingTop: '0.35rem',
-                    borderTop: '1px dashed var(--border-color)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  សាលាអន្តរជាតិប្រេនស្តម • BSIS 123
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {config.fontKey === 'custom' && (
-          <div
-            style={{
-              marginTop: '1rem',
-              padding: '0.9rem 1rem',
-              borderRadius: '12px',
-              background: 'var(--main-bg)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <label
-              style={{
-                display: 'block',
-                fontSize: '0.84rem',
-                fontWeight: 700,
-                color: 'var(--text-primary)',
-                marginBottom: '0.45rem',
-              }}
-            >
-              ឈ្មោះ Google Font ផ្ទាល់ខ្លួន (ឧ. Poppins, Montserrat, Noto Sans)
-            </label>
-            <input
-              type="text"
-              className="input-field"
-              value={config.customFontName}
-              onChange={(e) => onChange({ ...config, customFontName: e.target.value })}
-              placeholder="វាយឈ្មោះ Google Font..."
-            />
-          </div>
-        )}
-      </div>
-
-      {/* 2. Desktop vs Mobile Device Selector */}
+      {/* 1. Desktop vs Mobile Device Selector (controls Font Family + Sizes independently) */}
       <div className="glass-panel" style={{ padding: '1.15rem 1.35rem', borderRadius: '16px' }}>
         <div
           style={{
@@ -407,10 +286,10 @@ export default function AppTypographySettingsPanel({
         >
           <div>
             <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              កំណត់ទំហំដាច់ដោយឡែក៖ កុំព្យូទ័រ និង ទូរស័ព្ទ
+              កំណត់ដាច់ដោយឡែក៖ កុំព្យូទ័រ និង ទូរស័ព្ទ
             </h2>
             <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              ជ្រើសឧបករណ៍ខាងក្រោម ដើម្បីសារ៉េទំហំអក្សរ, ប៊ូតុង UI និង Logo/អាយខុន ដាច់ដោយឡែកពីគ្នា
+              ជ្រើសឧបករណ៍ខាងក្រោម ដើម្បីសារ៉េម៉ូដពុម្ពអក្សរ ទំហំអក្សរ ប៊ូតុង UI និង Logo/អាយខុន ដាច់ដោយឡែកពីគ្នា
             </p>
           </div>
           <button
@@ -427,14 +306,14 @@ export default function AppTypographySettingsPanel({
             }}
           >
             <AppIcon name="copy" size={14} />
-            <span>{isMobileTab ? 'ចម្លងទំហំពីកុំព្យូទ័រ' : 'ចម្លងទំហំពីទូរស័ព្ទ'}</span>
+            <span>{isMobileTab ? 'ចម្លងទាំងអស់ពីកុំព្យូទ័រ' : 'ចម្លងទាំងអស់ពីទូរស័ព្ទ'}</span>
           </button>
         </div>
 
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
             gap: '0.7rem',
           }}
         >
@@ -456,11 +335,24 @@ export default function AppTypographySettingsPanel({
               gap: '0.6rem',
             }}
           >
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                 កុំព្យូទ័រ (Desktop)
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.18rem' }}>
+              <div
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  color: '#2563eb',
+                  marginTop: '0.16rem',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {desktopFontLabel}
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.12rem' }}>
                 អក្សរ {config.fontSizePx}px · UI {config.uiScalePct}% · Logo/Icon {config.iconScalePct}%
               </div>
             </div>
@@ -499,11 +391,24 @@ export default function AppTypographySettingsPanel({
               gap: '0.6rem',
             }}
           >
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                 ទូរស័ព្ទ (Mobile ≤ 768px)
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.18rem' }}>
+              <div
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  color: '#7c3aed',
+                  marginTop: '0.16rem',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {mobileFontLabel}
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.12rem' }}>
                 អក្សរ {config.mobileFontSizePx}px · UI {config.mobileUiScalePct}% · Logo/Icon {config.mobileIconScalePct}%
               </div>
             </div>
@@ -524,6 +429,168 @@ export default function AppTypographySettingsPanel({
             )}
           </button>
         </div>
+      </div>
+
+      {/* 2. Google Font Choice for Selected Device */}
+      <div className="glass-panel" style={{ padding: '1.35rem', borderRadius: '16px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '1rem',
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              ម៉ូដពុម្ពអក្សរ (Google Font & Google Sans KH) — {deviceLabel}
+            </h2>
+            <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              ជ្រើសរើសពុម្ពអក្សរ Google Font សម្រាប់{deviceLabel} (រួមទាំង Google Sans + Google Sans KH / Noto Sans Khmer)
+            </p>
+          </div>
+          <span
+            style={{
+              padding: '0.28rem 0.7rem',
+              borderRadius: '999px',
+              background: isMobileTab ? 'rgba(124, 58, 237, 0.14)' : 'rgba(59, 130, 246, 0.12)',
+              color: isMobileTab ? '#7c3aed' : '#2563eb',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+            }}
+          >
+            {resolveFontLabel(currentFontKey, currentCustomFontName)}
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(235px, 1fr))',
+            gap: '0.75rem',
+          }}
+        >
+          {APP_FONT_OPTIONS.map((opt) => {
+            const active = currentFontKey === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => updateCurrentFontKey(opt.key)}
+                style={{
+                  textAlign: 'left',
+                  padding: '0.85rem 0.95rem',
+                  borderRadius: '12px',
+                  border: active
+                    ? isMobileTab
+                      ? '2px solid #7c3aed'
+                      : '2px solid var(--primary-color, #2563eb)'
+                    : '1px solid var(--border-color)',
+                  background: active
+                    ? isMobileTab
+                      ? 'rgba(124, 58, 237, 0.1)'
+                      : 'rgba(59, 130, 246, 0.1)'
+                    : 'var(--main-bg)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.32rem',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.4rem',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontFamily: opt.cssFamily,
+                      fontSize: '0.92rem',
+                      fontWeight: 800,
+                      color: active
+                        ? isMobileTab
+                          ? '#7c3aed'
+                          : 'var(--primary-color, #2563eb)'
+                        : 'var(--text-primary)',
+                    }}
+                  >
+                    {opt.label}
+                  </span>
+                  {active && (
+                    <AppIcon
+                      name="check-circle"
+                      size={16}
+                      style={{
+                        color: isMobileTab ? '#7c3aed' : 'var(--primary-color, #2563eb)',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                </div>
+                <div
+                  style={{
+                    fontFamily: opt.cssFamily,
+                    fontSize: '0.76rem',
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {opt.subtitle}
+                </div>
+                <div
+                  style={{
+                    fontFamily: opt.cssFamily,
+                    fontSize: '0.85rem',
+                    marginTop: '0.2rem',
+                    paddingTop: '0.35rem',
+                    borderTop: '1px dashed var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  សាលាអន្តរជាតិប្រេនស្តម • BSIS 123
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {currentFontKey === 'custom' && (
+          <div
+            style={{
+              marginTop: '1rem',
+              padding: '0.9rem 1rem',
+              borderRadius: '12px',
+              background: 'var(--main-bg)',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <label
+              style={{
+                display: 'block',
+                fontSize: '0.84rem',
+                fontWeight: 700,
+                color: 'var(--text-primary)',
+                marginBottom: '0.45rem',
+              }}
+            >
+              ឈ្មោះ Google Font ផ្ទាល់ខ្លួនសម្រាប់{deviceLabel} (ឧ. Poppins, Montserrat, Noto Sans)
+            </label>
+            <input
+              type="text"
+              className="input-field"
+              value={currentCustomFontName}
+              onChange={(e) => updateCurrentCustomFontName(e.target.value)}
+              placeholder="វាយឈ្មោះ Google Font..."
+            />
+          </div>
+        )}
       </div>
 
       {/* 3. App Font Size for Selected Device */}

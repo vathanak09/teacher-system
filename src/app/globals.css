@@ -358,7 +358,9 @@ body.style-vibrant .glass-panel {
 
 
 :root {
-  --app-font-family: 'Kantumruy Pro', 'Inter', sans-serif;
+  --app-font-family-desktop: 'Kantumruy Pro', 'Inter', sans-serif;
+  --app-font-family-mobile: 'Kantumruy Pro', 'Inter', sans-serif;
+  --app-font-family: var(--app-font-family-desktop, 'Kantumruy Pro', 'Inter', sans-serif);
   --app-font-size-desktop: 16px;
   --app-ui-scale-desktop: 1;
   --app-icon-scale-desktop: 1;
@@ -372,6 +374,7 @@ body.style-vibrant .glass-panel {
 
 @media screen and (max-width: 768px) {
   :root {
+    --app-font-family: var(--app-font-family-mobile, 'Kantumruy Pro', 'Inter', sans-serif);
     --app-font-size: var(--app-font-size-mobile, 16px);
     --app-ui-scale: var(--app-ui-scale-mobile, 1);
     --app-icon-scale: var(--app-icon-scale-mobile, 1);

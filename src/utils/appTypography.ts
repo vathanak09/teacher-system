@@ -12,6 +12,8 @@ export interface AppTypographyConfig {
   fontSizePx: number;
   uiScalePct: number;
   iconScalePct: number;
+  mobileFontKey: string;
+  mobileCustomFontName: string;
   mobileFontSizePx: number;
   mobileUiScalePct: number;
   mobileIconScalePct: number;
@@ -35,6 +37,8 @@ export const DEFAULT_APP_TYPOGRAPHY: AppTypographyConfig = {
   fontSizePx: DEFAULT_APP_FONT_SIZE_PX,
   uiScalePct: DEFAULT_APP_UI_SCALE_PCT,
   iconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
+  mobileFontKey: DEFAULT_APP_FONT_KEY,
+  mobileCustomFontName: '',
   mobileFontSizePx: DEFAULT_APP_FONT_SIZE_PX,
   mobileUiScalePct: DEFAULT_APP_UI_SCALE_PCT,
   mobileIconScalePct: DEFAULT_APP_ICON_SCALE_PCT,
@@ -175,6 +179,21 @@ export function sanitizeAppTypography(raw: any): AppTypographyConfig {
     typeof raw?.customFontName === 'string'
       ? raw.customFontName.replace(/["';{}<>]/g, '').trim()
       : '';
+  const hasMobileFontField = raw?.mobileFontKey !== undefined;
+  const rawMobileKey = typeof raw?.mobileFontKey === 'string' ? raw.mobileFontKey.trim() : '';
+  const mobileFontKey = hasMobileFontField
+    ? validKeys.has(rawMobileKey)
+      ? rawMobileKey
+      : DEFAULT_APP_FONT_KEY
+    : fontKey;
+  const mobileCustomFontName =
+    raw?.mobileCustomFontName !== undefined
+      ? typeof raw.mobileCustomFontName === 'string'
+        ? raw.mobileCustomFontName.replace(/["';{}<>]/g, '').trim()
+        : ''
+      : hasMobileFontField
+        ? ''
+        : customFontName;
   const fontSizePx = clampAppFontSizePx(raw?.fontSizePx);
   const uiScalePct = clampAppUiScalePct(raw?.uiScalePct);
   const iconScalePct = clampAppIconScalePct(raw?.iconScalePct);
@@ -196,24 +215,40 @@ export function sanitizeAppTypography(raw: any): AppTypographyConfig {
     fontSizePx,
     uiScalePct,
     iconScalePct,
+    mobileFontKey,
+    mobileCustomFontName,
     mobileFontSizePx,
     mobileUiScalePct,
     mobileIconScalePct,
   };
 }
 
-export function resolveAppFontCss(cfg: AppTypographyConfig): string {
-  if (cfg.fontKey === 'custom' && cfg.customFontName) {
-    return `'${cfg.customFontName}', 'Noto Sans Khmer', 'Google Sans', 'Inter', sans-serif`;
+function resolveFontCssByKey(fontKey: string, customFontName: string): string {
+  if (fontKey === 'custom' && customFontName) {
+    return `'${customFontName}', 'Noto Sans Khmer', 'Google Sans', 'Inter', sans-serif`;
   }
-  const found = APP_FONT_OPTIONS.find((o) => o.key === cfg.fontKey);
+  const found = APP_FONT_OPTIONS.find((o) => o.key === fontKey);
   return found?.cssFamily || APP_FONT_OPTIONS.find((o) => o.key === DEFAULT_APP_FONT_KEY)!.cssFamily;
 }
 
-export function ensureCustomGoogleFontLoaded(fontName: string): void {
+export function resolveAppFontCss(cfg: AppTypographyConfig): string {
+  return resolveFontCssByKey(cfg.fontKey, cfg.customFontName);
+}
+
+export function resolveMobileAppFontCss(cfg: AppTypographyConfig): string {
+  return resolveFontCssByKey(
+    cfg.mobileFontKey || cfg.fontKey,
+    cfg.mobileCustomFontName !== undefined ? cfg.mobileCustomFontName : cfg.customFontName
+  );
+}
+
+export function ensureCustomGoogleFontLoaded(
+  fontName: string,
+  linkId = 'bsis-custom-google-font'
+): void {
   if (typeof document === 'undefined') return;
   const clean = fontName.replace(/["';{}<>]/g, '').trim();
-  const existing = document.getElementById('bsis-custom-google-font') as HTMLLinkElement | null;
+  const existing = document.getElementById(linkId) as HTMLLinkElement | null;
   if (!clean) {
     existing?.remove();
     return;
@@ -224,7 +259,7 @@ export function ensureCustomGoogleFontLoaded(fontName: string): void {
     return;
   }
   const link = document.createElement('link');
-  link.id = 'bsis-custom-google-font';
+  link.id = linkId;
   link.rel = 'stylesheet';
   link.href = href;
   document.head.appendChild(link);
@@ -233,25 +268,33 @@ export function ensureCustomGoogleFontLoaded(fontName: string): void {
 export function applyAppTypographyToDocument(cfg: AppTypographyConfig): void {
   if (typeof document === 'undefined') return;
   const safeCfg = sanitizeAppTypography(cfg);
-  const cssFamily = resolveAppFontCss(safeCfg);
+  const desktopCssFamily = resolveAppFontCss(safeCfg);
+  const mobileCssFamily = resolveMobileAppFontCss(safeCfg);
   const root = document.documentElement;
-  root.style.setProperty('--app-font-family', cssFamily);
-  // Desktop scale variables (> 768px)
+  // Desktop typography & scale variables (> 768px)
+  root.style.setProperty('--app-font-family-desktop', desktopCssFamily);
   root.style.setProperty('--app-font-size-desktop', `${safeCfg.fontSizePx}px`);
   root.style.setProperty('--app-ui-scale-desktop', (safeCfg.uiScalePct / 100).toFixed(2));
   root.style.setProperty('--app-icon-scale-desktop', (safeCfg.iconScalePct / 100).toFixed(2));
-  // Mobile scale variables (<= 768px)
+  // Mobile typography & scale variables (<= 768px)
+  root.style.setProperty('--app-font-family-mobile', mobileCssFamily);
   root.style.setProperty('--app-font-size-mobile', `${safeCfg.mobileFontSizePx}px`);
   root.style.setProperty('--app-ui-scale-mobile', (safeCfg.mobileUiScalePct / 100).toFixed(2));
   root.style.setProperty('--app-icon-scale-mobile', (safeCfg.mobileIconScalePct / 100).toFixed(2));
   // Clean up any legacy direct inline properties so @media (max-width: 768px) controls active values
+  root.style.removeProperty('--app-font-family');
   root.style.removeProperty('--app-font-size');
   root.style.removeProperty('--app-ui-scale');
   root.style.removeProperty('--app-icon-scale');
   if (safeCfg.fontKey === 'custom' && safeCfg.customFontName) {
-    ensureCustomGoogleFontLoaded(safeCfg.customFontName);
+    ensureCustomGoogleFontLoaded(safeCfg.customFontName, 'bsis-custom-google-font');
   } else {
-    ensureCustomGoogleFontLoaded('');
+    ensureCustomGoogleFontLoaded('', 'bsis-custom-google-font');
+  }
+  if (safeCfg.mobileFontKey === 'custom' && safeCfg.mobileCustomFontName) {
+    ensureCustomGoogleFontLoaded(safeCfg.mobileCustomFontName, 'bsis-custom-google-font-mobile');
+  } else {
+    ensureCustomGoogleFontLoaded('', 'bsis-custom-google-font-mobile');
   }
 }
 
@@ -264,6 +307,7 @@ export function persistAppTypographyToLocalStorage(cfg: AppTypographyConfig): vo
       JSON.stringify({
         ...safe,
         cssFamily: resolveAppFontCss(safe),
+        mobileCssFamily: resolveMobileAppFontCss(safe),
       })
     );
   } catch {
