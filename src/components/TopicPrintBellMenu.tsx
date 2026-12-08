@@ -9,11 +9,16 @@ import { formatDateToDMY } from '@/utils/dateFormatter';
 import { useBackClose } from '@/utils/useBackClose';
 import { WEEK_META } from './teacher-tracking/trackingModel';
 import {
+  TopicPrintAttachment,
   TopicPrintRequest,
   buildTogglePrintStatusPatch,
   buildTopicPostViewHref,
   filterTopicPrintRequests,
 } from './teacher-tracking/topicPrintModel';
+import {
+  TopicAttachmentChips,
+  TopicAttachmentViewerModal,
+} from './teacher-tracking/TopicAttachmentViewerModal';
 
 export interface TopicPrintBellMenuProps {
   visible: boolean;
@@ -30,6 +35,11 @@ export default function TopicPrintBellMenu({
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'pending' | 'printed'>('pending');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [viewerState, setViewerState] = useState<{
+    attachments: TopicPrintAttachment[];
+    index: number;
+    title: string;
+  } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [anchorRect, setAnchorRect] = useState<{
     top: number;
@@ -420,6 +430,21 @@ export default function TopicPrintBellMenu({
                         </span>
                       </div>
 
+                      {req.attachments && req.attachments.length > 0 && (
+                        <TopicAttachmentChips
+                          attachments={req.attachments}
+                          compact={true}
+                          onOpenAttachment={(idx) => {
+                            setIsOpen(false);
+                            setViewerState({
+                              attachments: req.attachments,
+                              index: idx,
+                              title: `${req.teacherName || 'គ្រូបង្រៀន'} • ${req.topicTitle}`,
+                            });
+                          }}
+                        />
+                      )}
+
                       <div
                         style={{
                           display: 'flex',
@@ -504,6 +529,14 @@ export default function TopicPrintBellMenu({
           </div>,
           document.body
         )}
+
+      <TopicAttachmentViewerModal
+        isOpen={Boolean(viewerState)}
+        attachments={viewerState?.attachments || []}
+        initialIndex={viewerState?.index || 0}
+        title={viewerState?.title}
+        onClose={() => setViewerState(null)}
+      />
     </>
   );
 }

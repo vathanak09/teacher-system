@@ -22,8 +22,11 @@ function normalizeSourcePdfUrl(rawUrl: string): URL | null {
     // Convert standard Google Drive file viewer link into direct download stream URL
     if (parsed.hostname.toLowerCase() === 'drive.google.com') {
       const m = parsed.pathname.match(/\/file\/d\/([^/]+)/);
-      if (m?.[1]) {
-        return new URL(`https://drive.google.com/uc?export=download&id=${encodeURIComponent(m[1])}`);
+      const id = m?.[1] || parsed.searchParams.get('id');
+      if (id) {
+        return new URL(
+          `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`
+        );
       }
     }
     return parsed;
@@ -91,6 +94,21 @@ export async function GET(req: NextRequest) {
       redirect: 'follow',
       cache: 'no-store',
     });
+
+    // If drive.usercontent.google.com fails or returns HTML, retry classic Google Drive direct export
+    const upstreamCt = (upstream.headers.get('content-type') || '').toLowerCase();
+    if (
+      parsed.hostname.toLowerCase() === 'drive.usercontent.google.com' &&
+      (!upstream.ok || upstreamCt.includes('text/html'))
+    ) {
+      const driveId = parsed.searchParams.get('id');
+      if (driveId) {
+        upstream = await fetch(
+          `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`,
+          { redirect: 'follow', cache: 'no-store' }
+        );
+      }
+    }
 
     // If Cloudinary free-tier blocks direct raw PDF delivery (401/403), transparently use signed API download
     if (

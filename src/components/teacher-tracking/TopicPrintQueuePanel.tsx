@@ -3,14 +3,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { AppIcon } from '@/components/AppIcons';
-import { topicPrintRequestService } from '@/services/db';
+import { settingsService, topicPrintRequestService } from '@/services/db';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { WEEK_META } from './trackingModel';
 import {
+  DEFAULT_TOPIC_PRINT_DRIVE_FOLDER_ID,
+  TOPIC_PRINT_DRIVE_SETTINGS_DOC_ID,
+  TopicPrintAttachment,
+  TopicPrintDriveConfig,
   TopicPrintRequest,
   buildTogglePrintStatusPatch,
   buildTopicPostViewHref,
 } from './topicPrintModel';
+import { TopicAttachmentChips, TopicAttachmentViewerModal } from './TopicAttachmentViewerModal';
+import TopicPrintDriveSetupModal from './TopicPrintDriveSetupModal';
 
 export interface TopicPrintQueuePanelProps {
   requests: TopicPrintRequest[];
@@ -46,6 +52,30 @@ export default function TopicPrintQueuePanel({
   const [tab, setTab] = useState<QueueFilterTab>('pending');
   const [expanded, setExpanded] = useState(pendingList.length > 0);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [driveConfig, setDriveConfig] = useState<TopicPrintDriveConfig | null>(null);
+  const [showDriveSetup, setShowDriveSetup] = useState(false);
+  const [viewerState, setViewerState] = useState<{
+    attachments: TopicPrintAttachment[];
+    index: number;
+    title: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const unsub = settingsService.subscribeOne(TOPIC_PRINT_DRIVE_SETTINGS_DOC_ID, (docData) => {
+      if (docData && typeof docData === 'object') {
+        setDriveConfig({
+          scriptUrl: String(docData.scriptUrl || '').trim(),
+          secretToken: String(docData.secretToken || '').trim(),
+          folderId: String(docData.folderId || DEFAULT_TOPIC_PRINT_DRIVE_FOLDER_ID).trim(),
+          updatedAt: docData.updatedAt,
+          updatedByName: docData.updatedByName,
+        });
+      } else {
+        setDriveConfig(null);
+      }
+    });
+    return () => unsub();
+  }, []);
 
   // Auto-open when new pending print requests arrive
   useEffect(() => {
@@ -176,6 +206,55 @@ export default function TopicPrintQueuePanel({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+          <a
+            href={`https://drive.google.com/drive/folders/${driveConfig?.folderId || DEFAULT_TOPIC_PRINT_DRIVE_FOLDER_ID}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              height: '28px',
+              padding: '0 0.58rem',
+              borderRadius: '8px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary)',
+              color: '#059669',
+              fontSize: '0.73rem',
+              fontWeight: 700,
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.25rem',
+            }}
+            title="បើក Folder Google Drive"
+          >
+            <AppIcon name="folder" size={13} />
+            <span>Drive Folder</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => setShowDriveSetup(true)}
+            style={{
+              height: '28px',
+              padding: '0 0.58rem',
+              borderRadius: '8px',
+              border: driveConfig?.scriptUrl
+                ? '1px solid rgba(16, 185, 129, 0.4)'
+                : '1px solid rgba(245, 158, 11, 0.45)',
+              background: driveConfig?.scriptUrl
+                ? 'rgba(16, 185, 129, 0.1)'
+                : 'rgba(245, 158, 11, 0.12)',
+              color: driveConfig?.scriptUrl ? '#059669' : '#b45309',
+              fontSize: '0.73rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.25rem',
+            }}
+            title="កំណត់ការភ្ជាប់ Google Drive Upload"
+          >
+            <AppIcon name="sliders" size={12} />
+            <span>{driveConfig?.scriptUrl ? 'Drive ✓' : 'ភ្ជាប់ Drive'}</span>
+          </button>
           {showTrackingPageLink && (
             <Link
               href="/dashboard/teacher-tracking"
@@ -379,6 +458,19 @@ export default function TopicPrintQueuePanel({
                       </span>
                     </div>
 
+                    {req.attachments && req.attachments.length > 0 && (
+                      <TopicAttachmentChips
+                        attachments={req.attachments}
+                        onOpenAttachment={(idx) =>
+                          setViewerState({
+                            attachments: req.attachments,
+                            index: idx,
+                            title: `${req.teacherName || 'គ្រូបង្រៀន'} • ${req.topicTitle}`,
+                          })
+                        }
+                      />
+                    )}
+
                     <div
                       style={{
                         display: 'flex',
@@ -451,6 +543,22 @@ export default function TopicPrintQueuePanel({
           )}
         </>
       )}
+
+      <TopicAttachmentViewerModal
+        isOpen={Boolean(viewerState)}
+        attachments={viewerState?.attachments || []}
+        initialIndex={viewerState?.index || 0}
+        title={viewerState?.title}
+        onClose={() => setViewerState(null)}
+      />
+
+      <TopicPrintDriveSetupModal
+        isOpen={showDriveSetup}
+        config={driveConfig}
+        currentUserName={actorName}
+        onClose={() => setShowDriveSetup(false)}
+        onSaved={(next) => setDriveConfig(next)}
+      />
     </div>
   );
 }

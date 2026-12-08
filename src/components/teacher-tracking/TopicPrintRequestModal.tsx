@@ -7,21 +7,35 @@ import { AppIcon } from '@/components/AppIcons';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { hasSavedPrintPages } from '@/components/print-doc/printDocTypes';
-import { lessonService, methodologyService, topicPrintRequestService } from '@/services/db';
+import {
+  lessonService,
+  methodologyService,
+  settingsService,
+  topicPrintRequestService,
+} from '@/services/db';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { useBackClose } from '@/utils/useBackClose';
 import type { WeekKey } from './trackingModel';
 import {
   CatalogPostOption,
+  DEFAULT_TOPIC_PRINT_DRIVE_FOLDER_ID,
+  TOPIC_PRINT_DRIVE_SETTINGS_DOC_ID,
   TeacherClassCopyOption,
+  TopicPrintAttachment,
+  TopicPrintDriveConfig,
   TopicPrintRequest,
   buildTogglePrintStatusPatch,
+  buildTopicAttachmentFileName,
   buildTopicPostViewHref,
   buildTopicPrintRequestPayload,
   computeDefaultCopiesForClass,
+  formatFileSizeCompact,
+  getAttachmentFileTypeMeta,
   matchCatalogPosts,
   normalizePostCodeInput,
 } from './topicPrintModel';
+import { TopicAttachmentChips, TopicAttachmentViewerModal } from './TopicAttachmentViewerModal';
+import TopicPrintDriveSetupModal from './TopicPrintDriveSetupModal';
 
 const PRINT_NOTE_PRESETS = ['ស-ខ្មៅ', 'ពណ៌', 'សងខាង', 'កិបសៀវភៅ'];
 
@@ -117,10 +131,22 @@ export function TopicPrintRequestModal({
   const [copies, setCopies] = useState(1);
   const [neededDate, setNeededDate] = useState('');
   const [printNote, setPrintNote] = useState('');
+  const [attachments, setAttachments] = useState<TopicPrintAttachment[]>([]);
+  const [driveConfig, setDriveConfig] = useState<TopicPrintDriveConfig | null>(null);
+  const [hasEnvDriveConfig, setHasEnvDriveConfig] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [actorName, setActorName] = useState('Admin');
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [uploadStatusMsg, setUploadStatusMsg] = useState('');
+  const [uploadErrorMsg, setUploadErrorMsg] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [showDriveSetup, setShowDriveSetup] = useState(false);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const titleManuallyEditedRef = useRef(false);
   const suggestionsWrapRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -128,7 +154,42 @@ export function TopicPrintRequestModal({
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window !== 'undefined') {
+      setIsAdminUser(localStorage.getItem('userRole') === 'admin');
+      setActorName(localStorage.getItem('userName') || 'Admin');
+    }
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetch('/api/upload-topic-drive')
+      .then((r) => r.json())
+      .then((d) => {
+        if (active) setHasEnvDriveConfig(Boolean(d?.hasEnvConfig));
+      })
+      .catch(() => {});
+
+    const unsub = settingsService.subscribeOne(TOPIC_PRINT_DRIVE_SETTINGS_DOC_ID, (docData) => {
+      if (!active) return;
+      if (docData && typeof docData === 'object') {
+        setDriveConfig({
+          scriptUrl: String(docData.scriptUrl || '').trim(),
+          secretToken: String(docData.secretToken || '').trim(),
+          folderId: String(docData.folderId || DEFAULT_TOPIC_PRINT_DRIVE_FOLDER_ID).trim(),
+          updatedAt: docData.updatedAt,
+          updatedByName: docData.updatedByName,
+        });
+      } else {
+        setDriveConfig(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -162,7 +223,10 @@ export function TopicPrintRequestModal({
     lastEditKeyRef.current = nextEditKey;
 
     setErrorMsg('');
+    setUploadErrorMsg('');
+    setUploadStatusMsg('');
     setShowSuggestions(false);
+    setViewerIndex(null);
 
     if (editingRequest) {
       titleManuallyEditedRef.current = true;
@@ -176,6 +240,7 @@ export function TopicPrintRequestModal({
       setCopies(Math.max(1, editingRequest.copies || 1));
       setNeededDate(editingRequest.neededDate || '');
       setPrintNote(editingRequest.printNote || '');
+      setAttachments(Array.isArray(editingRequest.attachments) ? editingRequest.attachments : []);
     } else {
       titleManuallyEditedRef.current = false;
       setPostQuery('');
@@ -195,6 +260,7 @@ export function TopicPrintRequestModal({
       }
       setNeededDate('');
       setPrintNote('');
+      setAttachments([]);
     }
   }, [isOpen, editingRequest, classOptions]);
 
@@ -302,13 +368,126 @@ export function TopicPrintRequestModal({
     [postCode, postId]
   );
 
+  const isDriveConnected = Boolean(driveConfig?.scriptUrl || hasEnvDriveConfig);
+  const targetFolderId = driveConfig?.folderId || DEFAULT_TOPIC_PRINT_DRIVE_FOLDER_ID;
+  const sampleDriveFilePrefix = useMemo(
+    () =>
+      buildTopicAttachmentFileName({
+        originalName: '',
+        mimeType: '',
+        teacherName,
+        className,
+        topicTitle: topicTitle.trim() || 'Topic',
+        postCode,
+        weekKey,
+        copies,
+        neededDate,
+        printNote,
+      }),
+    [teacherName, className, topicTitle, postCode, weekKey, copies, neededDate, printNote]
+  );
+
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+
+    setUploadErrorMsg('');
+    if (!isDriveConnected) {
+      setUploadErrorMsg(
+        isAdminUser
+          ? 'មិនទាន់បានភ្ជាប់ Google Drive Script ទេ! សូមចុច "កំណត់ Google Drive" ខាងលើដើម្បីភ្ជាប់ Folder។'
+          : 'ប្រព័ន្ធមិនទាន់បានភ្ជាប់ Google Drive Upload ទេ។ សូមជូនដំណឹង Admin ដើម្បីចុច "កំណត់ Google Drive"។'
+      );
+      return;
+    }
+
+    setUploadingCount((c) => c + files.length);
+    const uploaded: TopicPrintAttachment[] = [];
+    const errors: string[] = [];
+
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      setUploadStatusMsg(`កំពុង Upload (${i + 1}/${files.length})៖ ${file.name}...`);
+      try {
+        const formattedName = buildTopicAttachmentFileName({
+          originalName: file.name || `topic_${Date.now()}`,
+          mimeType: file.type,
+          teacherName,
+          className,
+          topicTitle: topicTitle.trim(),
+          postCode,
+          weekKey,
+          copies,
+          neededDate,
+          printNote,
+        });
+
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('fileName', formattedName);
+        fd.append('originalName', file.name || formattedName);
+        if (driveConfig?.scriptUrl) fd.append('scriptUrl', driveConfig.scriptUrl);
+        if (driveConfig?.secretToken) fd.append('secretToken', driveConfig.secretToken);
+        fd.append('folderId', targetFolderId);
+
+        const res = await fetch('/api/upload-topic-drive', {
+          method: 'POST',
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.ok || !data?.attachment) {
+          errors.push(`${file.name}: ${data?.error || 'Upload បរាជ័យ'}`);
+        } else {
+          uploaded.push(data.attachment as TopicPrintAttachment);
+        }
+      } catch (err: any) {
+        errors.push(`${file.name}: ${err?.message || 'Upload បរាជ័យ'}`);
+      } finally {
+        setUploadingCount((c) => Math.max(0, c - 1));
+      }
+    }
+
+    setUploadStatusMsg('');
+    if (uploaded.length > 0) {
+      setAttachments((prev) => [...prev, ...uploaded]);
+      if (!topicTitle.trim() && !titleManuallyEditedRef.current) {
+        const autoName = uploaded[0].originalName.replace(/\.[^.]+$/, '').trim();
+        if (autoName) setTopicTitle(autoName);
+      }
+    }
+    if (errors.length > 0) {
+      setUploadErrorMsg(errors.join(' | '));
+    }
+  };
+
+  const handlePasteUpload = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    const pastedFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      if (it.kind === 'file') {
+        const f = it.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      handleUploadFiles(pastedFiles);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingCount > 0) {
+      setErrorMsg('សូមរង់ចាំការ Upload ឯកសារចូល Google Drive ឱ្យរួចរាល់សិន។');
+      return;
+    }
     const cleanTitle = topicTitle.trim();
     const cleanCode = normalizePostCodeInput(postCode);
 
-    if (!cleanTitle && !cleanCode) {
-      setErrorMsg('សូមបញ្ចូលចំណងជើង Topic ឬ Post ID ជាមុនសិន។');
+    if (!cleanTitle && !cleanCode && attachments.length === 0) {
+      setErrorMsg('សូមបញ្ចូលចំណងជើង Topic, Post ID ឬ Upload ឯកសារជាមុនសិន។');
       return;
     }
 
@@ -329,6 +508,7 @@ export function TopicPrintRequestModal({
         copies,
         neededDate,
         printNote,
+        attachments,
         existing: editingRequest,
       });
 
@@ -457,6 +637,7 @@ export function TopicPrintRequestModal({
 
         <form
           onSubmit={handleSubmit}
+          onPaste={handlePasteUpload}
           style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
         >
           {/* 1. Post ID / Catalog Search */}
@@ -948,6 +1129,303 @@ export function TopicPrintRequestModal({
             </div>
           </div>
 
+          {/* 5. Google Drive File / Image / PDF Upload Box */}
+          <div
+            style={{
+              padding: '0.75rem',
+              borderRadius: '12px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.45rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
+                <AppIcon name="upload" size={14} style={{ color: '#059669' }} />
+                <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  អាប់ឡូតរូបភាព ឬហ្វាល់ (PDF / Word / ...) ទៅ Google Drive
+                </span>
+              </div>
+
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    padding: '0.1rem 0.45rem',
+                    borderRadius: '999px',
+                    fontSize: '0.68rem',
+                    fontWeight: 800,
+                    background: isDriveConnected
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : 'rgba(245, 158, 11, 0.16)',
+                    color: isDriveConnected ? '#059669' : '#b45309',
+                  }}
+                >
+                  {isDriveConnected ? '✓ ភ្ជាប់ Drive រួច' : 'មិនទាន់ភ្ជាប់ Drive'}
+                </span>
+                {isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDriveSetup(true)}
+                    style={{
+                      height: '24px',
+                      padding: '0 0.5rem',
+                      borderRadius: '7px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--modal-bg, var(--main-bg))',
+                      color: '#2563eb',
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.24rem',
+                    }}
+                  >
+                    <AppIcon name="sliders" size={11} />
+                    <span>កំណត់ Google Drive</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                if (e.dataTransfer?.files?.length) {
+                  handleUploadFiles(e.dataTransfer.files);
+                }
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              style={{
+                padding: '0.85rem 0.75rem',
+                borderRadius: '10px',
+                border: isDragOver
+                  ? '2px dashed #2563eb'
+                  : '1.5px dashed var(--border-color)',
+                background: isDragOver
+                  ? 'rgba(37, 99, 235, 0.08)'
+                  : 'var(--modal-bg, var(--main-bg))',
+                textAlign: 'center',
+                cursor: uploadingCount > 0 ? 'wait' : 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '0.28rem',
+                transition: 'border-color 0.15s ease, background 0.15s ease',
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    handleUploadFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+                style={{ display: 'none' }}
+              />
+              <AppIcon
+                name="upload"
+                size={20}
+                style={{ color: uploadingCount > 0 ? '#2563eb' : 'var(--text-secondary)' }}
+              />
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                {uploadingCount > 0
+                  ? uploadStatusMsg || 'កំពុង Upload ទៅ Google Drive...'
+                  : 'ចុចជ្រើសរូបភាព/ហ្វាល់ អូសទម្លាក់ ឬ Ctrl+V'}
+              </div>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                រក្សាទម្រង់ហ្វាល់ដើមគ្រប់ប្រភេទ៖ រូបភាព, PDF, Word, Excel, PowerPoint ។ល។ (អតិបរមា 20MB/ហ្វាល់)
+              </div>
+            </div>
+
+            <div
+              style={{
+                fontSize: '0.69rem',
+                color: 'var(--text-secondary)',
+                lineHeight: 1.4,
+                wordBreak: 'break-word',
+              }}
+            >
+              ទម្រង់ឈ្មោះហ្វាល់ក្នុង Drive៖{' '}
+              <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                {sampleDriveFilePrefix}.[ប្រភេទហ្វាល់ដើម]
+              </span>
+            </div>
+
+            {uploadErrorMsg && (
+              <div
+                style={{
+                  padding: '0.45rem 0.65rem',
+                  borderRadius: '8px',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  color: '#ef4444',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                }}
+              >
+                {uploadErrorMsg}
+              </div>
+            )}
+
+            {attachments.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
+                {attachments.map((att, idx) => {
+                  const typeMeta = getAttachmentFileTypeMeta(
+                    att.fileName || att.originalName,
+                    att.mimeType
+                  );
+                  return (
+                  <div
+                    key={att.id || `${att.fileId}-${idx}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.42rem 0.52rem',
+                      borderRadius: '9px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--modal-bg, var(--main-bg))',
+                    }}
+                  >
+                    {att.kind === 'image' && att.viewUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={`/api/proxy-image?url=${encodeURIComponent(att.viewUrl)}`}
+                        alt={att.fileName}
+                        onClick={() => setViewerIndex(idx)}
+                        style={{
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: '7px',
+                          objectFit: 'cover',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                          border: '1px solid var(--border-color)',
+                        }}
+                      />
+                    ) : (
+                      <div
+                        onClick={() => setViewerIndex(idx)}
+                        style={{
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: '7px',
+                          background: typeMeta.bg,
+                          color: typeMeta.color,
+                          display: 'inline-flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                          fontSize: '0.56rem',
+                          fontWeight: 800,
+                          lineHeight: 1,
+                          gap: '2px',
+                        }}
+                      >
+                        <AppIcon name="file-text" size={14} />
+                        <span>{typeMeta.badge.slice(0, 4)}</span>
+                      </div>
+                    )}
+
+                    <div
+                      onClick={() => setViewerIndex(idx)}
+                      style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
+                    >
+                      <div
+                        style={{
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          color: 'var(--text-primary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={att.fileName}
+                      >
+                        {att.fileName}
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                        <span style={{ color: typeMeta.color, fontWeight: 700 }}>
+                          {typeMeta.label}
+                        </span>
+                        {att.sizeBytes > 0 ? ` • ${formatFileSizeCompact(att.sizeBytes)}` : ''}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setViewerIndex(idx)}
+                      style={{
+                        height: '26px',
+                        padding: '0 0.5rem',
+                        borderRadius: '7px',
+                        border: '1px solid rgba(37, 99, 235, 0.35)',
+                        background: 'rgba(37, 99, 235, 0.1)',
+                        color: '#2563eb',
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.22rem',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <AppIcon name="eye" size={12} />
+                      <span>មើល</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      title="ដកហ្វាល់ចេញ"
+                      style={{
+                        width: '26px',
+                        height: '26px',
+                        padding: 0,
+                        borderRadius: '7px',
+                        border: '1px solid rgba(239, 68, 68, 0.3)',
+                        background: 'rgba(239, 68, 68, 0.08)',
+                        color: '#ef4444',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <AppIcon name="x" size={12} />
+                    </button>
+                  </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {errorMsg && (
             <div
               style={{
@@ -990,7 +1468,7 @@ export function TopicPrintRequestModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || uploadingCount > 0}
               style={{
                 padding: '0.5rem 1.05rem',
                 borderRadius: '10px',
@@ -999,7 +1477,8 @@ export function TopicPrintRequestModal({
                 color: '#ffffff',
                 fontWeight: 800,
                 fontSize: '0.84rem',
-                cursor: submitting ? 'wait' : 'pointer',
+                cursor: submitting || uploadingCount > 0 ? 'wait' : 'pointer',
+                opacity: uploadingCount > 0 ? 0.7 : 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.38rem',
@@ -1007,16 +1486,34 @@ export function TopicPrintRequestModal({
             >
               <AppIcon name="printer" size={15} />
               <span>
-                {submitting
-                  ? 'កំពុងផ្ញើ...'
-                  : editingRequest
-                  ? 'រក្សាទុកការកែប្រែ'
-                  : 'ផ្ញើសំណើទៅ Admin'}
+                {uploadingCount > 0
+                  ? 'កំពុង Upload...'
+                  : submitting
+                    ? 'កំពុងផ្ញើ...'
+                    : editingRequest
+                      ? 'រក្សាទុកការកែប្រែ'
+                      : 'ផ្ញើសំណើទៅ Admin'}
               </span>
             </button>
           </div>
         </form>
       </div>
+
+      <TopicAttachmentViewerModal
+        isOpen={viewerIndex !== null}
+        attachments={attachments}
+        initialIndex={viewerIndex ?? 0}
+        title={topicTitle || teacherName}
+        onClose={() => setViewerIndex(null)}
+      />
+
+      <TopicPrintDriveSetupModal
+        isOpen={showDriveSetup}
+        config={driveConfig}
+        currentUserName={actorName}
+        onClose={() => setShowDriveSetup(false)}
+        onSaved={(next) => setDriveConfig(next)}
+      />
     </div>,
     document.body
   );
@@ -1041,6 +1538,11 @@ export function TopicPrintCellList({
 }: TopicPrintCellListProps) {
   const confirmDialog = useConfirm();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [viewerState, setViewerState] = useState<{
+    attachments: TopicPrintAttachment[];
+    index: number;
+    title: string;
+  } | null>(null);
 
   if (!requests || requests.length === 0) return null;
 
@@ -1148,6 +1650,20 @@ export function TopicPrintCellList({
                 {req.topicTitle}
               </span>
             </div>
+
+            {req.attachments && req.attachments.length > 0 && (
+              <TopicAttachmentChips
+                attachments={req.attachments}
+                compact={compact}
+                onOpenAttachment={(idx) =>
+                  setViewerState({
+                    attachments: req.attachments,
+                    index: idx,
+                    title: `${req.teacherName || ''} • ${req.topicTitle}`,
+                  })
+                }
+              />
+            )}
 
             {/* Bottom Line: Copies / Class / Date / Note + Status & Actions */}
             <div
@@ -1280,6 +1796,14 @@ export function TopicPrintCellList({
           </div>
         );
       })}
+
+      <TopicAttachmentViewerModal
+        isOpen={Boolean(viewerState)}
+        attachments={viewerState?.attachments || []}
+        initialIndex={viewerState?.index || 0}
+        title={viewerState?.title}
+        onClose={() => setViewerState(null)}
+      />
     </div>
   );
 }
