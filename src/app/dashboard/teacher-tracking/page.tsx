@@ -63,6 +63,10 @@ import {
   CustomColumnMonthlyCell,
 } from '@/components/teacher-tracking/CustomColumnCell';
 import ScreenshotReportBoard from '@/components/teacher-tracking/ScreenshotReportBoard';
+import {
+  MobileMonthlySummaryCards,
+  MobileTeacherWeeklyEvaluator,
+} from '@/components/teacher-tracking/MobileTeacherEvaluator';
 import TopicPrintQueuePanel from '@/components/teacher-tracking/TopicPrintQueuePanel';
 import { TopicPrintCellList, TopicPrintRequestModal } from '@/components/teacher-tracking/TopicPrintRequestModal';
 import {
@@ -72,6 +76,11 @@ import {
 } from '@/components/teacher-tracking/topicPrintModel';
 import ExamNoticeModal from '@/components/teacher-tracking/ExamNoticeModal';
 import { useBackClose } from '@/utils/useBackClose';
+import {
+  EXPORT_QUALITY_OPTIONS,
+  ExportQualityScale,
+  exportWideBoardAsPng,
+} from '@/utils/printExport';
 
 const TRACKING_TEMPLATE_LS_KEY = 'bsis_teacher_tracking_template_v1';
 
@@ -157,8 +166,47 @@ export default function TeacherTrackingPage() {
   const userPickedTabRef = useRef(false);
   const [screenshotLightCard, setScreenshotLightCard] = useState(true);
   const [screenshotShowDetails, setScreenshotShowDetails] = useState(true);
+  const [screenshotQuality, setScreenshotQuality] = useState<ExportQualityScale>(4);
+  const [isExportingShotPng, setIsExportingShotPng] = useState(false);
+  const [entryLayoutMode, setEntryLayoutMode] = useState<'table' | 'single'>('table');
+  const [selectedMobileTeacherId, setSelectedMobileTeacherId] = useState<string>('');
+  const inlineScreenshotWrapRef = useRef<HTMLDivElement | null>(null);
+  const fullscreenScreenshotWrapRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreenShot, setIsFullscreenShot] = useState(false);
   const [hideFullscreenToolbar, setHideFullscreenToolbar] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+      setEntryLayoutMode('single');
+    }
+  }, []);
+
+  const handleSaveScreenshotPng = async (source: 'inline' | 'fullscreen') => {
+    if (isExportingShotPng) return;
+    const wrap =
+      source === 'fullscreen'
+        ? fullscreenScreenshotWrapRef.current
+        : inlineScreenshotWrapRef.current;
+    const boardEl = (wrap?.firstElementChild as HTMLElement | null) || wrap;
+    if (!boardEl) return;
+
+    setIsExportingShotPng(true);
+    try {
+      const scopeName =
+        screenshotScope === 'monthly'
+          ? 'សរុបខែ'
+          : WEEK_META.find((w) => w.key === screenshotScope)?.label || screenshotScope;
+      await exportWideBoardAsPng({
+        element: boardEl,
+        fileNameBase: `BSIS-របាយការណ៍គ្រូ-${scopeName}-${monthKey}`,
+        scale: screenshotQuality,
+      });
+    } catch (err) {
+      console.error('Failed to save screenshot report PNG:', err);
+    } finally {
+      setIsExportingShotPng(false);
+    }
+  };
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
   const [printModalTarget, setPrintModalTarget] = useState<{
@@ -2146,6 +2194,46 @@ export default function TeacherTrackingPage() {
                   <AppIcon name="chevron-right" size={13} />
                 </button>
               )}
+              <div
+                style={{
+                  display: 'inline-flex',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  overflow: 'hidden',
+                  background: 'var(--modal-bg)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setEntryLayoutMode('single')}
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    border: 'none',
+                    background: entryLayoutMode === 'single' ? '#2563eb' : 'transparent',
+                    color: entryLayoutMode === 'single' ? '#ffffff' : 'var(--text-secondary)',
+                    fontWeight: 700,
+                    fontSize: '0.75rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ម្តងម្នាក់
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryLayoutMode('table')}
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    border: 'none',
+                    background: entryLayoutMode === 'table' ? '#2563eb' : 'transparent',
+                    color: entryLayoutMode === 'table' ? '#ffffff' : 'var(--text-secondary)',
+                    fontWeight: 700,
+                    fontSize: '0.75rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  តារាង
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => openScreenshotView(currentWeekKey, true)}
@@ -2173,6 +2261,28 @@ export default function TeacherTrackingPage() {
             <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
               កំពុងទាញយកទិន្នន័យ...
             </div>
+          ) : entryLayoutMode === 'single' ? (
+            <MobileTeacherWeeklyEvaluator
+              teachers={displayedTeachers}
+              selectedTeacherId={selectedMobileTeacherId}
+              onSelectTeacherId={setSelectedMobileTeacherId}
+              monthKey={monthKey}
+              currentWeekKey={currentWeekKey}
+              currentWeekHasExam={currentWeekHasExam}
+              currentExamCfg={currentExamCfg}
+              onExamScheduleChange={(nextCfg) => handleExamScheduleChange(currentWeekKey, nextCfg)}
+              onOpenExamNotice={() => setIsExamNoticeOpen(true)}
+              records={records}
+              customColumns={customColumns}
+              visibleWeekCustomCols={visibleWeekCustomCols}
+              showCol={showCol}
+              allPrintRequests={allPrintRequests}
+              adminName={adminName || 'Admin'}
+              saveState={saveState}
+              onUpdateTeacherWeek={updateTeacherWeek}
+              onUpdateCustomCellValue={updateCustomCellValue}
+              onOpenPrintModal={(target) => setPrintModalTarget(target)}
+            />
           ) : (
             <div style={{ overflowX: 'auto' }}>
               <table
@@ -3032,26 +3142,69 @@ export default function TeacherTrackingPage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => openScreenshotView('monthly', true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.44rem 0.85rem',
-                borderRadius: '8px',
-                border: 'none',
-                background: '#2563eb',
-                color: '#ffffff',
-                fontWeight: 700,
-                fontSize: '0.8rem',
-                cursor: 'pointer',
-              }}
-            >
-              <AppIcon name="camera" size={14} />
-              <span>Screenshot តារាងបូកសរុបខែ</span>
-            </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  overflow: 'hidden',
+                  background: 'var(--modal-bg)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setEntryLayoutMode('single')}
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    border: 'none',
+                    background: entryLayoutMode === 'single' ? '#2563eb' : 'transparent',
+                    color: entryLayoutMode === 'single' ? '#ffffff' : 'var(--text-secondary)',
+                    fontWeight: 700,
+                    fontSize: '0.75rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  កាតគ្រូ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryLayoutMode('table')}
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    border: 'none',
+                    background: entryLayoutMode === 'table' ? '#2563eb' : 'transparent',
+                    color: entryLayoutMode === 'table' ? '#ffffff' : 'var(--text-secondary)',
+                    fontWeight: 700,
+                    fontSize: '0.75rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  តារាង
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openScreenshotView('monthly', true)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  padding: '0.44rem 0.85rem',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="camera" size={14} />
+                <span>Screenshot តារាងបូកសរុបខែ</span>
+              </button>
+            </div>
           </div>
 
           {activeMonthExamRibbons.length > 0 && (
@@ -3083,8 +3236,20 @@ export default function TeacherTrackingPage() {
             </div>
           )}
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem', minWidth: 'max-content' }}>
+          {entryLayoutMode === 'single' ? (
+            <MobileMonthlySummaryCards
+              summaries={displayedMonthlySummaries}
+              activeWeeks={activeWeeks}
+              visibleMonthlyCustomCols={visibleMonthlyCustomCols}
+              showCol={showCol}
+              onJumpToWeekTeacher={(wk, tid) => {
+                setSelectedMobileTeacherId(tid);
+                handleSelectManualTab(wk);
+              }}
+            />
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem', minWidth: 'max-content' }}>
                 <thead>
                   <tr
                     style={{
@@ -3359,7 +3524,8 @@ export default function TeacherTrackingPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -3481,6 +3647,74 @@ export default function TeacherTrackingPage() {
                 <span>{copiedSummary ? 'បានចម្លងអត្ថបទ!' : 'ចម្លងអត្ថបទសង្ខេប'}</span>
               </button>
 
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  overflow: 'hidden',
+                  background: 'var(--main-bg)',
+                }}
+                title="ជ្រើសគុណភាពរូបភាព PNG"
+              >
+                <span
+                  style={{
+                    padding: '0 0.45rem',
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  គុណភាព
+                </span>
+                {EXPORT_QUALITY_OPTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setScreenshotQuality(q)}
+                    style={{
+                      padding: '0.35rem 0.5rem',
+                      border: 'none',
+                      background: screenshotQuality === q ? '#059669' : 'transparent',
+                      color: screenshotQuality === q ? '#ffffff' : 'var(--text-primary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    x{q}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={isExportingShotPng}
+                onClick={() => handleSaveScreenshotPng('inline')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.38rem',
+                  padding: '0.42rem 0.85rem',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#059669',
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  fontSize: '0.79rem',
+                  cursor: isExportingShotPng ? 'wait' : 'pointer',
+                  opacity: isExportingShotPng ? 0.75 : 1,
+                }}
+              >
+                <AppIcon name="download" size={14} />
+                <span>
+                  {isExportingShotPng
+                    ? `កំពុងសេវ x${screenshotQuality}...`
+                    : `សេវរូបភាព PNG (x${screenshotQuality})`}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -3507,21 +3741,23 @@ export default function TeacherTrackingPage() {
             </div>
           </div>
 
-          <ScreenshotReportBoard
-            isFullModal={false}
-            lightMode={screenshotLightCard}
-            showDetails={screenshotShowDetails}
-            scope={screenshotScope}
-            monthDisplayKh={monthDisplayKh}
-            activeWeeks={activeWeeks}
-            weekLabels={weekLabels}
-            examSchedules={examSchedules}
-            teachers={displayedTeachers}
-            records={records}
-            monthlySummaries={displayedMonthlySummaries}
-            customColumns={customColumns}
-            hiddenColumnsByTab={hiddenColumnsByTab}
-          />
+          <div ref={inlineScreenshotWrapRef}>
+            <ScreenshotReportBoard
+              isFullModal={false}
+              lightMode={screenshotLightCard}
+              showDetails={screenshotShowDetails}
+              scope={screenshotScope}
+              monthDisplayKh={monthDisplayKh}
+              activeWeeks={activeWeeks}
+              weekLabels={weekLabels}
+              examSchedules={examSchedules}
+              teachers={displayedTeachers}
+              records={records}
+              monthlySummaries={displayedMonthlySummaries}
+              customColumns={customColumns}
+              hiddenColumnsByTab={hiddenColumnsByTab}
+            />
+          </div>
         </div>
       )}
 
@@ -3643,6 +3879,63 @@ export default function TeacherTrackingPage() {
                     <span>{copiedSummary ? 'បានចម្លង!' : 'ចម្លងអត្ថបទ'}</span>
                   </button>
 
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      borderRadius: '7px',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      overflow: 'hidden',
+                      background: 'rgba(255,255,255,0.08)',
+                    }}
+                  >
+                    {EXPORT_QUALITY_OPTIONS.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => setScreenshotQuality(q)}
+                        style={{
+                          padding: '0.32rem 0.48rem',
+                          border: 'none',
+                          background: screenshotQuality === q ? '#10b981' : 'transparent',
+                          color: '#ffffff',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        x{q}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isExportingShotPng}
+                    onClick={() => handleSaveScreenshotPng('fullscreen')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.32rem',
+                      padding: '0.34rem 0.72rem',
+                      borderRadius: '7px',
+                      border: 'none',
+                      background: '#10b981',
+                      color: '#ffffff',
+                      fontSize: '0.76rem',
+                      fontWeight: 800,
+                      cursor: isExportingShotPng ? 'wait' : 'pointer',
+                      opacity: isExportingShotPng ? 0.75 : 1,
+                    }}
+                  >
+                    <AppIcon name="download" size={13} />
+                    <span>
+                      {isExportingShotPng
+                        ? `កំពុងសេវ x${screenshotQuality}...`
+                        : `សេវរូបភាព (x${screenshotQuality})`}
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setHideFullscreenToolbar(true)}
@@ -3705,21 +3998,23 @@ export default function TeacherTrackingPage() {
               </button>
             )}
 
-            <ScreenshotReportBoard
-              isFullModal={true}
-              lightMode={screenshotLightCard}
-              showDetails={screenshotShowDetails}
-              scope={screenshotScope}
-              monthDisplayKh={monthDisplayKh}
-              activeWeeks={activeWeeks}
-              weekLabels={weekLabels}
-              examSchedules={examSchedules}
-              teachers={displayedTeachers}
-              records={records}
-              monthlySummaries={displayedMonthlySummaries}
-              customColumns={customColumns}
-              hiddenColumnsByTab={hiddenColumnsByTab}
-            />
+            <div ref={fullscreenScreenshotWrapRef}>
+              <ScreenshotReportBoard
+                isFullModal={true}
+                lightMode={screenshotLightCard}
+                showDetails={screenshotShowDetails}
+                scope={screenshotScope}
+                monthDisplayKh={monthDisplayKh}
+                activeWeeks={activeWeeks}
+                weekLabels={weekLabels}
+                examSchedules={examSchedules}
+                teachers={displayedTeachers}
+                records={records}
+                monthlySummaries={displayedMonthlySummaries}
+                customColumns={customColumns}
+                hiddenColumnsByTab={hiddenColumnsByTab}
+              />
+            </div>
           </div>,
           document.body
         )}

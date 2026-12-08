@@ -239,6 +239,80 @@ export interface PrintExportParams {
 }
 
 /**
+ * Exports a potentially horizontally-scrollable report board element (e.g. ScreenshotReportBoard)
+ * as a single high-resolution PNG at scale x2..x5 without clipping wide tables on mobile screens.
+ */
+export async function exportWideBoardAsPng({
+  element,
+  fileNameBase,
+  scale,
+}: {
+  element: HTMLElement;
+  fileNameBase: string;
+  scale: ExportQualityScale;
+}): Promise<void> {
+  if (!element || typeof document === 'undefined') return;
+  const safeBase = sanitizeFileNameBase(fileNameBase);
+  const fetchFn = createProxiedImageFetchFn(new Map<string, string>());
+
+  const savedStyles: Array<{ el: HTMLElement; cssText: string }> = [];
+  const remember = (node: HTMLElement) => {
+    savedStyles.push({ el: node, cssText: node.style.cssText });
+  };
+
+  document.body.classList.add('exporting-print-sheets');
+  try {
+    if (document.fonts?.ready) {
+      await Promise.race([document.fonts.ready, sleep(1500)]);
+    }
+
+    // Measure full natural width of any inner wide table so mobile viewports never clip columns
+    const innerTables = Array.from(element.querySelectorAll('table'));
+    const maxTableWidth = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
+    const currentWidth = Math.max(1, element.offsetWidth || Math.round(element.getBoundingClientRect().width));
+    const targetWidth = maxTableWidth > currentWidth ? maxTableWidth + 24 : currentWidth;
+
+    if (targetWidth > currentWidth) {
+      remember(element);
+      element.style.width = `${targetWidth}px`;
+      element.style.maxWidth = 'none';
+      element.style.overflow = 'visible';
+
+      const scrollWrappers = Array.from(element.querySelectorAll('div')).filter((div) => {
+        const ovx = window.getComputedStyle(div).overflowX;
+        return ovx === 'auto' || ovx === 'scroll';
+      });
+      for (const wrap of scrollWrappers) {
+        remember(wrap);
+        wrap.style.overflow = 'visible';
+        wrap.style.width = 'auto';
+      }
+      await nextFrame();
+    }
+
+    await waitForImagesInElement(element);
+    const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn);
+    try {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/png')
+      );
+      if (!blob) {
+        throw new Error('Failed to encode PNG image');
+      }
+      triggerBlobDownload(blob, `${safeBase}-${scale}x.png`);
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  } finally {
+    for (let i = savedStyles.length - 1; i >= 0; i--) {
+      savedStyles[i].el.style.cssText = savedStyles[i].cssText;
+    }
+    document.body.classList.remove('exporting-print-sheets');
+  }
+}
+
+/**
  * Exports all selected/rendered print sheets as high-DPI PNG image(s).
  */
 export async function exportPrintSheetsAsPng({
