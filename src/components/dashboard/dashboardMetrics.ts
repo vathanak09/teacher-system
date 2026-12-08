@@ -147,6 +147,45 @@ export function getCurrentYearMonth(baseDate: Date = new Date()): string {
   return `${baseDate.getFullYear()}-${String(baseDate.getMonth() + 1).padStart(2, '0')}`;
 }
 
+export function getLocalDateYmd(baseDate: Date = new Date()): string {
+  return `${baseDate.getFullYear()}-${String(baseDate.getMonth() + 1).padStart(2, '0')}-${String(baseDate.getDate()).padStart(2, '0')}`;
+}
+
+export function parseYmdLocal(ymd: string): Date {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return new Date();
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(y, mo - 1, d);
+  if (Number.isNaN(dt.getTime())) return new Date();
+  return dt;
+}
+
+export function shiftYmdDays(ymd: string, deltaDays: number): string {
+  const dt = parseYmdLocal(ymd);
+  dt.setDate(dt.getDate() + deltaDays);
+  return getLocalDateYmd(dt);
+}
+
+export function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+  const base = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1 + deltaMonths, 1)
+    : new Date();
+  return getCurrentYearMonth(base);
+}
+
+export function formatShortDateKh(ymd: string): string {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return ymd;
+  const year = m[1];
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const monthLabel = monthIdx >= 0 && monthIdx <= 11 ? KHMER_MONTHS[monthIdx] : m[2];
+  return `${String(day).padStart(2, '0')} ${monthLabel} ${year}`;
+}
+
 /**
  * Score entry check follows the monthly grading cycle:
  * - Days 1..19 of a month: defaults to the previous calendar month (ខែចាស់).
@@ -219,12 +258,13 @@ export function buildEnrichedClasses(params: {
   // Map today's attendance doc by classId
   const todayAttByClass = new Map<string, any>();
   attendanceDocs.forEach((doc) => {
-    const expectedId = `${doc.classId}_${todayYear}_${todayMonth}`;
+    const cid = doc?.classId || (typeof doc?.id === 'string' ? doc.id.split('_')[0] : '');
+    const expectedId = `${cid}_${todayYear}_${todayMonth}`;
     if (
       doc?.id === expectedId ||
-      (doc?.classId && Number(doc.year) === todayYear && Number(doc.month) === todayMonth)
+      (cid && Number(doc.year) === todayYear && Number(doc.month) === todayMonth)
     ) {
-      todayAttByClass.set(doc.classId || String(doc.id).split('_')[0], doc);
+      todayAttByClass.set(cid, doc);
     }
   });
 

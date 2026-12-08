@@ -27,13 +27,161 @@ import {
   TeacherReportRow,
   computeSchoolFinancialAnalytics,
   formatKhmerFullDate,
+  formatShortDateKh,
   formatShortMonthKh,
   formatYearMonthKh,
+  getLocalDateYmd,
   isFemaleGender,
   isStudentActive,
   isStudentDropped,
   isStudentSuspended,
+  shiftYearMonth,
+  shiftYmdDays,
 } from './dashboardMetrics';
+
+function CompactPeriodStepper({
+  prefix,
+  label,
+  onPrev,
+  onNext,
+  prevTitle,
+  nextTitle,
+  dateInputValue,
+  onDateInputChange,
+  resetLabel,
+  onReset,
+}: {
+  prefix?: string;
+  label: string;
+  onPrev: () => void;
+  onNext: () => void;
+  prevTitle: string;
+  nextTitle: string;
+  dateInputValue?: string;
+  onDateInputChange?: (ymd: string) => void;
+  resetLabel?: string;
+  onReset?: () => void;
+}) {
+  const arrowBtnStyle: React.CSSProperties = {
+    width: '22px',
+    height: '22px',
+    borderRadius: '6px',
+    border: '1px solid var(--border-color)',
+    background: 'var(--modal-bg)',
+    color: 'var(--text-primary)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    padding: 0,
+    flexShrink: 0,
+  };
+
+  return (
+    <div
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '0.25rem',
+        flexWrap: 'wrap',
+      }}
+    >
+      {prefix && (
+        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+          {prefix}
+        </span>
+      )}
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '0.2rem',
+          padding: '0.14rem 0.22rem',
+          borderRadius: '8px',
+          border: '1px solid var(--border-color)',
+          background: 'var(--card-bg)',
+        }}
+      >
+        <button type="button" onClick={onPrev} title={prevTitle} style={arrowBtnStyle}>
+          <AppIcon name="chevron-left" size={12} />
+        </button>
+
+        {dateInputValue && onDateInputChange ? (
+          <label
+            title="ចុចដើម្បីជ្រើសរើសថ្ងៃ"
+            style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.22rem',
+              padding: '0 0.28rem',
+              fontSize: '0.73rem',
+              fontWeight: 800,
+              color: 'var(--primary-color, #2563eb)',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <AppIcon name="calendar" size={11} />
+            <span>{label}</span>
+            <input
+              type="date"
+              value={dateInputValue}
+              onChange={(e) => {
+                if (e.target.value) onDateInputChange(e.target.value);
+              }}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                opacity: 0,
+                width: '100%',
+                height: '100%',
+                cursor: 'pointer',
+              }}
+            />
+          </label>
+        ) : (
+          <span
+            style={{
+              padding: '0 0.3rem',
+              fontSize: '0.73rem',
+              fontWeight: 800,
+              color: 'var(--primary-color, #2563eb)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {label}
+          </span>
+        )}
+
+        <button type="button" onClick={onNext} title={nextTitle} style={arrowBtnStyle}>
+          <AppIcon name="chevron-right" size={12} />
+        </button>
+      </div>
+
+      {resetLabel && onReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          style={{
+            padding: '0.16rem 0.42rem',
+            borderRadius: '6px',
+            border: 'none',
+            background: 'rgba(37, 99, 235, 0.12)',
+            color: '#2563eb',
+            fontSize: '0.68rem',
+            fontWeight: 800,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {resetLabel}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function formatCompactRiels(val: number): string {
   if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
@@ -48,11 +196,12 @@ export default function AdminOverviewView({
   teacherReports,
   payments,
   upcomingDays = 3,
+  attendanceDate,
+  onAttendanceDateChange,
   scoreMonth,
   onScoreMonthChange,
   hiddenTeacherIds = [],
   onChangeHiddenTeacherIds,
-  onInspectTeacher,
 }: {
   students: any[];
   teachers: any[];
@@ -60,11 +209,12 @@ export default function AdminOverviewView({
   teacherReports: TeacherReportRow[];
   payments: any[];
   upcomingDays?: number;
+  attendanceDate?: string;
+  onAttendanceDateChange?: (ymd: string) => void;
   scoreMonth: string;
   onScoreMonthChange: (ym: string) => void;
   hiddenTeacherIds?: string[];
   onChangeHiddenTeacherIds?: (next: string[]) => void;
-  onInspectTeacher: (teacherId: string) => void;
 }) {
   const [teacherViewMode, setTeacherViewMode] = useState<'table' | 'cards'>('table');
   const [teacherSearch, setTeacherSearch] = useState('');
@@ -83,13 +233,14 @@ export default function AdminOverviewView({
     return () => unsub();
   }, []);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth <= 768) {
-      setTeacherViewMode('cards');
-    }
-  }, []);
-
   const today = useMemo(() => new Date(), []);
+  const todayYmd = useMemo(() => getLocalDateYmd(today), [today]);
+  const activeAttendanceDate = attendanceDate || todayYmd;
+  const isAttendanceToday = activeAttendanceDate === todayYmd;
+  const attendanceDateShortKh = useMemo(
+    () => formatShortDateKh(activeAttendanceDate),
+    [activeAttendanceDate]
+  );
   const todayFullKh = useMemo(() => formatKhmerFullDate(today), [today]);
   const scoreMonthKh = useMemo(() => formatYearMonthKh(scoreMonth), [scoreMonth]);
   const shortScoreMonthKh = useMemo(() => formatShortMonthKh(scoreMonth), [scoreMonth]);
@@ -540,7 +691,7 @@ export default function AdminOverviewView({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
-              វត្តមានថ្ងៃនេះ
+              {isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : `វត្តមាន (${attendanceDateShortKh})`}
             </span>
             <div
               style={{
@@ -633,7 +784,7 @@ export default function AdminOverviewView({
                 របាយការណ៍បង្រៀនតាមគ្រូម្នាក់ៗ ({filteredTeacherReports.length} នាក់)
               </h2>
               <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                ស្ថានភាពវត្តមានថ្ងៃនេះ • ការបញ្ចូលពិន្ទុ ({scoreMonthKh}) • សៀវភៅបង្រៀន • ថ្ងៃទី ២០ រាប់ខែថ្មី
+                ស្ថានភាពវត្តមាន ({isAttendanceToday ? 'ថ្ងៃនេះ' : attendanceDateShortKh}) • ការបញ្ចូលពិន្ទុ ({scoreMonthKh}) • សៀវភៅបង្រៀន • ថ្ងៃទី ២០ រាប់ខែថ្មី
               </p>
             </div>
           </div>
@@ -726,7 +877,7 @@ export default function AdminOverviewView({
 
         {teacherViewMode === 'table' ? (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: '940px' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: '840px' }}>
               <thead>
                 <tr
                   style={{
@@ -737,19 +888,46 @@ export default function AdminOverviewView({
                 >
                   <th style={{ padding: '0.68rem 0.75rem', textAlign: 'left' }}>គ្រូបង្រៀន</th>
                   <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>ថ្នាក់ & សិស្ស</th>
-                  <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>វត្តមានថ្ងៃនេះ</th>
-                  <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
-                    ការបញ្ចូលពិន្ទុ ({scoreMonthKh})
+                  <th style={{ padding: '0.58rem 0.55rem', textAlign: 'center' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.28rem' }}>
+                      <span>{isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : 'វត្តមាន'}</span>
+                      <CompactPeriodStepper
+                        label={attendanceDateShortKh}
+                        dateInputValue={activeAttendanceDate}
+                        onDateInputChange={(ymd) => onAttendanceDateChange?.(ymd)}
+                        onPrev={() =>
+                          onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, -1))
+                        }
+                        onNext={() =>
+                          onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, 1))
+                        }
+                        prevTitle="ថ្ងៃមុន"
+                        nextTitle="ថ្ងៃបន្ទាប់"
+                        resetLabel={!isAttendanceToday ? 'ថ្ងៃនេះ' : undefined}
+                        onReset={() => onAttendanceDateChange?.(todayYmd)}
+                      />
+                    </div>
+                  </th>
+                  <th style={{ padding: '0.58rem 0.55rem', textAlign: 'center' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.28rem' }}>
+                      <span>ការបញ្ចូលពិន្ទុ</span>
+                      <CompactPeriodStepper
+                        label={scoreMonthKh}
+                        onPrev={() => onScoreMonthChange(shiftYearMonth(scoreMonth, -1))}
+                        onNext={() => onScoreMonthChange(shiftYearMonth(scoreMonth, 1))}
+                        prevTitle="ខែមុន"
+                        nextTitle="ខែបន្ទាប់"
+                      />
+                    </div>
                   </th>
                   <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>សៀវភៅមធ្យម</th>
-                  <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>ការងារគ្រូខែនេះ</th>
-                  <th style={{ padding: '0.68rem 0.75rem', textAlign: 'right' }}>ពិនិត្យលម្អិត</th>
+                  <th style={{ padding: '0.68rem 0.75rem', textAlign: 'center' }}>ការងារគ្រូខែនេះ</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredTeacherReports.length === 0 ? (
                   <tr>
-                    <td colSpan={7} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                    <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
                       {emptyTeachersNotice}
                     </td>
                   </tr>
@@ -767,12 +945,19 @@ export default function AdminOverviewView({
                       <tr key={tr.teacher.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                         <td style={{ padding: '0.68rem 0.75rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                            <TeacherAvatar teacher={tr.teacher} size={36} />
+                            <TeacherAvatar teacher={tr.teacher} size={40} />
                             <div>
-                              <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>
+                              <div
+                                style={{
+                                  fontWeight: 800,
+                                  fontSize: '1.02rem',
+                                  lineHeight: 1.3,
+                                  color: 'var(--text-primary)',
+                                }}
+                              >
                                 {tr.teacher.fullName}
                               </div>
-                              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                              <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                                 {tr.teacher.subject || tr.teacher.teacherId || 'គ្រូបង្រៀន'}
                               </div>
                             </div>
@@ -836,12 +1021,12 @@ export default function AdminOverviewView({
                                 >
                                   {tr.absentTodayCount > 0 && (
                                     <span style={{ color: '#ef4444' }}>
-                                      អវត្តមានថ្ងៃនេះ៖ {tr.absentTodayCount} នាក់
+                                      {isAttendanceToday ? 'អវត្តមានថ្ងៃនេះ៖' : 'អវត្តមាន៖'} {tr.absentTodayCount} នាក់
                                     </span>
                                   )}
                                   {tr.permissionTodayCount > 0 && (
                                     <span style={{ color: '#d97706' }}>
-                                      មានច្បាប់ថ្ងៃនេះ៖ {tr.permissionTodayCount} នាក់
+                                      {isAttendanceToday ? 'មានច្បាប់ថ្ងៃនេះ៖' : 'មានច្បាប់៖'} {tr.permissionTodayCount} នាក់
                                     </span>
                                   )}
                                 </div>
@@ -926,7 +1111,7 @@ export default function AdminOverviewView({
                           </div>
                         </td>
 
-                        <td style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
+                        <td style={{ padding: '0.68rem 0.75rem', textAlign: 'center' }}>
                           {tr.trackingSummary ? (
                             <div style={{ fontSize: '0.74rem', fontWeight: 700 }}>
                               <span
@@ -949,30 +1134,6 @@ export default function AdminOverviewView({
                             <span style={{ color: 'var(--text-secondary)', fontSize: '0.74rem' }}>—</span>
                           )}
                         </td>
-
-                        <td style={{ padding: '0.68rem 0.75rem', textAlign: 'right' }}>
-                          <button
-                            type="button"
-                            onClick={() => onInspectTeacher(tr.teacher.id)}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.3rem',
-                              padding: '0.38rem 0.75rem',
-                              borderRadius: '8px',
-                              border: 'none',
-                              background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
-                              color: '#ffffff',
-                              fontWeight: 700,
-                              fontSize: '0.76rem',
-                              cursor: 'pointer',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            <span>មើល Dashboard</span>
-                            <AppIcon name="chevron-right" size={13} />
-                          </button>
-                        </td>
                       </tr>
                     );
                   })
@@ -980,188 +1141,206 @@ export default function AdminOverviewView({
               </tbody>
             </table>
           </div>
-        ) : filteredTeacherReports.length === 0 ? (
-          <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-            {emptyTeachersNotice}
-          </div>
         ) : (
-          <div
-            style={{
-              padding: '0.95rem',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))',
-              gap: '0.85rem',
-            }}
-          >
-            {filteredTeacherReports.map((tr) => {
-              const allAttDone =
-                tr.classCount > 0 && tr.attendanceClassesTaken >= tr.classCount;
-              const allScoreDone =
-                tr.classCount > 0 && tr.scoreClassesComplete >= tr.classCount;
-              const someScoreDone =
-                tr.scoreClassesComplete > 0 || tr.scoreClassesPartial > 0;
+          <div>
+            <div
+              style={{
+                padding: '0.6rem 0.95rem',
+                borderBottom: '1px solid var(--border-color)',
+                background: 'var(--main-bg)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '0.65rem',
+              }}
+            >
+              <CompactPeriodStepper
+                prefix="វត្តមាន៖"
+                label={attendanceDateShortKh}
+                dateInputValue={activeAttendanceDate}
+                onDateInputChange={(ymd) => onAttendanceDateChange?.(ymd)}
+                onPrev={() => onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, -1))}
+                onNext={() => onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, 1))}
+                prevTitle="ថ្ងៃមុន"
+                nextTitle="ថ្ងៃបន្ទាប់"
+                resetLabel={!isAttendanceToday ? 'ថ្ងៃនេះ' : undefined}
+                onReset={() => onAttendanceDateChange?.(todayYmd)}
+              />
+              <CompactPeriodStepper
+                prefix="ពិន្ទុ៖"
+                label={scoreMonthKh}
+                onPrev={() => onScoreMonthChange(shiftYearMonth(scoreMonth, -1))}
+                onNext={() => onScoreMonthChange(shiftYearMonth(scoreMonth, 1))}
+                prevTitle="ខែមុន"
+                nextTitle="ខែបន្ទាប់"
+              />
+            </div>
 
-              return (
-                <div
-                  key={tr.teacher.id}
-                  className="glass-panel glass-panel-hoverable"
-                  style={{
-                    padding: '1rem',
-                    borderRadius: '15px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.75rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
-                    <TeacherAvatar teacher={tr.teacher} size={40} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontWeight: 800,
-                          color: 'var(--text-primary)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {tr.teacher.fullName}
-                      </div>
-                      <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
-                        {tr.teacher.subject || 'គ្រូបង្រៀន'} • {tr.classCount} ថ្នាក់ ({tr.activeStudentsCount} សិស្ស)
-                      </div>
-                    </div>
-                  </div>
+            {filteredTeacherReports.length === 0 ? (
+              <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                {emptyTeachersNotice}
+              </div>
+            ) : (
+              <div
+                style={{
+                  padding: '0.95rem',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))',
+                  gap: '0.85rem',
+                }}
+              >
+                {filteredTeacherReports.map((tr) => {
+                  const allAttDone =
+                    tr.classCount > 0 && tr.attendanceClassesTaken >= tr.classCount;
+                  const allScoreDone =
+                    tr.classCount > 0 && tr.scoreClassesComplete >= tr.classCount;
+                  const someScoreDone =
+                    tr.scoreClassesComplete > 0 || tr.scoreClassesPartial > 0;
 
-                  {/* 2-Column Side-by-Side Status Tiles */}
-                  <div className="dashboard-status-pair">
+                  return (
                     <div
+                      key={tr.teacher.id}
+                      className="glass-panel glass-panel-hoverable"
                       style={{
-                        padding: '0.45rem 0.55rem',
-                        borderRadius: '9px',
-                        background: 'var(--main-bg)',
-                        border: '1px solid var(--border-color)',
+                        padding: '1rem',
+                        borderRadius: '15px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.75rem',
                       }}
                     >
-                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
-                        វត្តមានថ្ងៃនេះ
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                        <TeacherAvatar teacher={tr.teacher} size={42} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 800,
+                              fontSize: '1.06rem',
+                              lineHeight: 1.3,
+                              color: 'var(--text-primary)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {tr.teacher.fullName}
+                          </div>
+                          <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                            {tr.teacher.subject || 'គ្រូបង្រៀន'} • {tr.classCount} ថ្នាក់ ({tr.activeStudentsCount} សិស្ស)
+                          </div>
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          fontWeight: 800,
-                          fontSize: '0.76rem',
-                          marginTop: '2px',
-                          color: allAttDone ? '#059669' : '#d97706',
-                        }}
-                      >
-                        <AppIcon name={allAttDone ? 'check-circle' : 'clock'} size={13} />
-                        <span>
-                          {tr.attendanceClassesTaken}/{tr.classCount} ថ្នាក់
-                        </span>
-                      </div>
-                      {(tr.absentTodayCount > 0 || tr.permissionTodayCount > 0) && (
+
+                      {/* 2-Column Side-by-Side Status Tiles */}
+                      <div className="dashboard-status-pair">
                         <div
                           style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: '0.28rem',
-                            fontSize: '0.67rem',
-                            fontWeight: 700,
-                            marginTop: '3px',
+                            padding: '0.45rem 0.55rem',
+                            borderRadius: '9px',
+                            background: 'var(--main-bg)',
+                            border: '1px solid var(--border-color)',
                           }}
                         >
-                          {tr.absentTodayCount > 0 && (
-                            <span style={{ color: '#ef4444' }}>
-                              អវត្តមាន {tr.absentTodayCount}
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
+                            {isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : `វត្តមាន (${attendanceDateShortKh})`}
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontWeight: 800,
+                              fontSize: '0.76rem',
+                              marginTop: '2px',
+                              color: allAttDone ? '#059669' : '#d97706',
+                            }}
+                          >
+                            <AppIcon name={allAttDone ? 'check-circle' : 'clock'} size={13} />
+                            <span>
+                              {tr.attendanceClassesTaken}/{tr.classCount} ថ្នាក់
                             </span>
-                          )}
-                          {tr.absentTodayCount > 0 && tr.permissionTodayCount > 0 && (
-                            <span style={{ color: 'var(--text-secondary)' }}>•</span>
-                          )}
-                          {tr.permissionTodayCount > 0 && (
-                            <span style={{ color: '#d97706' }}>
-                              ច្បាប់ {tr.permissionTodayCount}
-                            </span>
+                          </div>
+                          {(tr.absentTodayCount > 0 || tr.permissionTodayCount > 0) && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: '0.28rem',
+                                fontSize: '0.67rem',
+                                fontWeight: 700,
+                                marginTop: '3px',
+                              }}
+                            >
+                              {tr.absentTodayCount > 0 && (
+                                <span style={{ color: '#ef4444' }}>
+                                  អវត្តមាន {tr.absentTodayCount}
+                                </span>
+                              )}
+                              {tr.absentTodayCount > 0 && tr.permissionTodayCount > 0 && (
+                                <span style={{ color: 'var(--text-secondary)' }}>•</span>
+                              )}
+                              {tr.permissionTodayCount > 0 && (
+                                <span style={{ color: '#d97706' }}>
+                                  ច្បាប់ {tr.permissionTodayCount}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
 
-                    <div
-                      style={{
-                        padding: '0.45rem 0.55rem',
-                        borderRadius: '9px',
-                        background: 'var(--main-bg)',
-                        border: '1px solid var(--border-color)',
-                      }}
-                    >
-                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
-                        ពិន្ទុ ({shortScoreMonthKh})
+                        <div
+                          style={{
+                            padding: '0.45rem 0.55rem',
+                            borderRadius: '9px',
+                            background: 'var(--main-bg)',
+                            border: '1px solid var(--border-color)',
+                          }}
+                        >
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
+                            ពិន្ទុ ({shortScoreMonthKh})
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontWeight: 800,
+                              fontSize: '0.76rem',
+                              marginTop: '2px',
+                              color: allScoreDone ? '#059669' : someScoreDone ? '#d97706' : '#dc2626',
+                            }}
+                          >
+                            <AppIcon
+                              name={
+                                allScoreDone ? 'check-circle' : someScoreDone ? 'clock' : 'x-circle'
+                              }
+                              size={13}
+                            />
+                            <span>
+                              {tr.scoreClassesComplete}/{tr.classCount} ថ្នាក់
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          fontWeight: 800,
-                          fontSize: '0.76rem',
-                          marginTop: '2px',
-                          color: allScoreDone ? '#059669' : someScoreDone ? '#d97706' : '#dc2626',
-                        }}
-                      >
-                        <AppIcon
-                          name={
-                            allScoreDone ? 'check-circle' : someScoreDone ? 'clock' : 'x-circle'
-                          }
-                          size={13}
-                        />
-                        <span>
-                          {tr.scoreClassesComplete}/{tr.classCount} ថ្នាក់
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                          សៀវភៅ៖ <strong style={{ color: '#2563eb' }}>{tr.avgBookProgressPct}%</strong>
+                          {tr.trackingSummary ? (
+                            <>
+                              {' • '}ការងារ៖{' '}
+                              <strong style={{ color: '#0d9488' }}>
+                                {tr.trackingSummary.completionPct}%
+                              </strong>
+                            </>
+                          ) : null}
                         </span>
                       </div>
                     </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      សៀវភៅ៖ <strong style={{ color: '#2563eb' }}>{tr.avgBookProgressPct}%</strong>
-                      {tr.trackingSummary ? (
-                        <>
-                          {' • '}ការងារ៖{' '}
-                          <strong style={{ color: '#0d9488' }}>
-                            {tr.trackingSummary.completionPct}%
-                          </strong>
-                        </>
-                      ) : null}
-                    </span>
-
-                    <button
-                      type="button"
-                      onClick={() => onInspectTeacher(tr.teacher.id)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.28rem',
-                        padding: '0.36rem 0.75rem',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
-                        color: '#ffffff',
-                        fontWeight: 700,
-                        fontSize: '0.75rem',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <span>មើល Dashboard</span>
-                      <AppIcon name="chevron-right" size={13} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

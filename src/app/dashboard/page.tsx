@@ -29,7 +29,9 @@ import {
   doesClassBelongToTeacher,
   getCurrentYearMonth,
   getDefaultScoreYearMonth,
+  getLocalDateYmd,
   isFemaleGender,
+  parseYmdLocal,
 } from '@/components/dashboard/dashboardMetrics';
 import AdminOverviewView from '@/components/dashboard/AdminOverviewView';
 import TeacherDashboardView from '@/components/dashboard/TeacherDashboardView';
@@ -62,6 +64,7 @@ export default function DashboardPage() {
     }
     return [];
   });
+  const [attendanceDate, setAttendanceDate] = useState<string>(() => getLocalDateYmd());
   const [scoreMonth, setScoreMonth] = useState<string>(() => getDefaultScoreYearMonth());
   const trackingMonth = useMemo(() => getCurrentYearMonth(), []);
   const nextTrackingMonth = useMemo(() => getNextYearMonth(trackingMonth), [trackingMonth]);
@@ -262,6 +265,14 @@ export default function DashboardPage() {
 
   useBackClose(examPopupOpen, handleDismissExamNoticeTemp, 'dashboard:exam-popup');
 
+  const effectiveAttendanceDate = useMemo(
+    () =>
+      role === 'admin' && inspectedTeacherId === null
+        ? parseYmdLocal(attendanceDate)
+        : new Date(),
+    [role, inspectedTeacherId, attendanceDate]
+  );
+
   const enrichedClasses = useMemo(
     () =>
       buildEnrichedClasses({
@@ -272,8 +283,9 @@ export default function DashboardPage() {
         teachingRecords,
         tasks,
         scoreMonth,
+        today: effectiveAttendanceDate,
       }),
-    [classes, students, attendanceDocs, monthScores, teachingRecords, tasks, scoreMonth]
+    [classes, students, attendanceDocs, monthScores, teachingRecords, tasks, scoreMonth, effectiveAttendanceDate]
   );
 
   const teacherReports = useMemo(
@@ -528,14 +540,12 @@ export default function DashboardPage() {
           teacherReports={teacherReports}
           payments={payments}
           upcomingDays={upcomingDays}
+          attendanceDate={attendanceDate}
+          onAttendanceDateChange={setAttendanceDate}
           scoreMonth={scoreMonth}
           onScoreMonthChange={setScoreMonth}
           hiddenTeacherIds={hiddenTeacherIds}
           onChangeHiddenTeacherIds={handleChangeHiddenTeacherIds}
-          onInspectTeacher={(tid) => {
-            setInspectedTeacherId(tid);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
         />
       ) : currentTeacherReport ? (
         <TeacherDashboardView
