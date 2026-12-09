@@ -10,6 +10,12 @@ import {
   toKhmerDigits,
 } from '@/utils/paymentBilling';
 import ReceiptSignature from './ReceiptSignature';
+import MailMergeTextBoxLayer from './MailMergeTextBoxLayer';
+import {
+  MailMergeLayoutConfig,
+  MailMergeTextBox,
+  buildDueNoticeMergeContext,
+} from '@/utils/mailMergeTextBoxes';
 
 export const DEFAULT_NOTICE_CASHIER = 'ណេង ស្រីមុំ';
 export const DEFAULT_PENALTY_PERCENT_PER_DAY = 0.5;
@@ -222,6 +228,10 @@ export interface DueNoticeCardProps {
   varFieldStyles?: NoticeVarFieldStylesMap;
   showCutRight?: boolean;
   showCutBottom?: boolean;
+  mailMergeLayout?: MailMergeLayoutConfig;
+  selectedMailMergeBoxId?: string | null;
+  onSelectMailMergeBox?: (boxId: string) => void;
+  onUpdateMailMergeBox?: (boxId: string, patch: Partial<MailMergeTextBox>) => void;
 }
 
 export default function DueNoticeCard({
@@ -253,6 +263,10 @@ export default function DueNoticeCard({
   varFieldStyles,
   showCutRight = false,
   showCutBottom = false,
+  mailMergeLayout,
+  selectedMailMergeBoxId,
+  onSelectMailMergeBox,
+  onUpdateMailMergeBox,
 }: DueNoticeCardProps) {
   const nameFontSize =
     studentNameSizeFallback(item?.student?.fullName);
@@ -314,6 +328,125 @@ export default function DueNoticeCard({
   const addressText = (schoolAddress || '').trim() || DEFAULT_RECEIPT_ADDRESS;
   const cashierText = (noticeCashierName || '').trim() || DEFAULT_NOTICE_CASHIER;
   const issueDateText = formatEngShortDate(issueDate);
+
+  const mergeContext = mailMergeLayout?.enabled
+    ? buildDueNoticeMergeContext(item, {
+        penaltyPercentPerDay,
+        showPenalty,
+        showAmount,
+        displayPrintNumber,
+        issueDate,
+        schoolPhone,
+        schoolAddress,
+        noticeCashierName,
+      })
+    : null;
+
+  if (mailMergeLayout?.enabled && mailMergeLayout.replaceOriginalText && mergeContext) {
+    return (
+      <div
+        className="due-notice-slot"
+        style={{
+          width: '10.5cm',
+          height: '98.85mm',
+          boxSizing: 'border-box',
+          background: '#ffffff',
+          color: '#000000',
+          fontFamily: "'Kantumruy Pro', 'Battambang', sans-serif",
+          borderRight: showCutRight ? '0.5pt dashed #94a3b8' : 'none',
+          borderBottom: showCutBottom ? '0.5pt dashed #94a3b8' : 'none',
+          position: 'relative',
+          overflow: 'hidden',
+          WebkitPrintColorAdjust: 'exact',
+          printColorAdjust: 'exact',
+        }}
+      >
+        {!hideHeader && (
+          <img
+            src={bannerSrc}
+            alt="BSIS"
+            draggable={false}
+            data-print-movable="true"
+            title={onChangeLogoOffset ? 'អូសដើម្បីផ្លាស់ទី Logo' : undefined}
+            onPointerDown={(e) =>
+              onChangeLogoOffset &&
+              startNoticeElementDrag(
+                e,
+                logoOffsetXMm,
+                logoOffsetYMm,
+                previewScale,
+                onChangeLogoOffset
+              )
+            }
+            onError={(e) => {
+              const img = e.currentTarget as HTMLImageElement;
+              if (!img.dataset.fallbackUsed) {
+                img.dataset.fallbackUsed = '1';
+                img.src = '/bsis_receipt_banner.png';
+              }
+            }}
+            style={{
+              position: 'absolute',
+              top: '3.2mm',
+              left: '50%',
+              height: `${logoHeightMm}mm`,
+              width: 'auto',
+              maxWidth: '58mm',
+              objectFit: 'contain',
+              zIndex: 4,
+              cursor: onChangeLogoOffset ? 'grab' : undefined,
+              transform: `translate(calc(-50% + ${logoOffsetXMm}mm), ${logoOffsetYMm}mm)`,
+            }}
+          />
+        )}
+
+        {showSignature && (
+          <div
+            data-print-movable="true"
+            title={onChangeSignatureOffset ? 'អូសដើម្បីផ្លាស់ទីហត្ថលេខា' : undefined}
+            onPointerDown={(e) =>
+              onChangeSignatureOffset &&
+              startNoticeElementDrag(
+                e,
+                signatureOffsetXMm,
+                signatureOffsetYMm,
+                previewScale,
+                onChangeSignatureOffset
+              )
+            }
+            style={{
+              position: 'absolute',
+              right: '14mm',
+              bottom: '13mm',
+              zIndex: 5,
+              cursor: onChangeSignatureOffset ? 'grab' : undefined,
+              transform:
+                signatureOffsetXMm || signatureOffsetYMm
+                  ? `translate(${signatureOffsetXMm}mm, ${signatureOffsetYMm}mm)`
+                  : undefined,
+            }}
+          >
+            <ReceiptSignature
+              signatureUrl={noticeSignatureUrl}
+              height={`${signatureHeightMm}mm`}
+              color="#000000"
+            />
+          </div>
+        )}
+
+        <MailMergeTextBoxLayer
+          layout={mailMergeLayout}
+          mergeContext={mergeContext}
+          cardWidthMm={105}
+          cardHeightMm={98.85}
+          previewScale={previewScale}
+          selectedBoxId={selectedMailMergeBoxId}
+          onSelectBox={onSelectMailMergeBox}
+          onUpdateBox={onUpdateMailMergeBox}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -827,6 +960,19 @@ export default function DueNoticeCard({
           </div>
         </div>
       </div>
+
+      {mailMergeLayout?.enabled && mergeContext && (
+        <MailMergeTextBoxLayer
+          layout={mailMergeLayout}
+          mergeContext={mergeContext}
+          cardWidthMm={105}
+          cardHeightMm={98.85}
+          previewScale={previewScale}
+          selectedBoxId={selectedMailMergeBoxId}
+          onSelectBox={onSelectMailMergeBox}
+          onUpdateBox={onUpdateMailMergeBox}
+        />
+      )}
     </div>
   );
 }

@@ -6,7 +6,20 @@ import {
   formatDMYSlash,
   formatKhmerFullDate,
   formatRiels,
+  resolveReceiptBannerSrc,
 } from '@/utils/paymentBilling';
+import ReceiptSignature from './receipts/ReceiptSignature';
+import MailMergeTextBoxLayer from './receipts/MailMergeTextBoxLayer';
+import MailMergeTextBoxSidebar from './receipts/MailMergeTextBoxSidebar';
+import {
+  MailMergeLayoutConfig,
+  MailMergeTextBox,
+  buildReceiptMergeContext,
+  createDefaultMailMergeLayout,
+  loadSavedMailMergeLayout,
+  normalizeMailMergeLayout,
+  saveMailMergeLayout,
+} from '@/utils/mailMergeTextBoxes';
 import OfficialReceiptCard, {
   OfficialReceiptItem,
   RECEIPT_FIELD_META,
@@ -232,6 +245,16 @@ export default function PaymentPrintModal({
   const [localPcFonts, setLocalPcFonts] = useState<string[]>([]);
   const [isLoadingPcFonts, setIsLoadingPcFonts] = useState(false);
   const [customFieldFontInput, setCustomFieldFontInput] = useState('');
+  const [mailMergeLayout, setMailMergeLayout] = useState<MailMergeLayoutConfig>(() =>
+    createDefaultMailMergeLayout('receipt')
+  );
+  const [selectedMailMergeBoxId, setSelectedMailMergeBoxId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const saved = loadSavedMailMergeLayout('receipt');
+    setMailMergeLayout(saved);
+    setSelectedMailMergeBoxId(saved.boxes[0]?.id || null);
+  }, []);
 
   const printStyle = usePrintDocumentStyle('receipt', Boolean(doc));
   const tableSelection = useTableSelection(Boolean(doc));
@@ -714,25 +737,28 @@ export default function PaymentPrintModal({
                     overflow: 'hidden',
                   }}
                 >
-                  {renderReceiptCardByTemplate(templateId, {
-                    item: activeSingleItem,
-                    orientation: activeSpec.orientation,
-                    slotW,
-                    slotH,
-                    schoolPhone,
-                    schoolAddress,
-                    cashierName,
-                    cashierSignatureUrl: effectiveSignatureUrl,
-                    headerLogoUrl,
-                    showAmount,
-                    showSignature,
-                    prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
-                    showCutRight: false,
-                    showCutBottom: false,
-                    fieldStyles,
-                    activeField,
-                    onSelectField: handleSelectReceiptField,
-                  })}
+                  {(() => {
+                    const cardProps: ReceiptCardSharedProps = {
+                      item: activeSingleItem,
+                      orientation: activeSpec.orientation,
+                      slotW,
+                      slotH,
+                      schoolPhone,
+                      schoolAddress,
+                      cashierName,
+                      cashierSignatureUrl: effectiveSignatureUrl,
+                      headerLogoUrl,
+                      showAmount,
+                      showSignature,
+                      prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
+                      showCutRight: false,
+                      showCutBottom: false,
+                      fieldStyles,
+                      activeField,
+                      onSelectField: handleSelectReceiptField,
+                    };
+                    return renderReceiptSlotWithMailMerge(cardProps, singleCardScale);
+                  })()}
                 </PrintInteractiveSheet>
               </div>
             </div>
@@ -826,25 +852,28 @@ export default function PaymentPrintModal({
 
                   return (
                     <React.Fragment key={slotItem.payment?.id || `slot-${pageIdx}-${slotIdx}`}>
-                      {renderReceiptCardByTemplate(templateId, {
-                        item: slotItem,
-                        orientation: activeSpec.orientation,
-                        slotW,
-                        slotH,
-                        schoolPhone,
-                        schoolAddress,
-                        cashierName,
-                        cashierSignatureUrl: effectiveSignatureUrl,
-                        headerLogoUrl,
-                        showAmount,
-                        showSignature,
-                        prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
-                        showCutRight: showCutLines && isLeftCol,
-                        showCutBottom: showCutLines && isTopRow,
-                        fieldStyles,
-                        activeField,
-                        onSelectField: handleSelectReceiptField,
-                      })}
+                      {renderReceiptSlotWithMailMerge(
+                        {
+                          item: slotItem,
+                          orientation: activeSpec.orientation,
+                          slotW,
+                          slotH,
+                          schoolPhone,
+                          schoolAddress,
+                          cashierName,
+                          cashierSignatureUrl: effectiveSignatureUrl,
+                          headerLogoUrl,
+                          showAmount,
+                          showSignature,
+                          prePrintedOnly: templateId === 'classic' ? prePrintedOnly : false,
+                          showCutRight: showCutLines && isLeftCol,
+                          showCutBottom: showCutLines && isTopRow,
+                          fieldStyles,
+                          activeField,
+                          onSelectField: handleSelectReceiptField,
+                        },
+                        previewScale < 1 ? previewScale : 1
+                      )}
                     </React.Fragment>
                   );
                 })}
@@ -1082,6 +1111,146 @@ export default function PaymentPrintModal({
     outline: 'none',
   };
 
+  const handleChangeMailMergeLayout = useCallback((next: MailMergeLayoutConfig) => {
+    setMailMergeLayout(next);
+    saveMailMergeLayout('receipt', next);
+  }, []);
+
+  const handleSelectMailMergeBox = useCallback(
+    (boxId: string) => {
+      setSelectedMailMergeBoxId(boxId);
+      setIsSidebarOpen(true);
+      requestFocus('doc', 'mail-merge-boxes');
+    },
+    [requestFocus]
+  );
+
+  const handleUpdateMailMergeBox = useCallback(
+    (boxId: string, patch: Partial<MailMergeTextBox>) => {
+      setMailMergeLayout((prev) => {
+        const next: MailMergeLayoutConfig = {
+          ...prev,
+          boxes: prev.boxes.map((b) => (b.id === boxId ? { ...b, ...patch } : b)),
+        };
+        saveMailMergeLayout('receipt', next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const renderReceiptSlotWithMailMerge = (
+    cardProps: ReceiptCardSharedProps,
+    scaleForDrag: number
+  ) => {
+    if (!mailMergeLayout.enabled) {
+      return renderReceiptCardByTemplate(templateId, cardProps);
+    }
+    const cardW = cardProps.slotW || activeSpec.slotW;
+    const cardH = cardProps.slotH || activeSpec.slotH;
+    const cardWMm = parseFloat(cardW) * (cardW.endsWith('cm') ? 10 : 1) || 148.5;
+    const cardHMm = parseFloat(cardH) * (cardH.endsWith('cm') ? 10 : 1) || 105;
+    const mergeContext = buildReceiptMergeContext(cardProps);
+
+    if (mailMergeLayout.replaceOriginalText) {
+      const bannerSrc = resolveReceiptBannerSrc(cardProps.headerLogoUrl);
+      return (
+        <div
+          className="official-receipt-slot"
+          style={{
+            width: cardW,
+            height: cardH,
+            boxSizing: 'border-box',
+            background: '#ffffff',
+            color: '#0f172a',
+            position: 'relative',
+            overflow: 'hidden',
+            borderRight: cardProps.showCutRight ? '0.45pt dashed #94a3b8' : 'none',
+            borderBottom: cardProps.showCutBottom ? '0.45pt dashed #94a3b8' : 'none',
+            WebkitPrintColorAdjust: 'exact',
+            printColorAdjust: 'exact',
+          }}
+        >
+          <img
+            src={bannerSrc}
+            alt="BSIS"
+            draggable={false}
+            onError={(e) => {
+              const img = e.currentTarget as HTMLImageElement;
+              if (!img.dataset.fallbackUsed) {
+                img.dataset.fallbackUsed = '1';
+                img.src = '/bsis_receipt_banner.png';
+              }
+            }}
+            style={{
+              position: 'absolute',
+              top: '4mm',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              height: '14mm',
+              width: 'auto',
+              maxWidth: '72mm',
+              objectFit: 'contain',
+              pointerEvents: 'none',
+              zIndex: 2,
+            }}
+          />
+          {cardProps.showSignature !== false && (
+            <div
+              style={{
+                position: 'absolute',
+                right: '24mm',
+                bottom: '13mm',
+                pointerEvents: 'none',
+                zIndex: 2,
+              }}
+            >
+              <ReceiptSignature
+                signatureUrl={cardProps.cashierSignatureUrl}
+                height="9mm"
+                color="#000000"
+              />
+            </div>
+          )}
+          <MailMergeTextBoxLayer
+            layout={mailMergeLayout}
+            mergeContext={mergeContext}
+            cardWidthMm={cardWMm}
+            cardHeightMm={cardHMm}
+            previewScale={scaleForDrag}
+            selectedBoxId={selectedMailMergeBoxId}
+            onSelectBox={handleSelectMailMergeBox}
+            onUpdateBox={handleUpdateMailMergeBox}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div
+        style={{
+          position: 'relative',
+          width: cardW,
+          height: cardH,
+          boxSizing: 'border-box',
+          overflow: 'hidden',
+        }}
+      >
+        {renderReceiptCardByTemplate(templateId, cardProps)}
+        <MailMergeTextBoxLayer
+          layout={mailMergeLayout}
+          mergeContext={mergeContext}
+          cardWidthMm={cardWMm}
+          cardHeightMm={cardHMm}
+          previewScale={scaleForDrag}
+          selectedBoxId={selectedMailMergeBoxId}
+          onSelectBox={handleSelectMailMergeBox}
+          onUpdateBox={handleUpdateMailMergeBox}
+        />
+      </div>
+    );
+  };
+
   const getDocOptions = () => ({
     templateId,
     printLayout,
@@ -1091,6 +1260,7 @@ export default function PaymentPrintModal({
     prePrintedOnly,
     sortByClass,
     fieldStyles,
+    mailMergeLayout,
   });
 
   const applyDocOptions = (opts: Record<string, any>) => {
@@ -1112,6 +1282,11 @@ export default function PaymentPrintModal({
       const next = opts.fieldStyles as ReceiptFieldStylesMap;
       setFieldStyles(next);
       persistFieldStyles(next);
+    }
+    if (opts.mailMergeLayout && typeof opts.mailMergeLayout === 'object') {
+      const norm = normalizeMailMergeLayout(opts.mailMergeLayout, 'receipt');
+      setMailMergeLayout(norm);
+      saveMailMergeLayout('receipt', norm);
     }
   };
 
@@ -1325,6 +1500,26 @@ export default function PaymentPrintModal({
           >
             {isReceiptMode ? (
               <>
+                {/* Mail-Merge Split Text Boxes Card */}
+                <MailMergeTextBoxSidebar
+                  kind="receipt"
+                  layout={mailMergeLayout}
+                  sampleContext={
+                    filteredReceiptItems[0]
+                      ? buildReceiptMergeContext({
+                          item: filteredReceiptItems[0],
+                          schoolPhone,
+                          schoolAddress,
+                          cashierName,
+                          showAmount,
+                        })
+                      : {}
+                  }
+                  selectedBoxId={selectedMailMergeBoxId}
+                  onSelectBox={setSelectedMailMergeBoxId}
+                  onChangeLayout={handleChangeMailMergeLayout}
+                />
+
                 {/* Template & Paper Layout Card */}
                 <div
                   data-sidebar-section="template"

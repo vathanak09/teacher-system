@@ -9,6 +9,12 @@ import {
   resolveReceiptBannerSrc,
 } from '@/utils/paymentBilling';
 import ReceiptSignature from './ReceiptSignature';
+import MailMergeTextBoxLayer from './MailMergeTextBoxLayer';
+import {
+  MailMergeLayoutConfig,
+  MailMergeTextBox,
+  buildDueNoticeMergeContext,
+} from '@/utils/mailMergeTextBoxes';
 import {
   DEFAULT_NOTICE_CASHIER,
   DueNoticeItem,
@@ -64,6 +70,10 @@ export interface OnlineDueNoticeCardProps {
   onChangeSignatureOffset?: (next: { xMm: number; yMm: number }) => void;
   valueFontFamily?: string;
   varFieldStyles?: NoticeVarFieldStylesMap;
+  mailMergeLayout?: MailMergeLayoutConfig;
+  selectedMailMergeBoxId?: string | null;
+  onSelectMailMergeBox?: (boxId: string) => void;
+  onUpdateMailMergeBox?: (boxId: string, patch: Partial<MailMergeTextBox>) => void;
 }
 
 export default function OnlineDueNoticeCard({
@@ -94,6 +104,10 @@ export default function OnlineDueNoticeCard({
   onChangeSignatureOffset,
   valueFontFamily,
   varFieldStyles,
+  mailMergeLayout,
+  selectedMailMergeBoxId,
+  onSelectMailMergeBox,
+  onUpdateMailMergeBox,
 }: OnlineDueNoticeCardProps) {
   const [qrImgFailed, setQrImgFailed] = useState(false);
 
@@ -167,6 +181,20 @@ export default function OnlineDueNoticeCard({
     legacyFontFamily: valueFontFamily,
   });
 
+  const mergeContext = mailMergeLayout?.enabled
+    ? buildDueNoticeMergeContext(item, {
+        penaltyPercentPerDay,
+        showPenalty,
+        showAmount,
+        displayPrintNumber,
+        issueDate,
+        schoolPhone,
+        schoolAddress,
+        noticeCashierName,
+      })
+    : null;
+  const replaceWithBoxes = Boolean(mailMergeLayout?.enabled && mailMergeLayout.replaceOriginalText);
+
   return (
     <div
       className="online-due-notice-card"
@@ -179,6 +207,7 @@ export default function OnlineDueNoticeCard({
         color: '#000000',
         fontFamily: "'Kantumruy Pro', 'Battambang', sans-serif",
         display: 'flex',
+        position: 'relative',
         overflow: 'hidden',
         WebkitPrintColorAdjust: 'exact',
         printColorAdjust: 'exact',
@@ -291,6 +320,7 @@ export default function OnlineDueNoticeCard({
                 whiteSpace: 'nowrap',
                 flexShrink: 0,
                 paddingTop: '0.2mm',
+                visibility: replaceWithBoxes ? 'hidden' : 'visible',
               }}
             >
               {levelCode && (
@@ -312,6 +342,8 @@ export default function OnlineDueNoticeCard({
           </div>
 
           {/* Status / Overdue + Penalty */}
+          {!replaceWithBoxes ? (
+          <>
           <div
             data-print-section="penalty-date"
             style={{
@@ -670,6 +702,54 @@ export default function OnlineDueNoticeCard({
               </div>
             </div>
           </div>
+          </>
+          ) : (
+            <div
+              style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'flex-end',
+                justifyContent: 'flex-end',
+                paddingBottom: '12mm',
+                paddingRight: '4mm',
+              }}
+            >
+              {showSignature && (
+                <div
+                  data-print-movable="true"
+                  title={onChangeSignatureOffset ? 'អូសដើម្បីផ្លាស់ទីហត្ថលេខា' : undefined}
+                  onPointerDown={(e) =>
+                    onChangeSignatureOffset &&
+                    startNoticeElementDrag(
+                      e,
+                      signatureOffsetXMm,
+                      signatureOffsetYMm,
+                      previewScale,
+                      onChangeSignatureOffset
+                    )
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    position: 'relative',
+                    zIndex: 5,
+                    cursor: onChangeSignatureOffset ? 'grab' : undefined,
+                    transform:
+                      signatureOffsetXMm || signatureOffsetYMm
+                        ? `translate(${signatureOffsetXMm}mm, ${signatureOffsetYMm}mm)`
+                        : undefined,
+                  }}
+                >
+                  <ReceiptSignature
+                    signatureUrl={noticeSignatureUrl}
+                    height={`${signatureHeightMm}mm`}
+                    color="#000000"
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right Side: Online Payment QR Code Card */}
@@ -723,6 +803,19 @@ export default function OnlineDueNoticeCard({
         </div>
         </div>
       </div>
+
+      {mailMergeLayout?.enabled && mergeContext && (
+        <MailMergeTextBoxLayer
+          layout={mailMergeLayout}
+          mergeContext={mergeContext}
+          cardWidthMm={148.5}
+          cardHeightMm={105}
+          previewScale={previewScale}
+          selectedBoxId={selectedMailMergeBoxId}
+          onSelectBox={onSelectMailMergeBox}
+          onUpdateBox={onUpdateMailMergeBox}
+        />
+      )}
     </div>
   );
 }

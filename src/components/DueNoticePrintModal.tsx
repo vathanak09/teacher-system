@@ -40,6 +40,17 @@ import {
   usePrintDocumentStyle,
   useTableSelection,
 } from '@/components/print/printStylePresets';
+import MailMergeTextBoxSidebar from './receipts/MailMergeTextBoxSidebar';
+import {
+  MailMergeDocKind,
+  MailMergeLayoutConfig,
+  MailMergeTextBox,
+  buildDueNoticeMergeContext,
+  createDefaultMailMergeLayout,
+  loadSavedMailMergeLayout,
+  normalizeMailMergeLayout,
+  saveMailMergeLayout,
+} from '@/utils/mailMergeTextBoxes';
 
 const A4_PORTRAIT_W_PX = 793.7;
 const A4_PORTRAIT_H_PX = 1122.52;
@@ -144,6 +155,11 @@ export default function DueNoticePrintModal({
   const [isLoadingPcFonts, setIsLoadingPcFonts] = useState<boolean>(false);
   const [customValueFontInput, setCustomValueFontInput] = useState<string>('');
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
+  const mailMergeKind: MailMergeDocKind = isOnlineMode ? 'due_notice_online' : 'due_notice';
+  const [mailMergeLayout, setMailMergeLayout] = useState<MailMergeLayoutConfig>(() =>
+    createDefaultMailMergeLayout(isOnlineMode ? 'due_notice_online' : 'due_notice')
+  );
+  const [selectedMailMergeBoxId, setSelectedMailMergeBoxId] = useState<string | null>(null);
 
   const printStyle = usePrintDocumentStyle(isOnlineMode ? 'due_notice_online' : 'due_notice', isOpen);
   const tableSelection = useTableSelection(isOpen);
@@ -228,6 +244,11 @@ export default function DueNoticePrintModal({
       } else {
         setVarFieldStyles({});
       }
+      const savedMailMerge = loadSavedMailMergeLayout(
+        isOnlineMode ? 'due_notice_online' : 'due_notice'
+      );
+      setMailMergeLayout(savedMailMerge);
+      setSelectedMailMergeBoxId(savedMailMerge.boxes[0]?.id || null);
     } catch {
       // ignore storage errors
     }
@@ -627,7 +648,39 @@ export default function DueNoticePrintModal({
     signatureOffsetYMm,
     valueFontFamily,
     varFieldStyles,
+    mailMergeLayout,
   });
+
+  const handleChangeMailMergeLayout = useCallback(
+    (next: MailMergeLayoutConfig) => {
+      setMailMergeLayout(next);
+      saveMailMergeLayout(mailMergeKind, next);
+    },
+    [mailMergeKind]
+  );
+
+  const handleSelectMailMergeBox = useCallback(
+    (boxId: string) => {
+      setSelectedMailMergeBoxId(boxId);
+      setIsSidebarOpen(true);
+      requestFocus('doc', 'mail-merge-boxes');
+    },
+    [requestFocus]
+  );
+
+  const handleUpdateMailMergeBox = useCallback(
+    (boxId: string, patch: Partial<MailMergeTextBox>) => {
+      setMailMergeLayout((prev) => {
+        const next: MailMergeLayoutConfig = {
+          ...prev,
+          boxes: prev.boxes.map((b) => (b.id === boxId ? { ...b, ...patch } : b)),
+        };
+        saveMailMergeLayout(mailMergeKind, next);
+        return next;
+      });
+    },
+    [mailMergeKind]
+  );
 
   const applyDocOptions = (opts: Record<string, any>) => {
     if (typeof opts.penaltyPercent === 'number' && !Number.isNaN(opts.penaltyPercent)) {
@@ -654,6 +707,11 @@ export default function DueNoticePrintModal({
     if (typeof opts.valueFontFamily === 'string') setValueFontFamily(opts.valueFontFamily);
     if (opts.varFieldStyles && typeof opts.varFieldStyles === 'object') {
       setVarFieldStyles(opts.varFieldStyles);
+    }
+    if (opts.mailMergeLayout && typeof opts.mailMergeLayout === 'object') {
+      const norm = normalizeMailMergeLayout(opts.mailMergeLayout, mailMergeKind);
+      setMailMergeLayout(norm);
+      saveMailMergeLayout(mailMergeKind, norm);
     }
   };
 
@@ -1006,6 +1064,28 @@ export default function DueNoticePrintModal({
             onDeletePreset={printStyle.deletePreset}
             onApplyPreset={(preset) => printStyle.applyPreset(preset, applyDocOptions)}
           >
+            {/* Mail-Merge Split Text Boxes Card */}
+            <MailMergeTextBoxSidebar
+              kind={mailMergeKind}
+              layout={mailMergeLayout}
+              sampleContext={
+                filteredItems[0]
+                  ? buildDueNoticeMergeContext(filteredItems[0], {
+                      penaltyPercentPerDay: penaltyPercent,
+                      showPenalty: !hidePenalty,
+                      showAmount: !hideAmount,
+                      issueDate: issueDateStr,
+                      schoolPhone,
+                      schoolAddress,
+                      noticeCashierName: activeCashierName,
+                    })
+                  : {}
+              }
+              selectedBoxId={selectedMailMergeBoxId}
+              onSelectBox={setSelectedMailMergeBoxId}
+              onChangeLayout={handleChangeMailMergeLayout}
+            />
+
             {/* Penalty & Date Card */}
             <div
               data-sidebar-section="penalty-date"
@@ -2138,6 +2218,10 @@ export default function DueNoticePrintModal({
                       onChangeSignatureOffset={handleUpdateSignatureOffset}
                       valueFontFamily={valueFontFamily}
                       varFieldStyles={varFieldStyles}
+                      mailMergeLayout={mailMergeLayout}
+                      selectedMailMergeBoxId={selectedMailMergeBoxId}
+                      onSelectMailMergeBox={handleSelectMailMergeBox}
+                      onUpdateMailMergeBox={handleUpdateMailMergeBox}
                     />
                   ) : (
                     <DueNoticeCard
@@ -2167,6 +2251,10 @@ export default function DueNoticePrintModal({
                       onChangeSignatureOffset={handleUpdateSignatureOffset}
                       valueFontFamily={valueFontFamily}
                       varFieldStyles={varFieldStyles}
+                      mailMergeLayout={mailMergeLayout}
+                      selectedMailMergeBoxId={selectedMailMergeBoxId}
+                      onSelectMailMergeBox={handleSelectMailMergeBox}
+                      onUpdateMailMergeBox={handleUpdateMailMergeBox}
                       showCutRight={false}
                       showCutBottom={false}
                     />
@@ -2307,6 +2395,10 @@ export default function DueNoticePrintModal({
                         onChangeSignatureOffset={handleUpdateSignatureOffset}
                         valueFontFamily={valueFontFamily}
                         varFieldStyles={varFieldStyles}
+                        mailMergeLayout={mailMergeLayout}
+                        selectedMailMergeBoxId={selectedMailMergeBoxId}
+                        onSelectMailMergeBox={handleSelectMailMergeBox}
+                        onUpdateMailMergeBox={handleUpdateMailMergeBox}
                       />
                     </PrintInteractiveSheet>
                   </div>
@@ -2436,6 +2528,10 @@ export default function DueNoticePrintModal({
                           onChangeSignatureOffset={handleUpdateSignatureOffset}
                           valueFontFamily={valueFontFamily}
                           varFieldStyles={varFieldStyles}
+                          mailMergeLayout={mailMergeLayout}
+                          selectedMailMergeBoxId={selectedMailMergeBoxId}
+                          onSelectMailMergeBox={handleSelectMailMergeBox}
+                          onUpdateMailMergeBox={handleUpdateMailMergeBox}
                           showCutRight={showCutLines && isLeftCol}
                           showCutBottom={showCutLines && isNotBottomRow}
                         />
