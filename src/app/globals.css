@@ -741,13 +741,14 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   color: var(--input-value-color);
   caret-color: var(--input-value-color);
   font-family: inherit;
-  font-size: max(1rem, 16px);
+  font-size: 0.9rem;
   font-weight: 600;
   transition: all var(--transition-fast);
 }
 
 .input-field:focus {
   outline: none;
+  font-size: max(1rem, 16px);
   border-color: var(--input-focus-border);
   box-shadow: 0 0 0 3px var(--input-focus-ring);
 }
@@ -759,9 +760,17 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     select
   ) {
     color: var(--input-value-color) !important;
-    font-size: max(1rem, 16px) !important;
     font-weight: 600 !important;
     caret-color: var(--input-value-color);
+  }
+
+  /* Keep empty unfocused text boxes & placeholders compact and small */
+  :where(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
+    textarea
+  ):placeholder-shown:not(:focus) {
+    font-size: 0.78rem !important;
+    line-height: 1.35;
   }
 
   :where(
@@ -770,15 +779,30 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   )::placeholder {
     color: var(--input-placeholder-color) !important;
     font-weight: 400 !important;
-    font-size: max(0.92rem, 14px) !important;
-    opacity: 0.9 !important;
+    font-size: 0.75rem !important;
+    line-height: 1.35 !important;
+    opacity: 0.72 !important;
+  }
+
+  /* Show large, clear text ONLY while actively typing (focused) */
+  :where(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
+    textarea
+  ):focus {
+    font-size: max(1rem, 16px) !important;
+    border-color: var(--input-focus-border);
+    box-shadow: 0 0 0 3px var(--input-focus-ring);
   }
 
   :where(
     input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
-    textarea,
-    select
-  ):focus {
+    textarea
+  ):focus::placeholder {
+    font-size: 0.78rem !important;
+    opacity: 0.6 !important;
+  }
+
+  select:focus {
     border-color: var(--input-focus-border);
     box-shadow: 0 0 0 3px var(--input-focus-ring);
   }
@@ -801,9 +825,8 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
     font-weight: 700;
   }
 
-  /* CustomSelectDropdown trigger styling (clear blue when selected, muted when placeholder) */
+  /* CustomSelectDropdown trigger styling (clear blue when selected, muted small when placeholder) */
   .custom-select-trigger {
-    font-size: max(1rem, 16px) !important;
     line-height: 1.4;
   }
   .custom-select-trigger[data-has-value="true"] {
@@ -813,6 +836,7 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   .custom-select-trigger[data-has-value="false"] {
     color: var(--input-placeholder-color) !important;
     font-weight: 400 !important;
+    font-size: 0.78rem !important;
   }
 
   /* Compact specialized overrides so dense tables, pills, and dark print studios never overflow or lose contrast */
