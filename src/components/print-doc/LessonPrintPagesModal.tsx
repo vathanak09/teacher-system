@@ -166,6 +166,30 @@ export default function LessonPrintPagesModal({
     [buildSmartDefaultSideMap]
   );
 
+  const applyBlankSelection = useCallback((list: LessonPrintPage[]) => {
+    const nextSel: Record<string, boolean> = {};
+    const nextCopies: Record<string, number> = {};
+    const nextSides: Record<string, DuplexSideChoice> = {};
+    list.forEach((p) => {
+      nextSel[p.id] = false;
+      nextCopies[p.id] = 1;
+      nextSides[p.id] = 'skip';
+    });
+    setSelectedIds(nextSel);
+    setCopiesMap(nextCopies);
+    setPageSideMap(nextSides);
+    setDuplexEnabled(false);
+    setDuplexSideFilter('both');
+    setDuplexFlipMode('long_edge');
+    setSingleIndex(0);
+    setLayoutMode('a4_tiled');
+    setShowCutLines(true);
+    setActivePresetId(null);
+    setPresetNameInput('');
+    setPresetSetAsDefault(false);
+    setActiveDocFilterId('none');
+  }, []);
+
   const applyDocFilterToState = useCallback(
     (docId: string | 'all', list: LessonPrintPage[]) => {
       if (docId === 'all') {
@@ -360,12 +384,8 @@ export default function LessonPrintPagesModal({
       if (hasTargetDoc && initialSelectedDocId) {
         applyDocFilterToState(initialSelectedDocId, pages);
       } else {
-        const defaultPreset = loadedPresets.find((pr) => pr.isDefault);
-        if (defaultPreset) {
-          applyPresetToState(defaultPreset, pages);
-        } else {
-          applyDefaultAllPages(pages);
-        }
+        // Start with a clean blank paper + document checklist so user ticks only the document(s) they want to print
+        applyBlankSelection(pages);
       }
     }
   }, [
@@ -379,9 +399,8 @@ export default function LessonPrintPagesModal({
     subcollectionPages,
     initialSelectedDocId,
     documentGroups,
-    applyDefaultAllPages,
+    applyBlankSelection,
     applyDocFilterToState,
-    applyPresetToState,
   ]);
 
   // Track viewport resize for responsive mobile/desktop switching
@@ -427,7 +446,7 @@ export default function LessonPrintPagesModal({
   // Selected pages in order (respecting duplex side assignments when Duplex is ON)
   const selectedPages = useMemo(() => {
     if (!duplexEnabled) {
-      return pages.filter((p) => selectedIds[p.id] !== false);
+      return pages.filter((p) => selectedIds[p.id] === true);
     }
     return pages.filter((p) => {
       const side = pageSideMap[p.id] || 'front';
@@ -527,6 +546,8 @@ export default function LessonPrintPagesModal({
   };
 
   const handleToggleAll = (checked: boolean) => {
+    setActivePresetId(null);
+    setActiveDocFilterId(checked ? 'all' : 'none');
     if (duplexEnabled) {
       if (checked) {
         setPageSideMap(buildSmartDefaultSideMap(pages));
@@ -544,6 +565,32 @@ export default function LessonPrintPagesModal({
       next[p.id] = checked;
     });
     setSelectedIds(next);
+  };
+
+  const handleToggleDocumentGroup = (docId: string, checked: boolean) => {
+    setActivePresetId(null);
+    const defaultSides = buildSmartDefaultSideMap(pages);
+    if (duplexEnabled) {
+      setPageSideMap((prev) => {
+        const next = { ...prev };
+        pages.forEach((p) => {
+          if (p.id === docId || p.parentPageId === docId) {
+            next[p.id] = checked ? defaultSides[p.id] || 'front' : 'skip';
+          }
+        });
+        return next;
+      });
+      return;
+    }
+    setSelectedIds((prev) => {
+      const next = { ...prev };
+      pages.forEach((p) => {
+        if (p.id === docId || p.parentPageId === docId) {
+          next[p.id] = checked;
+        }
+      });
+      return next;
+    });
   };
 
   // Compute exact @page size rule for browser print dialog
@@ -580,7 +627,7 @@ export default function LessonPrintPagesModal({
   const checkedOriginalPageIds = useMemo(() => {
     return pages
       .filter((p) =>
-        duplexEnabled ? (pageSideMap[p.id] || 'front') !== 'skip' : selectedIds[p.id] !== false
+        duplexEnabled ? (pageSideMap[p.id] || 'skip') !== 'skip' : selectedIds[p.id] === true
       )
       .map((p) => p.id);
   }, [pages, duplexEnabled, pageSideMap, selectedIds]);
@@ -1858,95 +1905,140 @@ export default function LessonPrintPagesModal({
             </div>
           </div>
 
-          {/* Saved Print Pages List & Copies */}
+          {/* Saved Print Documents Checklist & Per-Page Copies */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#cbd5e1' }}>
-                ទំព័រដែលបានរក្សាទុក ({pages.length})
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#f8fafc' }}>
+                📁 ឯកសារដែលបានបង្កើត ({documentGroups.length})
               </span>
               <div style={{ display: 'flex', gap: '0.35rem' }}>
                 <button
                   type="button"
                   onClick={() => handleToggleAll(true)}
-                  style={{ background: 'transparent', border: 'none', color: '#818cf8', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                  style={{ background: 'transparent', border: 'none', color: '#818cf8', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
                 >
-                  ជ្រើសទាំងអស់
+                  គ្រីសទាំងអស់
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleAll(false)}
+                  style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                >
+                  ក្រដាសទទេ
                 </button>
                 <button
                   type="button"
                   onClick={handleResetAllCopies}
-                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer' }}
+                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '0.7rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                 >
-                  Reset ×1
+                  ×1
                 </button>
               </div>
             </div>
 
-            {documentGroups.length > 1 && (
+            {documentGroups.length > 0 && (
               <div
                 style={{
                   display: 'flex',
-                  flexWrap: 'wrap',
+                  flexDirection: 'column',
                   gap: '0.3rem',
-                  marginBottom: '0.3rem',
-                  padding: '0.38rem',
-                  borderRadius: '8px',
-                  background: 'rgba(15, 23, 42, 0.55)',
-                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  marginBottom: '0.35rem',
+                  padding: '0.45rem',
+                  borderRadius: '9px',
+                  background: 'rgba(15, 23, 42, 0.7)',
+                  border: '1px solid rgba(99, 102, 241, 0.35)',
                 }}
               >
-                <div style={{ width: '100%', fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8' }}>
-                  📁 ឯកសារក្នុង Folder ({documentGroups.length}):
+                <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#a5b4fc' }}>
+                  ចុចគ្រីសជ្រើសឯកសារណាដែលចង់ Print៖
                 </div>
-                <button
-                  type="button"
-                  onClick={() => applyDocFilterToState('all', pages)}
-                  style={{
-                    padding: '0.18rem 0.45rem',
-                    borderRadius: '6px',
-                    border: activeDocFilterId === 'all' ? '1px solid #818cf8' : '1px solid rgba(148,163,184,0.28)',
-                    background: activeDocFilterId === 'all' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
-                    color: '#ffffff',
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  ទាំងអស់
-                </button>
                 {documentGroups.map((grp, dIdx) => {
-                  const isDocSel = activeDocFilterId === grp.docId;
+                  const grpPages = pages.filter(
+                    (p) => p.id === grp.docId || p.parentPageId === grp.docId
+                  );
+                  const checkedCount = grpPages.filter((p) =>
+                    duplexEnabled
+                      ? (pageSideMap[p.id] || 'skip') !== 'skip'
+                      : selectedIds[p.id] === true
+                  ).length;
+                  const allChecked = grpPages.length > 0 && checkedCount === grpPages.length;
+                  const someChecked = checkedCount > 0 && checkedCount < grpPages.length;
+                  const firstMeta = PRINT_TEMPLATE_MAP[grpPages[0]?.template || 'a4'] || PRINT_TEMPLATE_MAP.a4;
+
                   return (
-                    <button
+                    <label
                       key={grp.docId}
-                      type="button"
-                      onClick={() => applyDocFilterToState(grp.docId, pages)}
                       style={{
-                        padding: '0.18rem 0.45rem',
-                        borderRadius: '6px',
-                        border: isDocSel ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.28)',
-                        background: isDocSel ? '#0284c7' : 'rgba(255,255,255,0.06)',
-                        color: '#ffffff',
-                        fontSize: '0.68rem',
-                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        padding: '0.38rem 0.48rem',
+                        borderRadius: '7px',
+                        border: allChecked
+                          ? '1px solid rgba(56, 189, 248, 0.7)'
+                          : someChecked
+                            ? '1px solid rgba(129, 140, 248, 0.55)'
+                            : '1px solid rgba(148, 163, 184, 0.2)',
+                        background: allChecked
+                          ? 'rgba(14, 165, 233, 0.18)'
+                          : someChecked
+                            ? 'rgba(99, 102, 241, 0.14)'
+                            : 'rgba(255, 255, 255, 0.03)',
                         cursor: 'pointer',
-                        maxWidth: '100%',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
                       }}
-                      title={`ជ្រើសតែឯកសារ ${grp.title} (${grp.pageCount} ទំព័រ)`}
                     >
-                      {dIdx + 1}. {grp.title} ({grp.pageCount}ទំ)
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={allChecked}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someChecked;
+                        }}
+                        onChange={(e) => handleToggleDocumentGroup(grp.docId, e.target.checked)}
+                        style={{ cursor: 'pointer', flexShrink: 0 }}
+                      />
+                      <span
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          color: allChecked || someChecked ? '#f8fafc' : '#cbd5e1',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={grp.title}
+                      >
+                        {dIdx + 1}. {grp.title}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 700,
+                          padding: '0.1rem 0.34rem',
+                          borderRadius: '5px',
+                          background: allChecked
+                            ? 'rgba(56, 189, 248, 0.28)'
+                            : 'rgba(148, 163, 184, 0.18)',
+                          color: allChecked ? '#bae6fd' : '#cbd5e1',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {firstMeta.shortLabel} · {someChecked ? `${checkedCount}/${grp.pageCount}` : `${grp.pageCount}ទំ`}
+                      </span>
+                    </label>
                   );
                 })}
               </div>
             )}
 
+            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94a3b8' }}>
+              ទំព័រលម្អិតទាំងអស់ ({pages.length})
+            </div>
+
             {pages.map((pg, idx) => {
-              const sideChoice: DuplexSideChoice = pageSideMap[pg.id] || 'front';
-              const checked = duplexEnabled ? sideChoice !== 'skip' : selectedIds[pg.id] !== false;
+              const sideChoice: DuplexSideChoice = pageSideMap[pg.id] || 'skip';
+              const checked = duplexEnabled ? sideChoice !== 'skip' : selectedIds[pg.id] === true;
               const copies = copiesMap[pg.id] || 1;
               const meta = PRINT_TEMPLATE_MAP[pg.template] || PRINT_TEMPLATE_MAP.a4;
               const spec = getA4TilingSpec(pg.template, pg.orientation);
@@ -2168,15 +2260,219 @@ export default function LessonPrintPagesModal({
             <div
               className="no-print"
               style={{
-                padding: '3rem',
-                color: '#cbd5e1',
-                textAlign: 'center',
-                fontSize: '0.95rem',
+                width: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '0.75rem',
               }}
             >
-              {isLoadingSubcollection
-                ? 'កំពុងផ្ទុកទំព័រ Print ពី Database...'
-                : 'សូមធីកជ្រើសទំព័រ Print យ៉ាងតិច ១ នៅផ្នែកខាងឆ្វេង។'}
+              {/* Clean Blank A4 Paper Sheet with Interactive Created-Documents Checklist */}
+              <div
+                style={{
+                  width: `${Math.min(720, Math.max(290, previewWidth))}px`,
+                  minHeight: isCompactViewport ? '420px' : '560px',
+                  background: '#ffffff',
+                  borderRadius: '4px',
+                  boxShadow: '0 14px 36px rgba(15, 23, 42, 0.38)',
+                  border: '1px solid #e2e8f0',
+                  padding: isCompactViewport ? '1.1rem' : '2rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxSizing: 'border-box',
+                  color: '#0f172a',
+                }}
+              >
+                {isLoadingSubcollection ? (
+                  <div style={{ color: '#475569', fontSize: '0.92rem', fontWeight: 700 }}>
+                    កំពុងផ្ទុកទំព័រ Print ពី Database...
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      width: '100%',
+                      maxWidth: '470px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.85rem',
+                    }}
+                  >
+                    <div style={{ textAlign: 'center' }}>
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '12px',
+                          background: '#eef2ff',
+                          color: '#4f46e5',
+                          marginBottom: '0.45rem',
+                        }}
+                      >
+                        <AppIcon name="printer" size={22} />
+                      </div>
+                      <div style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>
+                        ក្រដាសទទេ — ជ្រើសឯកសារសម្រាប់ Print
+                      </div>
+                      <div style={{ fontSize: '0.79rem', color: '#64748b', marginTop: '0.2rem' }}>
+                        សូមចុចគ្រីសឯកសារដែលបានបង្កើតរួចខាងក្រោម ដើម្បីបង្ហាញលើក្រដាស និង Print
+                      </div>
+                    </div>
+
+                    {documentGroups.length === 0 ? (
+                      <div
+                        style={{
+                          padding: '1rem',
+                          borderRadius: '10px',
+                          border: '1px dashed #cbd5e1',
+                          background: '#f8fafc',
+                          textAlign: 'center',
+                          fontSize: '0.82rem',
+                          color: '#64748b',
+                        }}
+                      >
+                        មិនទាន់មានឯកសារសម្រាប់ Print នៅឡើយទេ។
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.42rem',
+                          maxHeight: '300px',
+                          overflowY: 'auto',
+                          padding: '0.2rem',
+                        }}
+                      >
+                        {documentGroups.map((grp, dIdx) => {
+                          const grpPages = pages.filter(
+                            (p) => p.id === grp.docId || p.parentPageId === grp.docId
+                          );
+                          const firstMeta =
+                            PRINT_TEMPLATE_MAP[grpPages[0]?.template || 'a4'] ||
+                            PRINT_TEMPLATE_MAP.a4;
+                          return (
+                            <label
+                              key={`blank-doc-${grp.docId}`}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.6rem',
+                                padding: '0.6rem 0.78rem',
+                                borderRadius: '10px',
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={false}
+                                onChange={(e) =>
+                                  handleToggleDocumentGroup(grp.docId, e.target.checked)
+                                }
+                                style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                              />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    fontSize: '0.86rem',
+                                    fontWeight: 700,
+                                    color: '#0f172a',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {dIdx + 1}. {grp.title}
+                                </div>
+                                <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                                  ទំហំ {firstMeta.shortLabel} · {grp.pageCount} ទំព័រ
+                                </div>
+                              </div>
+                              <span
+                                style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  color: '#4f46e5',
+                                  background: '#eef2ff',
+                                  padding: '0.2rem 0.5rem',
+                                  borderRadius: '6px',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                ចុចគ្រីស
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {documentGroups.length > 1 && (
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAll(true)}
+                          style={{
+                            padding: '0.45rem 0.9rem',
+                            borderRadius: '8px',
+                            border: 'none',
+                            background: '#4f46e5',
+                            color: '#ffffff',
+                            fontSize: '0.8rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          គ្រីសជ្រើសឯកសារទាំងអស់ ({documentGroups.length})
+                        </button>
+                      </div>
+                    )}
+
+                    {savedPresets.length > 0 && (
+                      <div
+                        style={{
+                          paddingTop: '0.55rem',
+                          borderTop: '1px dashed #e2e8f0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.35rem',
+                        }}
+                      >
+                        <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#64748b', textAlign: 'center' }}>
+                          ឬជ្រើសគំរូ Print ដែលបាន Save ទុក៖
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.35rem' }}>
+                          {savedPresets.map((pr) => (
+                            <button
+                              key={pr.id}
+                              type="button"
+                              onClick={() => applyPresetToState(pr, pages)}
+                              style={{
+                                padding: '0.3rem 0.65rem',
+                                borderRadius: '7px',
+                                border: '1px solid #c7d2fe',
+                                background: '#eef2ff',
+                                color: '#3730a3',
+                                fontSize: '0.75rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {pr.isDefault ? '★ ' : ''}{pr.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div

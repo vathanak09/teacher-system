@@ -29,6 +29,7 @@ import {
   tagLangSpansInRoot,
 } from '@/utils/langTypography';
 import MultiLangTypographyPanel from '@/components/MultiLangTypographyPopover';
+import EmojiSvgPickerPopover from './EmojiSvgPickerPopover';
 import {
   FloatingRepeatRole,
   HeaderFooterAlign,
@@ -195,7 +196,8 @@ type OpenPopover =
   | 'starter'
   | 'fontSize'
   | 'moreFonts'
-  | 'langTypography';
+  | 'langTypography'
+  | 'emojiSvg';
 
 const btnBase: React.CSSProperties = {
   display: 'inline-flex',
@@ -6454,6 +6456,64 @@ export default function PrintDocEditor({
             </svg>
             <span>+ Textbox</span>
           </button>
+
+          {/* Emoji (iOS / Android / Twemoji) & SVG Library Popover */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setOpenPopover(openPopover === 'emojiSvg' ? null : 'emojiSvg')}
+              style={openPopover === 'emojiSvg' ? btnActive : btnBase}
+              title="បញ្ចូល Emoji (iOS / Android / Twemoji) ឬ Library SVG តុបតែង (ក្នុងអត្ថបទ ឬ Float)"
+            >
+              <span>😊 Emoji/SVG</span>
+            </button>
+            <ResponsivePopoverPanel
+              open={openPopover === 'emojiSvg'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ width: '370px' }}
+            >
+              <EmojiSvgPickerPopover
+                onInsertInlineEmojiText={(emojiChar) => {
+                  handleInsertSnippet(emojiChar, false);
+                }}
+                onInsertInlineImage={(src, alt, heightCss) => {
+                  const safeSrc = src.replace(/"/g, '&quot;');
+                  const safeAlt = alt.replace(/"/g, '&quot;');
+                  handleInsertSnippet(
+                    `<img src="${safeSrc}" alt="${safeAlt}" style="display:inline-block;height:${heightCss};width:auto;vertical-align:-0.2em;margin:0 0.08em;" />`,
+                    false
+                  );
+                }}
+                onInsertFloatingImage={(src, widthMm) => {
+                  handleAddFloatingElement('image', {
+                    imageUrl: src,
+                    widthMm,
+                    objectFit: 'contain',
+                    fillColor: 'transparent',
+                    fillOpacity: 0,
+                    strokeStyle: 'none',
+                    strokeWidthPt: 0,
+                    paddingMm: 0,
+                  });
+                }}
+                onInsertFloatingEmojiText={(emojiChar, fontSizePt) => {
+                  handleAddFloatingElement('textbox', {
+                    html: `<p style="margin:0;text-align:center;">${emojiChar}</p>`,
+                    fontSizePt,
+                    widthMm: Math.max(16, Math.round(fontSizePt * 0.65)),
+                    fillColor: 'transparent',
+                    fillOpacity: 0,
+                    strokeStyle: 'none',
+                    strokeWidthPt: 0,
+                    paddingMm: 0.5,
+                  });
+                }}
+                onClose={() => setOpenPopover(null)}
+              />
+            </ResponsivePopoverPanel>
+          </div>
 
           {/* Image Insert Popover */}
           <div style={{ position: 'relative' }}>
