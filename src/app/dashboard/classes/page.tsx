@@ -19,6 +19,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
+import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
 import ClassTodoListPanel from '@/components/classes/ClassTodoListPanel';
 import { useBackClose } from '@/utils/useBackClose';
 
@@ -73,6 +74,7 @@ export default function ClassesPage() {
   const [allTeachers, setAllTeachers] = useState<any[]>([]);
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
   const [isPhotoPrintOpen, setIsPhotoPrintOpen] = useState(false);
+  const [isStudentTaskTrackerOpen, setIsStudentTaskTrackerOpen] = useState(false);
   const [classEditId, setClassEditId] = useState<string | null>(null);
 
   // Student interaction states
@@ -157,6 +159,7 @@ export default function ClassesPage() {
   useBackClose(Boolean(viewingClass), () => setViewingClass(null), 'classes:detail');
   useBackClose(isClassModalOpen, () => setIsClassModalOpen(false), 'classes:class-modal');
   useBackClose(isPhotoPrintOpen, () => setIsPhotoPrintOpen(false), 'classes:photo-print');
+  useBackClose(isStudentTaskTrackerOpen, () => setIsStudentTaskTrackerOpen(false), 'classes:student-task-tracker');
   useBackClose(
     isEditStudentModalOpen,
     () => {
@@ -755,6 +758,31 @@ export default function ClassesPage() {
               </button>
 
               <button
+                type="button"
+                onClick={() => setIsStudentTaskTrackerOpen(true)}
+                disabled={classes.length === 0}
+                style={{
+                  padding: '0.48rem 0.9rem',
+                  background: 'rgba(99, 102, 241, 0.14)',
+                  color: '#4f46e5',
+                  border: '1px solid rgba(99, 102, 241, 0.38)',
+                  borderRadius: '10px',
+                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  whiteSpace: 'nowrap',
+                  opacity: classes.length === 0 ? 0.5 : 1,
+                }}
+                title="បើកផ្ទាំងតាមដានការងារសិស្ស (Check + 1/2/3 Column + Screenshot)"
+              >
+                <AppIcon name="clipboard-check" size={16} />
+                <span>តាមដានការងារសិស្ស</span>
+              </button>
+
+              <button
                 onClick={handleOpenAddClass}
                 style={{
                   padding: '0.48rem 0.95rem',
@@ -1132,6 +1160,27 @@ export default function ClassesPage() {
                   >
                     <AppIcon name="printer" size={15} />
                     <span>ព្រីនរូបថត A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsStudentTaskTrackerOpen(true)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      padding: '0.48rem 0.85rem',
+                      background: 'rgba(99, 102, 241, 0.14)',
+                      color: '#4f46e5',
+                      border: '1px solid rgba(99, 102, 241, 0.38)',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                    }}
+                    title="តាមដានការងារសិស្សក្នុងថ្នាក់នេះ (Check + 1/2/3 Column + Screenshot)"
+                  >
+                    <AppIcon name="clipboard-check" size={15} />
+                    <span>តាមដានការងារសិស្ស</span>
                   </button>
                   <button
                     type="button"
@@ -2370,6 +2419,15 @@ export default function ClassesPage() {
         classes={classes}
         allStudents={allStudents}
         initialClassId={viewingClass?.id || null}
+      />
+
+      <StudentTaskTrackerModal
+        isOpen={isStudentTaskTrackerOpen}
+        onClose={() => setIsStudentTaskTrackerOpen(false)}
+        classes={classes}
+        allStudents={allStudents}
+        initialClassId={viewingClass?.id || null}
+        currentUserName={userName}
       />
 
       {fullScreenPhoto && typeof window !== 'undefined' && createPortal(
