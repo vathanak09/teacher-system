@@ -1591,19 +1591,21 @@ export default function PaymentPrintModal({
                               !localPcFonts.some(
                                 (fam) => formatLocalFontFamilyCss(fam) === curFont
                               ) && <option value={curFont}>ផ្ទាល់ខ្លួន៖ {curFont}</option>}
-                            {(['khmer_web', 'khmer_pc', 'english_web', 'english_pc'] as const).map(
+                            {(['chinese_web', 'khmer_web', 'khmer_pc', 'english_web', 'english_pc'] as const).map(
                               (grp) => {
                                 const itemsForGrp = BUILTIN_RICH_FONT_CHOICES.filter(
                                   (f) => f.group === grp
                                 );
                                 const grpLabel =
-                                  grp === 'khmer_web'
-                                    ? 'ពុម្ពអក្សរខ្មែរ Web'
-                                    : grp === 'khmer_pc'
-                                      ? 'ពុម្ពអក្សរខ្មែរ PC (Khmer OS)'
-                                      : grp === 'english_web'
-                                        ? 'English Web'
-                                        : 'English PC';
+                                  grp === 'chinese_web'
+                                    ? 'ពុម្ពអក្សរចិន & Pinyin (Webfonts)'
+                                    : grp === 'khmer_web'
+                                      ? 'ពុម្ពអក្សរខ្មែរ Web'
+                                      : grp === 'khmer_pc'
+                                        ? 'ពុម្ពអក្សរខ្មែរ PC (Khmer OS)'
+                                        : grp === 'english_web'
+                                          ? 'English Web'
+                                          : 'English PC';
                                 return (
                                   <optgroup key={grp} label={grpLabel}>
                                     {itemsForGrp.map((f) => (

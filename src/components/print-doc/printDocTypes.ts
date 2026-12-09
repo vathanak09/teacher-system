@@ -1,5 +1,7 @@
 "use client";
 
+import type { MultiLangTypographyConfig } from '@/utils/langTypography';
+
 export type PrintTemplateId = 'a4' | 'a5' | 'a6' | 'card_105x99';
 export type PrintOrientation = 'portrait' | 'landscape';
 export type PageBorderStyle = 'none' | 'solid' | 'double' | 'dashed' | 'rounded';
@@ -81,6 +83,8 @@ export interface LessonPrintPage {
   lineHeight: number;
   letterSpacingPx: number;
   paragraphSpacingPt?: number;
+  /** Optional per-language font family & size settings (Khmer / English / Chinese) */
+  langTypography?: MultiLangTypographyConfig;
   textColor: string;
   backgroundColor: string;
   pageColumns: 1 | 2 | 3;
@@ -1005,6 +1009,7 @@ export interface PrintDocStylePreset {
   lineHeight: number;
   letterSpacingPx: number;
   paragraphSpacingPt?: number;
+  langTypography?: MultiLangTypographyConfig;
   textColor: string;
   backgroundColor: string;
   // Border Frame
@@ -1098,6 +1103,7 @@ export function extractStylePresetFromPage(
     fontSizePt: norm.fontSizePt,
     lineHeight: norm.lineHeight,
     letterSpacingPx: norm.letterSpacingPx,
+    ...(norm.langTypography ? { langTypography: norm.langTypography } : {}),
     ...(options?.paragraphSpacingPt !== undefined
       ? { paragraphSpacingPt: options.paragraphSpacingPt }
       : norm.paragraphSpacingPt !== undefined
@@ -1378,6 +1384,7 @@ export function applyStylePresetToPage(
     ...(preset.paragraphSpacingPt !== undefined
       ? { paragraphSpacingPt: preset.paragraphSpacingPt }
       : {}),
+    ...(preset.langTypography ? { langTypography: preset.langTypography } : {}),
     textColor: preset.textColor,
     backgroundColor: preset.backgroundColor,
     borderStyle: preset.borderStyle,
@@ -1749,7 +1756,7 @@ const ALLOWED_DOC_TAGS = new Set([
 const ALLOWED_DOC_ATTRS = new Set([
   'style', 'class', 'colspan', 'rowspan', 'width', 'height', 'align', 'valign', 'start',
   'src', 'alt', 'href', 'target', 'rel', 'border', 'cellpadding', 'cellspacing',
-  'data-columns', 'data-callout', 'data-table-style', 'data-writing-lines', 'data-checked',
+  'data-columns', 'data-callout', 'data-table-style', 'data-writing-lines', 'data-checked', 'data-bsis-lang',
 ]);
 
 /**

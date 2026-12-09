@@ -11,6 +11,12 @@ import {
   resolveHeaderFooterTokens,
   sanitizePrintDocHtml,
 } from './printDocTypes';
+import {
+  LANG_TYPOGRAPHY_CSS_RULES,
+  applyLangSpansToHtml,
+  buildLangTypographyCssVars,
+  hasActiveLangTypography,
+} from '@/utils/langTypography';
 
 /**
  * Shared typography, table, column, callout, and image CSS used identically inside
@@ -43,6 +49,7 @@ export const PRINT_DOC_CONTENT_CSS = `
 .bsis-print-doc-sheet blockquote {
   font-family: inherit;
 }
+${LANG_TYPOGRAPHY_CSS_RULES}
 .bsis-print-doc-content {
   outline: none;
   word-wrap: break-word;
@@ -849,7 +856,10 @@ export default function PrintDocPageRenderer({
 }: PrintDocPageRendererProps) {
   const dims = getPageDimensions(page.template, page.orientation);
   const { outerFrameStyle, hasDoubleInner, innerBorderStyle } = getPageInnerBorderProps(page);
-  const safeHtml = sanitizePrintDocHtml(page.html);
+  const langTypoActive = hasActiveLangTypography(page.langTypography);
+  const langTypoVars = buildLangTypographyCssVars(page.langTypography, page.fontSizePt || 11);
+  const rawSafeHtml = sanitizePrintDocHtml(page.html);
+  const safeHtml = langTypoActive ? applyLangSpansToHtml(rawSafeHtml, page.langTypography) : rawSafeHtml;
   const columnsStyle = getPageContentColumnsStyle(page);
   const startNum = page.pageNumberStart ?? 1;
   const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
@@ -931,6 +941,7 @@ export default function PrintDocPageRenderer({
   return (
     <div
       className={`bsis-print-doc-sheet ${className || ''}`.trim()}
+      data-bsis-lang-active={langTypoActive ? 'true' : undefined}
       style={{
         width: `${dims.widthCm}cm`,
         height: `${dims.heightCm}cm`,
@@ -948,6 +959,7 @@ export default function PrintDocPageRenderer({
         ...(page.paragraphSpacingPt !== undefined
           ? ({ '--bsis-para-gap': `${page.paragraphSpacingPt}pt` } as React.CSSProperties)
           : {}),
+        ...(langTypoVars as React.CSSProperties),
         ...cutBorderStyle,
         ...style,
       }}
@@ -1016,7 +1028,11 @@ export default function PrintDocPageRenderer({
                 ) : null}
                 <div
                   className="bsis-print-doc-content"
-                  dangerouslySetInnerHTML={{ __html: sanitizePrintDocHtml(resolvedElHtml) }}
+                  dangerouslySetInnerHTML={{
+                    __html: langTypoActive
+                      ? applyLangSpansToHtml(sanitizePrintDocHtml(resolvedElHtml), page.langTypography)
+                      : sanitizePrintDocHtml(resolvedElHtml),
+                  }}
                 />
               </>
             )}

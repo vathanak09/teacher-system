@@ -9,6 +9,27 @@ import {
   formatLocalFontFamilyCss,
 } from '@/components/scores/certificateRichText';
 import {
+  GOOGLE_FONT_CATALOG,
+  ensureGoogleFontsInHtmlLoaded,
+  extractPrimaryFontName,
+  formatFontFamilyCss,
+  loadGoogleFontFamily,
+  loadLocalPcFonts,
+  sanitizeFontName,
+} from '@/utils/editorFonts';
+import {
+  MultiLangTypographyConfig,
+  applyLangSpansToHtml,
+  buildLangTypographyCssVars,
+  createDefaultLangTypography,
+  hasActiveLangTypography,
+  loadLangTypographyFonts,
+  normalizeMultiLangTypography,
+  stripLangSpansFromRoot,
+  tagLangSpansInRoot,
+} from '@/utils/langTypography';
+import MultiLangTypographyPanel from '@/components/MultiLangTypographyPopover';
+import {
   FloatingRepeatRole,
   HeaderFooterAlign,
   HeaderFooterDividerStyle,
@@ -172,7 +193,9 @@ type OpenPopover =
   | 'watermark'
   | 'stylePresets'
   | 'starter'
-  | 'fontSize';
+  | 'fontSize'
+  | 'moreFonts'
+  | 'langTypography';
 
 const btnBase: React.CSSProperties = {
   display: 'inline-flex',
@@ -388,8 +411,15 @@ export default function PrintDocEditor({
   const [activeHighlightColor, setActiveHighlightColor] = useState<string>('#fef08a');
   const [activeLineHeight, setActiveLineHeight] = useState<number>(1.5);
   const [activeLetterSpacingPx, setActiveLetterSpacingPx] = useState<number>(0);
+  const [activeWordSpacingPx, setActiveWordSpacingPx] = useState<number>(0);
   const [activeParaGapPt, setActiveParaGapPt] = useState<number>(4);
   const [customFontInput, setCustomFontInput] = useState<string>('');
+  const [moreFontTab, setMoreFontTab] = useState<'google' | 'pc'>('google');
+  const [moreFontSearch, setMoreFontSearch] = useState<string>('');
+  const [customGoogleFontInput, setCustomGoogleFontInput] = useState<string>('');
+  const [localPcFonts, setLocalPcFonts] = useState<string[]>([]);
+  const [localPcFontsLoading, setLocalPcFontsLoading] = useState<boolean>(false);
+  const [localPcFontsError, setLocalPcFontsError] = useState<string | null>(null);
 
   // Table insert picker state
   const [tableHover, setTableHover] = useState<{ r: number; c: number }>({ r: 3, c: 3 });
@@ -789,6 +819,7 @@ export default function PrintDocEditor({
         'lineHeight',
         'letterSpacingPx',
         'paragraphSpacingPt',
+        'langTypography',
         'textColor',
         'backgroundColor',
         'borderStyle',
@@ -1062,8 +1093,11 @@ export default function PrintDocEditor({
       setActiveFontFamily(activePage.fontFamily || "'Kantumruy Pro', 'Battambang', 'Inter', sans-serif");
       setActiveLineHeight(activePage.lineHeight || 1.5);
       setActiveLetterSpacingPx(activePage.letterSpacingPx || 0);
+      setActiveWordSpacingPx(0);
       setActiveTextColor(activePage.textColor || '#0f172a');
       setActiveParaGapPt(activePage.paragraphSpacingPt ?? 4);
+      ensureGoogleFontsInHtmlLoaded(`${activePage.fontFamily ? `font-family: ${activePage.fontFamily};` : ''} ${activePage.html || ''}`);
+      loadLangTypographyFonts(activePage.langTypography);
       clearRememberedSelection();
       setOpenPopover(null);
       if (!historyRef.current[activePage.id]) {
@@ -2399,6 +2433,10 @@ export default function PrintDocEditor({
       const lsPx = parseFloat(cs.letterSpacing);
       if (Number.isFinite(lsPx)) {
         setActiveLetterSpacingPx(Math.round(lsPx * 4) / 4);
+      }
+      const wsPx = parseFloat(cs.wordSpacing);
+      if (Number.isFinite(wsPx)) {
+        setActiveWordSpacingPx(Math.round(wsPx * 2) / 2);
       }
     }
   }, [getPreferredSavedRange, rememberRange]);
@@ -5094,6 +5132,17 @@ export default function PrintDocEditor({
             }}
             title="ប្តូរពុម្ពអក្សរ (បើបានជ្រើសអក្សរនឹងប្តូរតែផ្នែកនោះ បើមិនជ្រើសនឹងប្តូរទំព័រទាំងមូល)"
           >
+            {activeFontFamily &&
+              !BUILTIN_RICH_FONT_CHOICES.some((f) => f.value === activeFontFamily) && (
+                <option value={activeFontFamily}>
+                  {extractPrimaryFontName(activeFontFamily) || activeFontFamily} (ផ្ទាល់ខ្លួន)
+                </option>
+              )}
+            <optgroup label="ពុម្ពអក្សរចិន & Pinyin (Webfonts)">
+              {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'chinese_web').map((f) => (
+                <option key={f.value} value={f.value}>{f.label}</option>
+              ))}
+            </optgroup>
             <optgroup label="ពុម្ពអក្សរខ្មែរ (Web)">
               {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_web').map((f) => (
                 <option key={f.value} value={f.value}>{f.label}</option>
@@ -5114,8 +5163,386 @@ export default function PrintDocEditor({
                 <option key={f.value} value={f.value}>{f.label}</option>
               ))}
             </optgroup>
+            {localPcFonts.length > 0 && (
+              <optgroup label={`Font ក្នុងកុំព្យូទ័រ (${localPcFonts.length})`}>
+                {localPcFonts.map((fam) => (
+                  <option key={fam} value={formatLocalFontFamilyCss(fam)}>
+                    {fam} (PC)
+                  </option>
+                ))}
+              </optgroup>
+            )}
             <option value="__custom__">+ បញ្ចូលឈ្មោះ Font ផ្ទាល់ខ្លួន...</option>
           </select>
+
+          {/* PC & Google Fonts Popover */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setOpenPopover(openPopover === 'moreFonts' ? null : 'moreFonts')}
+              style={openPopover === 'moreFonts' ? btnActive : btnBase}
+              title="ជ្រើសរើស Font ពី Google Fonts ឬ ពីកុំព្យូទ័រ (PC)"
+            >
+              <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>+PC/Google</span>
+            </button>
+            <ResponsivePopoverPanel
+              open={openPopover === 'moreFonts'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ width: '320px' }}
+            >
+              <div style={{ display: 'flex', gap: '0.3rem', marginBottom: '0.5rem' }}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setMoreFontTab('google')}
+                  style={{
+                    flex: 1,
+                    padding: '0.32rem 0.5rem',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: moreFontTab === 'google' ? '#4f46e5' : '#f1f5f9',
+                    color: moreFontTab === 'google' ? '#ffffff' : '#0f172a',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Google Fonts
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setMoreFontTab('pc')}
+                  style={{
+                    flex: 1,
+                    padding: '0.32rem 0.5rem',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: moreFontTab === 'pc' ? '#4f46e5' : '#f1f5f9',
+                    color: moreFontTab === 'pc' ? '#ffffff' : '#0f172a',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Font ពីកុំព្យូទ័រ (PC)
+                </button>
+              </div>
+
+              {moreFontTab === 'google' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <div style={{ display: 'flex', gap: '0.3rem' }}>
+                    <input
+                      type="text"
+                      value={customGoogleFontInput}
+                      onChange={(e) => setCustomGoogleFontInput(e.target.value)}
+                      placeholder="វាយឈ្មោះ Google Font (ឧ. Poppins, Klee One)..."
+                      style={{
+                        flex: 1,
+                        padding: '0.34rem 0.45rem',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.75rem',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const clean = sanitizeFontName(customGoogleFontInput);
+                        if (!clean) return;
+                        loadGoogleFontFamily(clean);
+                        const cssVal = formatFontFamilyCss(clean, 'sans-serif');
+                        setActiveFontFamily(cssVal);
+                        const r = getPreferredSavedRange();
+                        const whole = isWholeEditorSelected(editorRef.current, r);
+                        if (r && !r.collapsed) {
+                          handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
+                        } else {
+                          updateActivePage({ fontFamily: cssVal });
+                        }
+                        setCustomGoogleFontInput('');
+                        setOpenPopover(null);
+                      }}
+                      style={{
+                        padding: '0.34rem 0.55rem',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: '#4f46e5',
+                        color: '#ffffff',
+                        fontSize: '0.73rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      ផ្ទុក &amp; ប្រើ
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={moreFontSearch}
+                    onChange={(e) => setMoreFontSearch(e.target.value)}
+                    placeholder="ស្វែងរក Google Fonts..."
+                    style={{
+                      padding: '0.32rem 0.45rem',
+                      borderRadius: '6px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '0.74rem',
+                    }}
+                  />
+                  <div style={{ maxHeight: '210px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    {GOOGLE_FONT_CATALOG.filter((item) => {
+                      const q = moreFontSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return item.name.toLowerCase().includes(q) || item.label.toLowerCase().includes(q);
+                    }).map((gf) => (
+                      <button
+                        key={gf.name}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          loadGoogleFontFamily(gf.name);
+                          const cssVal = formatFontFamilyCss(gf.name, gf.fallback);
+                          setActiveFontFamily(cssVal);
+                          const r = getPreferredSavedRange();
+                          const whole = isWholeEditorSelected(editorRef.current, r);
+                          if (r && !r.collapsed) {
+                            handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
+                          } else {
+                            updateActivePage({ fontFamily: cssVal });
+                          }
+                          setOpenPopover(null);
+                        }}
+                        style={{
+                          textAlign: 'left',
+                          padding: '0.34rem 0.48rem',
+                          borderRadius: '6px',
+                          border: '1px solid #e2e8f0',
+                          background: '#f8fafc',
+                          color: '#0f172a',
+                          fontSize: '0.77rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {gf.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    disabled={localPcFontsLoading}
+                    onClick={async () => {
+                      setLocalPcFontsLoading(true);
+                      setLocalPcFontsError(null);
+                      const res = await loadLocalPcFonts(localPcFonts.length === 0);
+                      setLocalPcFontsLoading(false);
+                      if (res.fonts.length > 0) setLocalPcFonts(res.fonts);
+                      if (res.error) setLocalPcFontsError(res.error);
+                    }}
+                    style={{
+                      padding: '0.4rem 0.6rem',
+                      borderRadius: '6px',
+                      border: '1px solid #4f46e5',
+                      background: '#eef2ff',
+                      color: '#3730a3',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      cursor: localPcFontsLoading ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {localPcFontsLoading
+                      ? 'កំពុងអាន Font ក្នុង PC...'
+                      : localPcFonts.length > 0
+                        ? `ផ្ទុកឡើងវិញ (${localPcFonts.length} Fonts ក្នុង PC)`
+                        : '🖥️ ទាញ Font ទាំងអស់ពីកុំព្យូទ័រ (PC)'}
+                  </button>
+                  {localPcFontsError && (
+                    <div style={{ fontSize: '0.72rem', color: '#b45309', background: '#fef3c7', padding: '0.35rem 0.45rem', borderRadius: '6px' }}>
+                      {localPcFontsError}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: '0.3rem' }}>
+                    <input
+                      type="text"
+                      value={customFontInput}
+                      onChange={(e) => setCustomFontInput(e.target.value)}
+                      placeholder="វាយឈ្មោះ Font ក្នុង PC ផ្ទាល់..."
+                      style={{
+                        flex: 1,
+                        padding: '0.32rem 0.45rem',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.74rem',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const clean = sanitizeFontName(customFontInput);
+                        if (!clean) return;
+                        const cssVal = formatLocalFontFamilyCss(clean);
+                        setActiveFontFamily(cssVal);
+                        const r = getPreferredSavedRange();
+                        const whole = isWholeEditorSelected(editorRef.current, r);
+                        if (r && !r.collapsed) {
+                          handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
+                        } else {
+                          updateActivePage({ fontFamily: cssVal });
+                        }
+                        setOpenPopover(null);
+                      }}
+                      style={{
+                        padding: '0.32rem 0.55rem',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: '#4f46e5',
+                        color: '#ffffff',
+                        fontSize: '0.73rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ប្រើ
+                    </button>
+                  </div>
+                  {localPcFonts.length > 0 && (
+                    <>
+                      <input
+                        type="text"
+                        value={moreFontSearch}
+                        onChange={(e) => setMoreFontSearch(e.target.value)}
+                        placeholder={`ស្វែងរកក្នុង ${localPcFonts.length} Fonts...`}
+                        style={{
+                          padding: '0.32rem 0.45rem',
+                          borderRadius: '6px',
+                          border: '1px solid #cbd5e1',
+                          fontSize: '0.74rem',
+                        }}
+                      />
+                      <div style={{ maxHeight: '190px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                        {localPcFonts
+                          .filter((fam) => !moreFontSearch.trim() || fam.toLowerCase().includes(moreFontSearch.trim().toLowerCase()))
+                          .slice(0, 150)
+                          .map((fam) => (
+                            <button
+                              key={fam}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                const cssVal = formatLocalFontFamilyCss(fam);
+                                setActiveFontFamily(cssVal);
+                                const r = getPreferredSavedRange();
+                                const whole = isWholeEditorSelected(editorRef.current, r);
+                                if (r && !r.collapsed) {
+                                  handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
+                                } else {
+                                  updateActivePage({ fontFamily: cssVal });
+                                }
+                                setOpenPopover(null);
+                              }}
+                              style={{
+                                textAlign: 'left',
+                                padding: '0.34rem 0.48rem',
+                                borderRadius: '6px',
+                                border: '1px solid #e2e8f0',
+                                background: '#f8fafc',
+                                color: '#0f172a',
+                                fontFamily: `'${fam}', sans-serif`,
+                                fontSize: '0.8rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {fam}
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </ResponsivePopoverPanel>
+          </div>
+
+          {/* Per-Language Font & Size (Khmer / English / Chinese) */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                setOpenPopover(openPopover === 'langTypography' ? null : 'langTypography')
+              }
+              style={
+                openPopover === 'langTypography' || hasActiveLangTypography(activePage.langTypography)
+                  ? btnActive
+                  : btnBase
+              }
+              title="កំណត់ពុម្ពអក្សរ និងទំហំអក្សរដោយឡែកសម្រាប់ភាសាខ្មែរ អង់គ្លេស និងចិន"
+            >
+              <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>🌐 តាមភាសា</span>
+            </button>
+            <ResponsivePopoverPanel
+              open={openPopover === 'langTypography'}
+              isMobile={isCompactViewport}
+              onClose={() => setOpenPopover(null)}
+              desktopStyle={{ width: '375px' }}
+            >
+              <MultiLangTypographyPanel
+                unit="pt"
+                value={normalizeMultiLangTypography(activePage.langTypography, 'pt')}
+                onChange={(nextCfg) => {
+                  const normalized: MultiLangTypographyConfig = { ...nextCfg };
+                  loadLangTypographyFonts(normalized);
+                  if (editorRef.current) {
+                    if (hasActiveLangTypography(normalized)) {
+                      tagLangSpansInRoot(editorRef.current, normalized);
+                      commitEditorHtml(true, { langTypography: normalized });
+                    } else {
+                      stripLangSpansFromRoot(editorRef.current);
+                      commitEditorHtml(true, { langTypography: normalized });
+                    }
+                  } else {
+                    updateActivePage({ langTypography: normalized });
+                  }
+                }}
+                onApply={(cfg) => {
+                  const nextCfg: MultiLangTypographyConfig = { ...cfg, enabled: true };
+                  loadLangTypographyFonts(nextCfg);
+                  if (editorRef.current) {
+                    tagLangSpansInRoot(editorRef.current, nextCfg);
+                    commitEditorHtml(true, { langTypography: nextCfg });
+                  } else {
+                    updateActivePage({ langTypography: nextCfg });
+                  }
+                  setOpenPopover(null);
+                }}
+                applyLabel="អនុវត្តលើទំព័រនេះ"
+                onApplyAll={(cfg) => {
+                  const nextCfg: MultiLangTypographyConfig = { ...cfg, enabled: true };
+                  loadLangTypographyFonts(nextCfg);
+                  const nextPages = pages.map((pg) => ({
+                    ...pg,
+                    langTypography: nextCfg,
+                    html: applyLangSpansToHtml(pg.html || '', nextCfg),
+                    updatedAt: Date.now(),
+                  }));
+                  onChange(nextPages);
+                  if (editorRef.current) {
+                    tagLangSpansInRoot(editorRef.current, nextCfg);
+                  }
+                  setOpenPopover(null);
+                }}
+                applyAllLabel="អនុវត្តគ្រប់ទំព័រ"
+              />
+            </ResponsivePopoverPanel>
+          </div>
 
           {/* Font Size Stepper + Dropdown */}
           <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
@@ -5675,6 +6102,63 @@ export default function PrintDocEditor({
                 >
                   អនុវត្តគម្លាតអក្សរ {activeLetterSpacingPx}px លើទំព័រទាំងមូល
                 </button>
+
+                {/* Word Spacing */}
+                <div style={{ marginTop: '0.6rem', paddingTop: '0.55rem', borderTop: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
+                    គម្លាតពាក្យ (Word Spacing)
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.26rem', marginBottom: '0.45rem' }}>
+                    {[0, 2, 4, 6, 10, 14, 20].map((wsp) => (
+                      <button
+                        key={wsp}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setActiveWordSpacingPx(wsp);
+                          const r = getPreferredSavedRange();
+                          if (r && !r.collapsed) {
+                            handleApplyInlineStyle({ wordSpacing: wsp === 0 ? 'normal' : `${wsp}px` }, false);
+                          } else {
+                            handleApplyBlockStyle({ wordSpacing: wsp === 0 ? 'normal' : `${wsp}px` }, false);
+                          }
+                        }}
+                        style={{
+                          padding: '0.22rem 0.42rem',
+                          borderRadius: '5px',
+                          border: activeWordSpacingPx === wsp ? '1px solid #4f46e5' : '1px solid #cbd5e1',
+                          background: activeWordSpacingPx === wsp ? '#eef2ff' : '#ffffff',
+                          fontSize: '0.73rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {wsp}px
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <input
+                      type="range"
+                      min={-2}
+                      max={24}
+                      step={0.5}
+                      value={activeWordSpacingPx}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setActiveWordSpacingPx(val);
+                        const r = getPreferredSavedRange();
+                        if (r && !r.collapsed) {
+                          handleApplyInlineStyle({ wordSpacing: val === 0 ? 'normal' : `${val}px` }, false);
+                        } else {
+                          handleApplyBlockStyle({ wordSpacing: val === 0 ? 'normal' : `${val}px` }, false);
+                        }
+                      }}
+                      style={{ flex: 1 }}
+                    />
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, minWidth: '40px' }}>{activeWordSpacingPx}px</span>
+                  </div>
+                </div>
             </ResponsivePopoverPanel>
           </div>
 
@@ -8894,6 +9378,9 @@ export default function PrintDocEditor({
                     {isCurrent ? (
                       <div
                         className="bsis-print-doc-sheet"
+                        data-bsis-lang-active={
+                          hasActiveLangTypography(activePage.langTypography) ? 'true' : undefined
+                        }
                         style={{
                           position: 'relative',
                           width: `${dims.widthCm}cm`,
@@ -8919,6 +9406,10 @@ export default function PrintDocEditor({
                           ...(activePage.paragraphSpacingPt !== undefined
                             ? ({ '--bsis-para-gap': `${activePage.paragraphSpacingPt}pt` } as React.CSSProperties)
                             : {}),
+                          ...(buildLangTypographyCssVars(
+                            activePage.langTypography,
+                            activePage.fontSizePt || 11
+                          ) as React.CSSProperties),
                         }}
                       >
                         <PrintPageWatermarkLayer

@@ -11,18 +11,64 @@ import {
 } from '@/components/print-doc/printDocTypes';
 import PrintDocEditor from '@/components/print-doc/PrintDocEditor';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import WordStyleTypographyBar, { WordStyleActiveTypography } from '@/components/WordStyleTypographyBar';
+import { ensureGoogleFontsInHtmlLoaded } from '@/utils/editorFonts';
+import {
+  MultiLangTypographyConfig,
+  loadLangTypographyFonts,
+  splitTextByScriptRuns,
+} from '@/utils/langTypography';
+import { QUILL_FONT_MAP } from '@/utils/postRichTextExtractor';
 
-// Register fonts and sizes globally if window exists
+// Register fonts, sizes, and typography spacing attributors globally if window exists
 if (typeof window !== 'undefined') {
   const Quill = require('react-quill-new').Quill;
-  
+  const Parchment = Quill.import('parchment');
+  const { StyleAttributor, Scope } = Parchment || {};
+
   const Font = Quill.import('formats/font');
-  Font.whitelist = ['sans-serif', 'battambang', 'kantumruy-pro', 'moul', 'suwannaphum', 'hanuman', 'chenla', 'fasthand', 'inter', 'roboto'];
+  Font.whitelist = [
+    'sans-serif',
+    'lxgw-wenkai',
+    'toneoz-pinyin-wenkai',
+    'battambang',
+    'kantumruy-pro',
+    'moul',
+    'suwannaphum',
+    'hanuman',
+    'chenla',
+    'fasthand',
+    'inter',
+    'roboto',
+  ];
   Quill.register(Font, true);
 
   const Size = Quill.import('attributors/style/size');
   Size.whitelist = ['12px', '14px', '16px', '18px', '20px', '24px', '30px', '36px'];
   Quill.register(Size, true);
+
+  if (StyleAttributor && Scope) {
+    const CustomFontStyle = new StyleAttributor('customFont', 'font-family', {
+      scope: Scope.INLINE,
+    });
+    const CustomSizeStyle = new StyleAttributor('customSize', 'font-size', {
+      scope: Scope.INLINE,
+    });
+    const LetterSpacingStyle = new StyleAttributor('letterSpacing', 'letter-spacing', {
+      scope: Scope.INLINE,
+    });
+    const WordSpacingStyle = new StyleAttributor('wordSpacing', 'word-spacing', {
+      scope: Scope.INLINE,
+    });
+    const LineHeightStyle = new StyleAttributor('lineHeight', 'line-height', {
+      scope: Scope.BLOCK,
+    });
+    Quill.register(CustomFontStyle, true);
+    Quill.register(CustomSizeStyle, true);
+    Quill.register(LetterSpacingStyle, true);
+    Quill.register(WordSpacingStyle, true);
+    Quill.register(LineHeightStyle, true);
+  }
 }
 
 export type AdvancedEditorTab = 'print' | 'html' | 'word';
@@ -80,11 +126,23 @@ export default function AdvancedEditor({
   const [internalTab, setInternalTab] = useState<AdvancedEditorTab>(editorMode);
   const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
   const [previewDocId, setPreviewDocId] = useState<string | undefined>(undefined);
+  const [activeTypography, setActiveTypography] = useState<WordStyleActiveTypography>({
+    fontFamily: '',
+    letterSpacing: '',
+    wordSpacing: '',
+    lineHeight: '',
+  });
   const quillRef = useRef<any>(null);
   const quillWrapRef = useRef<HTMLDivElement | null>(null);
   const lastQuillSelectionRef = useRef<{ index: number; length: number } | null>(null);
 
   const currentTab: AdvancedEditorTab = activeTab ?? internalTab;
+
+  // Automatically load any Google Fonts & WenKai webfonts referenced inside the post HTML
+  useEffect(() => {
+    if (!mounted || !content) return;
+    ensureGoogleFontsInHtmlLoaded(content);
+  }, [mounted, content]);
 
   // Keep internal tab synchronized when uncontrolled and editorMode changes
   useEffect(() => {
@@ -104,9 +162,36 @@ export default function AdvancedEditor({
       const toolbar = wrap.querySelector('.ql-toolbar') as HTMLElement | null;
       const qlEditor = wrap.querySelector('.ql-editor') as HTMLElement | null;
 
+      const syncTypographyFromRange = (range: { index: number; length: number } | null) => {
+        if (!range) return;
+        try {
+          const fmt = editor.getFormat(range.index, range.length || 0) || {};
+          const rawCustomFont = Array.isArray(fmt.customFont) ? fmt.customFont[0] : fmt.customFont;
+          const rawLegacyFont = Array.isArray(fmt.font) ? fmt.font[0] : fmt.font;
+          const resolvedFont =
+            (typeof rawCustomFont === 'string' && rawCustomFont) ||
+            (typeof rawLegacyFont === 'string' && QUILL_FONT_MAP[rawLegacyFont]) ||
+            '';
+          const ls = Array.isArray(fmt.letterSpacing) ? fmt.letterSpacing[0] : fmt.letterSpacing;
+          const ws = Array.isArray(fmt.wordSpacing) ? fmt.wordSpacing[0] : fmt.wordSpacing;
+          const lh = Array.isArray(fmt.lineHeight) ? fmt.lineHeight[0] : fmt.lineHeight;
+          setActiveTypography({
+            fontFamily: typeof resolvedFont === 'string' ? resolvedFont : '',
+            letterSpacing: typeof ls === 'string' ? ls : '',
+            wordSpacing: typeof ws === 'string' ? ws : '',
+            lineHeight: typeof lh === 'string' ? lh : '',
+          });
+        } catch {
+          // ignore transient selection errors
+        }
+      };
+
       const onSelectionChange = (range: { index: number; length: number } | null) => {
         if (range && range.length > 0) {
           lastQuillSelectionRef.current = { index: range.index, length: range.length };
+        }
+        if (range) {
+          syncTypographyFromRange(range);
         }
       };
       const onTextChange = (delta: any, _old: any, source: string) => {
@@ -182,7 +267,7 @@ export default function AdvancedEditor({
   const modules = useMemo(
     () => ({
       toolbar: [
-        [{ 'font': ['sans-serif', 'battambang', 'kantumruy-pro', 'moul', 'suwannaphum', 'hanuman', 'chenla', 'fasthand', 'inter', 'roboto'] }],
+        [{ 'font': ['sans-serif', 'lxgw-wenkai', 'toneoz-pinyin-wenkai', 'battambang', 'kantumruy-pro', 'moul', 'suwannaphum', 'hanuman', 'chenla', 'fasthand', 'inter', 'roboto'] }],
         [{ 'size': ['12px', '14px', '16px', '18px', '20px', '24px', '30px', '36px'] }],
         [{ 'header': [1, 2, 3, 4, 5, 6, false] }],
         ['bold', 'italic', 'underline', 'strike'],
@@ -196,6 +281,128 @@ export default function AdvancedEditor({
     }),
     []
   );
+
+  const applyWordFormat = (
+    formatName: 'customFont' | 'letterSpacing' | 'wordSpacing' | 'lineHeight',
+    value: string | false,
+    opts?: { applyAll?: boolean; isBlock?: boolean; clearLegacyFont?: boolean }
+  ) => {
+    const editor = quillRef.current?.getEditor?.();
+    if (!editor) return;
+
+    const totalLen = Math.max(0, editor.getLength() - 1);
+
+    if (opts?.applyAll) {
+      if (opts.isBlock) {
+        editor.formatLine(0, editor.getLength(), formatName, value, 'user');
+      } else {
+        if (opts.clearLegacyFont) {
+          editor.formatText(0, totalLen, 'font', false, 'user');
+        }
+        if (totalLen > 0) {
+          editor.formatText(0, totalLen, formatName, value, 'user');
+        }
+        editor.format(formatName, value, 'user');
+      }
+    } else {
+      const liveSel = editor.getSelection();
+      const savedSel = lastQuillSelectionRef.current;
+      let targetRange: { index: number; length: number } | null = null;
+      if (liveSel && liveSel.length > 0) {
+        targetRange = liveSel;
+      } else if (savedSel && savedSel.length > 0) {
+        const safeIndex = Math.min(savedSel.index, totalLen);
+        const safeLen = Math.min(savedSel.length, Math.max(0, totalLen - safeIndex));
+        if (safeLen > 0) {
+          targetRange = { index: safeIndex, length: safeLen };
+        }
+      } else if (liveSel) {
+        targetRange = liveSel;
+      }
+
+      if (targetRange && targetRange.length > 0) {
+        if (opts?.isBlock) {
+          editor.formatLine(targetRange.index, targetRange.length, formatName, value, 'user');
+        } else {
+          if (opts?.clearLegacyFont) {
+            editor.formatText(targetRange.index, targetRange.length, 'font', false, 'user');
+          }
+          editor.formatText(targetRange.index, targetRange.length, formatName, value, 'user');
+        }
+        lastQuillSelectionRef.current = { index: targetRange.index, length: targetRange.length };
+        try {
+          editor.setSelection(targetRange.index, targetRange.length, 'silent');
+        } catch {
+          // ignore
+        }
+      } else if (opts?.isBlock) {
+        const caretIdx = targetRange ? targetRange.index : 0;
+        editor.formatLine(caretIdx, 1, formatName, value, 'user');
+      } else {
+        if (opts?.clearLegacyFont) {
+          editor.format('font', false, 'user');
+        }
+        editor.format(formatName, value, 'user');
+      }
+    }
+
+    setActiveTypography((prev) => ({
+      ...prev,
+      fontFamily: formatName === 'customFont' ? (value || '') : prev.fontFamily,
+      letterSpacing: formatName === 'letterSpacing' ? (value || '') : prev.letterSpacing,
+      wordSpacing: formatName === 'wordSpacing' ? (value || '') : prev.wordSpacing,
+      lineHeight: formatName === 'lineHeight' ? (value || '') : prev.lineHeight,
+    }));
+  };
+
+  const applyWordLangTypography = (
+    cfg: MultiLangTypographyConfig,
+    applyAll = false
+  ) => {
+    const editor = quillRef.current?.getEditor?.();
+    if (!editor) return;
+    loadLangTypographyFonts(cfg);
+
+    const totalLen = Math.max(0, editor.getLength() - 1);
+    if (totalLen <= 0) return;
+
+    let startIdx = 0;
+    let sliceLen = totalLen;
+
+    if (!applyAll) {
+      const liveSel = editor.getSelection();
+      const savedSel = lastQuillSelectionRef.current;
+      if (liveSel && liveSel.length > 0) {
+        startIdx = liveSel.index;
+        sliceLen = liveSel.length;
+      } else if (savedSel && savedSel.length > 0) {
+        startIdx = Math.min(savedSel.index, totalLen);
+        sliceLen = Math.min(savedSel.length, Math.max(0, totalLen - startIdx));
+      }
+    }
+
+    if (sliceLen <= 0) return;
+    const textSlice: string = editor.getText(startIdx, sliceLen);
+    const runs = splitTextByScriptRuns(textSlice);
+
+    for (const run of runs) {
+      if (!run.lang) continue;
+      const spec = cfg[run.lang];
+      if (!spec) continue;
+      const runStart = startIdx + run.start;
+      const runLen = run.length;
+      if (runLen <= 0) continue;
+
+      if (spec.fontFamily?.trim()) {
+        editor.formatText(runStart, runLen, 'font', false, 'user');
+        editor.formatText(runStart, runLen, 'customFont', spec.fontFamily.trim(), 'user');
+      }
+      if (spec.fontSize !== null && Number.isFinite(spec.fontSize)) {
+        editor.formatText(runStart, runLen, 'size', false, 'user');
+        editor.formatText(runStart, runLen, 'customSize', `${spec.fontSize}px`, 'user');
+      }
+    }
+  };
 
   const handleInsertCode = () => {
     if (!codeToEmbed.trim()) return;
@@ -422,6 +629,38 @@ export default function AdvancedEditor({
                 paddingBottom: '48px',
               }}
             >
+              <WordStyleTypographyBar
+                activeTypography={activeTypography}
+                onApplyFont={(fontCss, applyAll) =>
+                  applyWordFormat('customFont', fontCss, {
+                    applyAll,
+                    clearLegacyFont: true,
+                  })
+                }
+                onResetFont={(applyAll) =>
+                  applyWordFormat('customFont', false, {
+                    applyAll,
+                    clearLegacyFont: true,
+                  })
+                }
+                onApplyLetterSpacing={(val, applyAll) =>
+                  applyWordFormat('letterSpacing', val, { applyAll })
+                }
+                onApplyWordSpacing={(val, applyAll) =>
+                  applyWordFormat('wordSpacing', val, { applyAll })
+                }
+                onApplyLineHeight={(val, applyAll) =>
+                  applyWordFormat('lineHeight', val, { applyAll, isBlock: true })
+                }
+                onResetAllSpacing={(applyAll) => {
+                  applyWordFormat('letterSpacing', false, { applyAll });
+                  applyWordFormat('wordSpacing', false, { applyAll });
+                  applyWordFormat('lineHeight', false, { applyAll, isBlock: true });
+                }}
+                onApplyLangTypography={(cfg, applyAll) =>
+                  applyWordLangTypography(cfg, applyAll)
+                }
+              />
               <ReactQuill 
                 ref={quillRef}
                 theme="snow" 

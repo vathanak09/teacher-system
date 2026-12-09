@@ -7,9 +7,17 @@ import {
   copyFormattedHtmlToClipboard,
   extractFormattedTextForPrint,
 } from '@/utils/postRichTextExtractor';
+import {
+  MultiLangTypographyConfig,
+  buildLangTypographyCssVars,
+  hasActiveLangTypography,
+  stripLangSpansFromRoot,
+  tagLangSpansInRoot,
+} from '@/utils/langTypography';
 
 export interface PostViewAsTextPanelProps {
   initialHtml: string;
+  langTypography?: MultiLangTypographyConfig;
   canSendToPrintPage?: boolean;
   onSendToPrintPage?: (currentHtml: string) => void;
   onClose: () => void;
@@ -17,6 +25,7 @@ export interface PostViewAsTextPanelProps {
 
 export default function PostViewAsTextPanel({
   initialHtml,
+  langTypography,
   canSendToPrintPage = false,
   onSendToPrintPage,
   onClose,
@@ -28,8 +37,20 @@ export default function PostViewAsTextPanel({
   useEffect(() => {
     if (editorRef.current) {
       editorRef.current.innerHTML = initialHtml || '<p><br /></p>';
+      if (hasActiveLangTypography(langTypography)) {
+        tagLangSpansInRoot(editorRef.current, langTypography);
+      }
     }
   }, [initialHtml]);
+
+  useEffect(() => {
+    if (!editorRef.current) return;
+    if (hasActiveLangTypography(langTypography)) {
+      tagLangSpansInRoot(editorRef.current, langTypography);
+    } else {
+      stripLangSpansFromRoot(editorRef.current);
+    }
+  }, [langTypography]);
 
   const getCurrentHtml = (): string => {
     const raw = editorRef.current?.innerHTML || initialHtml || '';
@@ -246,6 +267,7 @@ export default function PostViewAsTextPanel({
           ref={editorRef}
           contentEditable
           suppressContentEditableWarning
+          data-bsis-lang-active={hasActiveLangTypography(langTypography) ? 'true' : undefined}
           className="bsis-print-doc-sheet bsis-print-doc-content post-text-panel-sheet"
           style={{
             maxWidth: '860px',
@@ -256,6 +278,7 @@ export default function PostViewAsTextPanel({
             outline: 'none',
             WebkitUserSelect: 'text',
             userSelect: 'text',
+            ...(buildLangTypographyCssVars(langTypography, 16) as React.CSSProperties),
           }}
         />
       </div>

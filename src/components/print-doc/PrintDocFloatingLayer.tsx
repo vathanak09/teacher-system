@@ -436,6 +436,11 @@ export function FloatingElementInspectorBar({
             }}
             style={{ height: '24px', maxWidth: '175px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
           >
+            <optgroup label="ពុម្ពអក្សរចិន & Pinyin (Webfonts)">
+              {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'chinese_web').map((f) => (
+                <option key={f.value} value={f.value}>{f.label}</option>
+              ))}
+            </optgroup>
             <optgroup label="ពុម្ពអក្សរខ្មែរ (Google Fonts)">
               {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_web').map((f) => (
                 <option key={f.value} value={f.value}>{f.label}</option>

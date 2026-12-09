@@ -131,10 +131,22 @@ export const CERTIFICATE_DATA_FIELDS: CertificateDataFieldDef[] = [
 export interface RichFontChoice {
   label: string;
   value: string;
-  group: 'khmer_web' | 'khmer_pc' | 'english_web' | 'english_pc';
+  group: 'khmer_web' | 'khmer_pc' | 'english_web' | 'english_pc' | 'chinese_web';
 }
 
 export const BUILTIN_RICH_FONT_CHOICES: RichFontChoice[] = [
+  // Chinese / Pinyin Webfonts
+  {
+    label: 'LXGW WenKai (霞鹜文楷)',
+    value: "'LXGW WenKai Screen', 'LXGW WenKai', 'LXGW WenKai TC', sans-serif",
+    group: 'chinese_web',
+  },
+  {
+    label: 'ToneOZ Pinyin WenKai (拼音文楷)',
+    value: "'ToneOZ-Pinyin-WenKai-Regular', 'ToneOZ-Pinyin-WenKai', 'LXGW WenKai Screen', sans-serif",
+    group: 'chinese_web',
+  },
+
   // All 27 Khmer Google Fonts
   { label: 'Kantumruy Pro (កន្ទ្រុមរុយ Pro)', value: "'Kantumruy Pro', sans-serif", group: 'khmer_web' },
   { label: 'Battambang (បាត់ដំបង)', value: "'Battambang', 'Khmer OS Battambang', serif", group: 'khmer_web' },

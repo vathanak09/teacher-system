@@ -16,6 +16,23 @@ import {
   toggleOutlineCollapseId,
 } from '@/utils/outlineTree';
 import OutlineTreeList from './OutlineTreeList';
+import MultiLangTypographyPanel from '@/components/MultiLangTypographyPopover';
+import {
+  MultiLangTypographyConfig,
+  ScriptLangKey,
+  createDefaultLangTypography,
+  hasActiveLangTypography,
+  loadLangTypographyFonts,
+  loadSavedViewerLangTypography,
+  saveViewerLangTypography,
+  stripLangSpansFromRoot,
+  tagLangSpansInRoot,
+} from '@/utils/langTypography';
+import {
+  extractPrimaryFontName,
+  getGoogleFontStylesheetUrl,
+  isPreloadedOrSystemFont,
+} from '@/utils/editorFonts';
 
 export interface PostGoogleDocViewerProps {
   googleDocs: PostGoogleDocAttachment[];
@@ -51,6 +68,8 @@ const ALL_HEADING_LEVELS = [0, 1, 2, 3, 4, 5, 6];
 const DEFAULT_OUTLINE_LEVELS = ALL_HEADING_LEVELS;
 
 const PREVIEW_FONT_OPTIONS: { value: string; label: string }[] = [
+  { value: 'LXGW WenKai Screen', label: 'LXGW WenKai (霞鹜文楷)' },
+  { value: 'ToneOZ-Pinyin-WenKai-Regular', label: 'ToneOZ Pinyin WenKai (拼音文楷)' },
   { value: 'Kantumruy Pro', label: 'Kantumruy Pro' },
   { value: 'Battambang', label: 'Battambang' },
   { value: 'Hanuman', label: 'Hanuman' },
@@ -267,7 +286,9 @@ function buildReaderSrcDoc(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@300;400;700;900&family=Hanuman:wght@300;400;700;900&family=Suwannaphum:wght@300;400;700;900&family=Noto+Sans+Khmer:wght@300;400;500;600;700&family=Siemreap&family=Khmer&family=Moul&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@100;300;400;700;900&family=Hanuman:wght@100;300;400;700;900&family=Suwannaphum:wght@100;300;400;700;900&family=Noto+Sans+Khmer:wght@300;400;500;600;700&family=Siemreap&family=Khmer&family=Moul&display=swap');
+    @import url('https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.1.0/style.css');
+    @import url('https://cdn.jsdelivr.net/npm/@chinese-fonts/toneoz-pinyin-wenkai/dist/ToneOZ-Pinyin-WenKai-Regular/result.css');
   </style>
   <style>
     ${styles || ''}
@@ -375,6 +396,12 @@ export default function PostGoogleDocViewer({
   const [previewSpaceAfterPt, setPreviewSpaceAfterPt] = useState<number>(
     DEFAULT_PREVIEW_SPACE_AFTER_PT
   );
+  const [langTypography, setLangTypography] = useState<MultiLangTypographyConfig>(() =>
+    createDefaultLangTypography('pt')
+  );
+  const [showLangPopover, setShowLangPopover] = useState(false);
+  const langPopoverRef = useRef<HTMLDivElement | null>(null);
+  const langTypographyRef = useRef<MultiLangTypographyConfig>(langTypography);
 
   // Outline sidebar & Heading-level checkbox dropdown state (Default: H1 only)
   const [showOutline, setShowOutline] = useState(false);
@@ -403,7 +430,19 @@ export default function PostGoogleDocViewer({
     previewLineHeightRef.current = previewLineHeight;
     previewSpaceBeforeRef.current = previewSpaceBeforePt;
     previewSpaceAfterRef.current = previewSpaceAfterPt;
-  }, [previewFont, previewFontSizePt, previewLineHeight, previewSpaceBeforePt, previewSpaceAfterPt]);
+    langTypographyRef.current = langTypography;
+  }, [previewFont, previewFontSizePt, previewLineHeight, previewSpaceBeforePt, previewSpaceAfterPt, langTypography]);
+
+  useEffect(() => {
+    if (!showLangPopover) return;
+    const onDown = (e: MouseEvent) => {
+      if (langPopoverRef.current && !langPopoverRef.current.contains(e.target as Node)) {
+        setShowLangPopover(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [showLangPopover]);
 
   // Restore saved Outline heading-level checkbox selection
   useEffect(() => {
@@ -567,6 +606,56 @@ export default function PostGoogleDocViewer({
           spaceBeforePt,
           spaceAfterPt
         );
+
+        const activeLang = langTypographyRef.current;
+        const langEnabled = hasActiveLangTypography(activeLang);
+        if (doc.body) {
+          if (langEnabled) {
+            tagLangSpansInRoot(doc.body, activeLang);
+          } else {
+            stripLangSpansFromRoot(doc.body);
+          }
+        }
+        let langStyleEl = doc.getElementById('bsis-preview-lang-typography') as HTMLStyleElement | null;
+        if (langEnabled) {
+          if (!langStyleEl) {
+            langStyleEl = doc.createElement('style');
+            langStyleEl.id = 'bsis-preview-lang-typography';
+            doc.head.appendChild(langStyleEl);
+          }
+          const basePt = Math.max(6, fontSizePt || 10);
+          const rules: string[] = [];
+          for (const k of ['km', 'en', 'zh'] as ScriptLangKey[]) {
+            const item = activeLang[k];
+            const decls: string[] = [];
+            if (item?.fontFamily?.trim()) {
+              const fam = item.fontFamily.replace(/[;{}<>]/g, '').trim();
+              decls.push(`font-family: ${fam} !important;`);
+              const primary = extractPrimaryFontName(fam);
+              if (primary && !isPreloadedOrSystemFont(primary)) {
+                const href = getGoogleFontStylesheetUrl(primary);
+                const linkId = `bsis-gdoc-gfont-${primary.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+                if (href && !doc.getElementById(linkId)) {
+                  const lk = doc.createElement('link');
+                  lk.id = linkId;
+                  lk.rel = 'stylesheet';
+                  lk.href = href;
+                  doc.head.appendChild(lk);
+                }
+              }
+            }
+            if (item?.fontSize !== null && Number.isFinite(item?.fontSize)) {
+              const ratio = Math.max(0.4, Math.min(4, Number(item.fontSize) / basePt));
+              decls.push(`font-size: calc(${ratio.toFixed(4)} * 1em) !important;`);
+            }
+            if (decls.length > 0) {
+              rules.push(`span[data-bsis-lang="${k}"] { ${decls.join(' ')} }`);
+            }
+          }
+          langStyleEl.textContent = rules.join('\n');
+        } else if (langStyleEl) {
+          langStyleEl.textContent = '';
+        }
       } catch {
         // ignore
       }
@@ -590,6 +679,7 @@ export default function PostGoogleDocViewer({
     previewLineHeight,
     previewSpaceBeforePt,
     previewSpaceAfterPt,
+    langTypography,
     viewMode,
     docData?.ok,
     applyTypographyToReader,
@@ -1033,6 +1123,61 @@ export default function PostGoogleDocViewer({
                   </option>
                 ))}
               </select>
+
+              <div ref={langPopoverRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowLangPopover((v) => !v)}
+                  title="កំណត់ពុម្ពអក្សរ និងទំហំអក្សរដោយឡែកសម្រាប់ភាសាខ្មែរ អង់គ្លេស និងចិន"
+                  style={{
+                    padding: '0.3rem 0.52rem',
+                    borderRadius: '7px',
+                    border:
+                      showLangPopover || hasActiveLangTypography(langTypography)
+                        ? '1px solid #4f46e5'
+                        : '1px solid rgba(148, 163, 184, 0.45)',
+                    background:
+                      showLangPopover || hasActiveLangTypography(langTypography)
+                        ? '#4f46e5'
+                        : 'var(--modal-bg, #ffffff)',
+                    color:
+                      showLangPopover || hasActiveLangTypography(langTypography)
+                        ? '#ffffff'
+                        : 'var(--text-primary)',
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  🌐 តាមភាសា
+                </button>
+                {showLangPopover && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      left: 0,
+                      zIndex: 10050,
+                      width: 'min(370px, calc(100vw - 1.5rem))',
+                      background: 'var(--modal-bg, var(--main-bg, #ffffff))',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: '12px',
+                      boxShadow: '0 14px 36px rgba(15, 23, 42, 0.28)',
+                      padding: '0.75rem',
+                    }}
+                  >
+                    <MultiLangTypographyPanel
+                      unit="pt"
+                      value={langTypography}
+                      onChange={(next) => {
+                        setLangTypography(next);
+                        loadLangTypographyFonts(next);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
 
               <div
                 style={{

@@ -1,6 +1,6 @@
 "use client";
 
-const QUILL_FONT_MAP: Record<string, string> = {
+export const QUILL_FONT_MAP: Record<string, string> = {
   'sans-serif': "'Kantumruy Pro', 'Inter', sans-serif",
   battambang: "'Battambang', sans-serif",
   'kantumruy-pro': "'Kantumruy Pro', sans-serif",
@@ -11,6 +11,8 @@ const QUILL_FONT_MAP: Record<string, string> = {
   fasthand: "'Fasthand', cursive",
   inter: "'Inter', sans-serif",
   roboto: "'Roboto', sans-serif",
+  'lxgw-wenkai': "'LXGW WenKai Screen', 'LXGW WenKai', 'LXGW WenKai TC', sans-serif",
+  'toneoz-pinyin-wenkai': "'ToneOZ-Pinyin-WenKai-Regular', 'ToneOZ-Pinyin-WenKai', 'LXGW WenKai Screen', sans-serif",
 };
 
 const SKIP_TAGS = new Set([

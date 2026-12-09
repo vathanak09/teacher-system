@@ -33,6 +33,25 @@ import { extractFormattedTextForPrint } from '@/utils/postRichTextExtractor';
 import { useBackClose } from '@/utils/useBackClose';
 import { adaptHtmlForDarkMode, buildPostIframeHtml } from '@/utils/darkModeHtmlAdapter';
 import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
+import {
+  LXGW_WENKAI_CSS_URL,
+  TONEOZ_PINYIN_WENKAI_CSS_URL,
+  ensureGoogleFontsInHtmlLoaded,
+  extractCustomGoogleFontsFromHtml,
+  getGoogleFontStylesheetUrl,
+} from '@/utils/editorFonts';
+import {
+  MultiLangTypographyConfig,
+  applyLangSpansToHtml,
+  buildIframeLangTypographyInjection,
+  buildLangTypographyCssVars,
+  createDefaultLangTypography,
+  hasActiveLangTypography,
+  loadLangTypographyFonts,
+  loadSavedViewerLangTypography,
+  saveViewerLangTypography,
+} from '@/utils/langTypography';
+import MultiLangTypographyPanel from '@/components/MultiLangTypographyPopover';
 
 function renderContentWithEmbeds(html: string, embeddedCodes?: string[]) {
   if (!html) return '';
@@ -45,8 +64,16 @@ function renderContentWithEmbeds(html: string, embeddedCodes?: string[]) {
   return result;
 }
 
-function getHtmlContent(content: string, isDark = false) {
-  const fontInject = `<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@100;300;400;700;900&family=Suwannaphum:wght@100;300;400;700;900&family=Hanuman:wght@100;300;400;700;900&display=swap');</style>`;
+function getHtmlContent(
+  content: string,
+  isDark = false,
+  langTypography?: MultiLangTypographyConfig | null
+) {
+  const extraGoogleLinks = extractCustomGoogleFontsFromHtml(content)
+    .map((fam) => `<link rel="stylesheet" href="${getGoogleFontStylesheetUrl(fam)}" />`)
+    .join('');
+  const langInject = buildIframeLangTypographyInjection(langTypography, 16);
+  const fontInject = `<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&family=Battambang:wght@100;300;400;700;900&family=Suwannaphum:wght@100;300;400;700;900&family=Hanuman:wght@100;300;400;700;900&display=swap');</style><link rel="stylesheet" href="${LXGW_WENKAI_CSS_URL}" /><link rel="stylesheet" href="${TONEOZ_PINYIN_WENKAI_CSS_URL}" />${extraGoogleLinks}${langInject}`;
   const defaultBodyCss = `<style>body { font-family: 'Kantumruy Pro', 'Battambang', 'Inter', sans-serif; margin: 0; padding: 0.5rem; }</style>`;
 
   let fullHtml: string;
@@ -79,6 +106,11 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
   useBackClose(isPrintModalOpen, () => setIsPrintModalOpen(false), 'view:print-modal');
   const [viewAsTextMode, setViewAsTextMode] = useState(false);
   const [viewAsTextHtml, setViewAsTextHtml] = useState('');
+  const [langTypography, setLangTypography] = useState<MultiLangTypographyConfig>(() =>
+    createDefaultLangTypography('px')
+  );
+  const [showLangTypoMenu, setShowLangTypoMenu] = useState(false);
+  const langTypoMenuRef = useRef<HTMLDivElement | null>(null);
   const htmlIframeRef = useRef<HTMLIFrameElement | null>(null);
   const wordContentRef = useRef<HTMLDivElement | null>(null);
   const contentAreaRef = useRef<HTMLDivElement | null>(null);
@@ -111,8 +143,22 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
       setUserId(localStorage.getItem('userId'));
       setUserRole(localStorage.getItem('userRole') || '');
       setUserName(localStorage.getItem('userName') || '');
+      const savedLang = loadSavedViewerLangTypography();
+      setLangTypography(savedLang);
+      loadLangTypographyFonts(savedLang);
     }
   }, []);
+
+  useEffect(() => {
+    if (!showLangTypoMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (langTypoMenuRef.current && !langTypoMenuRef.current.contains(e.target as Node)) {
+        setShowLangTypoMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [showLangTypoMenu]);
 
   useEffect(() => {
     // 1. Fetch tags from settings
@@ -151,6 +197,14 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
 
         if (foundPost) {
           setPost(foundPost);
+          ensureGoogleFontsInHtmlLoaded(foundPost.content || '');
+          if (Array.isArray(foundPost.printPages) && foundPost.printPages.length > 0) {
+            ensureGoogleFontsInHtmlLoaded(
+              foundPost.printPages
+                .map((p: any) => `${p?.fontFamily ? `font-family: ${p.fontFamily};` : ''} ${p?.html || ''}`)
+                .join(' ')
+            );
+          }
           // Increment views
           if (foundPost.collectionName === 'lessons') {
             lessonService.update(foundPost.id, { views: ((foundPost as any).views || 0) + 1 }).catch(console.error);
@@ -219,14 +273,17 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
 
   const iframeSrcDoc = useMemo(() => {
     if (!post?.content || postEditorMode !== 'html') return '';
-    return getHtmlContent(post.content, isDarkMode);
-  }, [post?.content, postEditorMode, isDarkMode]);
+    return getHtmlContent(post.content, isDarkMode, langTypography);
+  }, [post?.content, postEditorMode, isDarkMode, langTypography]);
 
   const wordRenderedHtml = useMemo(() => {
     if (!post?.content || postEditorMode === 'html') return '';
     const withEmbeds = renderContentWithEmbeds(post.content, post.embeddedCodes);
-    return isDarkMode ? adaptHtmlForDarkMode(withEmbeds) : withEmbeds;
-  }, [post?.content, post?.embeddedCodes, postEditorMode, isDarkMode]);
+    const adapted = isDarkMode ? adaptHtmlForDarkMode(withEmbeds) : withEmbeds;
+    return hasActiveLangTypography(langTypography)
+      ? applyLangSpansToHtml(adapted, langTypography)
+      : adapted;
+  }, [post?.content, post?.embeddedCodes, postEditorMode, isDarkMode, langTypography]);
 
   const wordInnerHtmlObj = useMemo(() => ({ __html: wordRenderedHtml }), [wordRenderedHtml]);
 
@@ -389,6 +446,65 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
                 <AppIcon name="file-text" size={14} />
                 <span>{viewAsTextMode ? 'ត្រឡប់ទម្រង់ដើម' : 'View as Text'}</span>
               </button>
+            )}
+            {hasPostBodyContent && (
+              <div ref={langTypoMenuRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowLangTypoMenu((v) => !v)}
+                  className="btn"
+                  style={{
+                    padding: '0.35rem 0.7rem',
+                    background:
+                      showLangTypoMenu || hasActiveLangTypography(langTypography)
+                        ? '#4f46e5'
+                        : 'rgba(79, 70, 229, 0.12)',
+                    color:
+                      showLangTypoMenu || hasActiveLangTypography(langTypography)
+                        ? '#ffffff'
+                        : isDarkMode
+                          ? '#a5b4fc'
+                          : '#4338ca',
+                    border: '1px solid rgba(79, 70, 229, 0.35)',
+                    borderRadius: '8px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.3rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                  title="កំណត់ពុម្ពអក្សរ និងទំហំអក្សរដោយឡែកសម្រាប់ភាសាខ្មែរ អង់គ្លេស និងចិន"
+                >
+                  <span>🌐 ពុម្ពតាមភាសា</span>
+                </button>
+                {showLangTypoMenu && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      zIndex: 10050,
+                      width: 'min(380px, calc(100vw - 1.5rem))',
+                      background: 'var(--main-bg)',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: '12px',
+                      boxShadow: '0 14px 36px rgba(15, 23, 42, 0.28)',
+                      padding: '0.75rem',
+                    }}
+                  >
+                    <MultiLangTypographyPanel
+                      unit="px"
+                      value={langTypography}
+                      onChange={(next) => {
+                        setLangTypography(next);
+                        saveViewerLangTypography(next);
+                        loadLangTypographyFonts(next);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             )}
             {hasSavedPrintPages(post) && (
               <button
@@ -562,6 +678,7 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           {viewAsTextMode ? (
             <PostViewAsTextPanel
               initialHtml={viewAsTextHtml}
+              langTypography={langTypography}
               canSendToPrintPage={Boolean(
                 userRole === 'admin' ||
                   (userName && post.author === userName) ||
@@ -622,8 +739,15 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
             <div 
               ref={wordContentRef}
               className="ql-editor rich-text-content" 
+              data-bsis-lang-active={hasActiveLangTypography(langTypography) ? 'true' : undefined}
               dangerouslySetInnerHTML={wordInnerHtmlObj} 
-              style={{ padding: desktopMode ? '2rem' : 0, lineHeight: 1.8, fontSize: '1.05rem', color: 'var(--text-primary)' }} 
+              style={{
+                padding: desktopMode ? '2rem' : 0,
+                lineHeight: 1.8,
+                fontSize: '1.05rem',
+                color: 'var(--text-primary)',
+                ...(buildLangTypographyCssVars(langTypography, 16.8) as React.CSSProperties),
+              }} 
             />
           )}
         </div>

@@ -6,6 +6,11 @@ import {
   BUILTIN_RICH_FONT_CHOICES,
   formatLocalFontFamilyCss,
 } from '@/components/scores/certificateRichText';
+import MultiLangTypographyPanel from '@/components/MultiLangTypographyPopover';
+import {
+  loadLangTypographyFonts,
+  normalizeMultiLangTypography,
+} from '@/utils/langTypography';
 import {
   PrintDocumentStyleConfig,
   SavedPrintDocumentPreset,
@@ -349,6 +354,7 @@ export default function PrintStyleSidebar({
     gap: '0.52rem',
   };
 
+  const chineseWebFonts = BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'chinese_web');
   const khmerWebFonts = BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_web');
   const khmerPcFonts = BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_pc');
   const engWebFonts = BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'english_web');
@@ -357,6 +363,13 @@ export default function PrintStyleSidebar({
   const renderFontOptions = () => (
     <>
       <option value="">លំនាំដើមរបស់គំរូ (Default)</option>
+      <optgroup label="ពុម្ពអក្សរចិន & Pinyin (Webfonts)">
+        {chineseWebFonts.map((f) => (
+          <option key={f.value} value={f.value}>
+            {f.label}
+          </option>
+        ))}
+      </optgroup>
       <optgroup label="ពុម្ពអក្សរខ្មែរ Web (Khmer Web)">
         {khmerWebFonts.map((f) => (
           <option key={f.value} value={f.value}>
@@ -879,6 +892,22 @@ export default function PrintStyleSidebar({
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Per-Language Font Family & Size (Khmer / English / Chinese) */}
+          <div data-sidebar-section="lang-typography" style={sectionCardStyle}>
+            <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#a5b4fc' }}>
+              🌐 ពុម្ព &amp; ទំហំតាមភាសា (ខ្មែរ / English / ចិន)
+            </div>
+            <MultiLangTypographyPanel
+              variant="sidebar-dark"
+              unit="pt"
+              value={normalizeMultiLangTypography(styleConfig.langTypography, 'pt')}
+              onChange={(nextLang) => {
+                loadLangTypographyFonts(nextLang);
+                patchStyle({ langTypography: nextLang });
+              }}
+            />
           </div>
 
           {/* Font Size & Weight */}

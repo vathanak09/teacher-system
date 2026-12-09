@@ -938,6 +938,13 @@ export default function CertificateRichTextPanel({
               })}
             </optgroup>
           )}
+          <optgroup label="ពុម្ពអក្សរចិន & Pinyin (Webfonts)" style={{ background: '#0f172a', color: '#fbcfe8' }}>
+            {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'chinese_web').map((f) => (
+              <option key={f.value} value={f.value} style={{ fontFamily: f.value, background: '#1e293b', color: '#f8fafc' }}>
+                {f.label}
+              </option>
+            ))}
+          </optgroup>
           <optgroup label="ពុម្ពអក្សរខ្មែរ (Khmer OS - កុំព្យូទ័រ)" style={{ background: '#0f172a', color: '#fde68a' }}>
             {BUILTIN_RICH_FONT_CHOICES.filter((f) => f.group === 'khmer_pc').map((f) => (
               <option key={f.value} value={f.value} style={{ fontFamily: f.value, background: '#1e293b', color: '#f8fafc' }}>

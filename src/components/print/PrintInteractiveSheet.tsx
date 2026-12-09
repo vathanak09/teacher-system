@@ -10,6 +10,11 @@ import {
   buildPrintScopeProps,
   buildTableCellOverridesCss,
 } from './printStylePresets';
+import {
+  hasActiveLangTypography,
+  loadLangTypographyFonts,
+  tagLeafLanguageAttrsInRoot,
+} from '@/utils/langTypography';
 
 /**
  * Renders the single modal-level <style> tag for:
@@ -301,12 +306,19 @@ export default function PrintInteractiveSheet({
     [styleConfig]
   );
 
-  // Stamp deterministic data-pt-* coordinates on every table/row/cell synchronously after render
+  // Stamp deterministic data-pt-* coordinates and React-safe leaf language attributes synchronously after render
   useLayoutEffect(() => {
     const root = containerRef.current;
     if (!root) return;
     tagTablesInContainer(root);
+    tagLeafLanguageAttrsInRoot(root, hasActiveLangTypography(styleConfig.langTypography));
   });
+
+  useEffect(() => {
+    if (hasActiveLangTypography(styleConfig.langTypography)) {
+      loadLangTypographyFonts(styleConfig.langTypography);
+    }
+  }, [styleConfig.langTypography]);
 
   // End drag cleanly if mouseup occurs anywhere in window
   useEffect(() => {

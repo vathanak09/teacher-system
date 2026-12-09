@@ -1678,6 +1678,34 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="roboto"]::before { content: 'Roboto'; font-family: 'Roboto', sans-serif; }
 .ql-font-roboto { font-family: 'Roboto', sans-serif; }
 
+.ql-snow .ql-picker.ql-font .ql-picker-label[data-value="lxgw-wenkai"]::before,
+.ql-snow .ql-picker.ql-font .ql-picker-item[data-value="lxgw-wenkai"]::before { content: 'LXGW WenKai'; font-family: 'LXGW WenKai Screen', 'LXGW WenKai', 'LXGW WenKai TC', sans-serif; }
+.ql-font-lxgw-wenkai { font-family: 'LXGW WenKai Screen', 'LXGW WenKai', 'LXGW WenKai TC', sans-serif; }
+
+.ql-snow .ql-picker.ql-font .ql-picker-label[data-value="toneoz-pinyin-wenkai"]::before,
+.ql-snow .ql-picker.ql-font .ql-picker-item[data-value="toneoz-pinyin-wenkai"]::before { content: 'ToneOZ Pinyin'; font-family: 'ToneOZ-Pinyin-WenKai-Regular', 'ToneOZ-Pinyin-WenKai', 'LXGW WenKai Screen', sans-serif; }
+.ql-font-toneoz-pinyin-wenkai { font-family: 'ToneOZ-Pinyin-WenKai-Regular', 'ToneOZ-Pinyin-WenKai', 'LXGW WenKai Screen', sans-serif; }
+
+/* Per-Language Typography Overrides (Khmer / English / Chinese) */
+[data-bsis-lang-active="true"] span[data-bsis-lang="km"],
+.print-ov-lang-typo span[data-bsis-lang="km"],
+.print-ov-lang-typo [data-bsis-leaf-lang="km"] {
+  font-family: var(--bsis-lang-km-font, inherit) !important;
+  font-size: calc(var(--bsis-lang-km-scale, 1) * 1em) !important;
+}
+[data-bsis-lang-active="true"] span[data-bsis-lang="en"],
+.print-ov-lang-typo span[data-bsis-lang="en"],
+.print-ov-lang-typo [data-bsis-leaf-lang="en"] {
+  font-family: var(--bsis-lang-en-font, inherit) !important;
+  font-size: calc(var(--bsis-lang-en-scale, 1) * 1em) !important;
+}
+[data-bsis-lang-active="true"] span[data-bsis-lang="zh"],
+.print-ov-lang-typo span[data-bsis-lang="zh"],
+.print-ov-lang-typo [data-bsis-leaf-lang="zh"] {
+  font-family: var(--bsis-lang-zh-font, inherit) !important;
+  font-size: calc(var(--bsis-lang-zh-scale, 1) * 1em) !important;
+}
+
 /* Custom Font Sizes */
 .ql-snow .ql-picker.ql-size .ql-picker-label[data-value="12px"]::before, .ql-snow .ql-picker.ql-size .ql-picker-item[data-value="12px"]::before { content: '12px'; }
 .ql-snow .ql-picker.ql-size .ql-picker-label[data-value="14px"]::before, .ql-snow .ql-picker.ql-size .ql-picker-item[data-value="14px"]::before { content: '14px'; }

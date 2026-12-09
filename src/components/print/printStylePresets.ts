@@ -2,6 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { settingsService } from '@/services/db';
+import {
+  MultiLangTypographyConfig,
+  buildLangTypographyCssVars,
+  hasActiveLangTypography,
+  normalizeMultiLangTypography,
+} from '@/utils/langTypography';
 
 export type PrintDocCategory =
   | 'attendance'
@@ -95,6 +101,8 @@ export interface PrintDocumentStyleConfig {
 
   /** Per-cell, per-row, and per-column style overrides on printable tables */
   cellOverrides: Record<string, TableCellStyleOverride>;
+  /** Optional per-language font family & size settings (Khmer / English / Chinese) */
+  langTypography?: MultiLangTypographyConfig;
 }
 
 export interface SavedPrintDocumentPreset {
@@ -276,6 +284,9 @@ export function normalizePrintStyleConfig(
       typeof src.tableStripeBg === 'string' ? src.tableStripeBg.trim() : '',
     tableCellAlign: align,
     cellOverrides: cleanOverrides,
+    ...(src.langTypography
+      ? { langTypography: normalizeMultiLangTypography(src.langTypography, 'pt') }
+      : {}),
   };
 }
 
@@ -303,7 +314,8 @@ export function hasCustomPrintStyle(cfg: PrintDocumentStyleConfig): boolean {
     Boolean(cfg.tableHeaderColor) ||
     Boolean(cfg.tableStripeBg) ||
     cfg.tableCellAlign !== 'default' ||
-    Object.keys(cfg.cellOverrides || {}).length > 0
+    Object.keys(cfg.cellOverrides || {}).length > 0 ||
+    hasActiveLangTypography(cfg.langTypography)
   );
 }
 
@@ -913,6 +925,10 @@ export function buildPrintScopeProps(cfg: PrintDocumentStyleConfig): {
   }
   if (cfg.grayscalePrint) {
     classes.push('print-ov-grayscale');
+  }
+  if (hasActiveLangTypography(cfg.langTypography)) {
+    classes.push('print-ov-lang-typo');
+    Object.assign(vars, buildLangTypographyCssVars(cfg.langTypography, cfg.bodyFontSizePt || 11));
   }
 
   // Table Overrides

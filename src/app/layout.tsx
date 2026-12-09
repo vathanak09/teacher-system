@@ -24,6 +24,16 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <head>
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.1.0/style.css"
+        />
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/@chinese-fonts/toneoz-pinyin-wenkai/dist/ToneOZ-Pinyin-WenKai-Regular/result.css"
+        />
+      </head>
       <body suppressHydrationWarning>
         <script
           dangerouslySetInnerHTML={{

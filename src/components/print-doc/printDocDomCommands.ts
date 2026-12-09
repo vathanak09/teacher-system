@@ -120,6 +120,7 @@ export type InlineStylePatch = Partial<
     | 'color'
     | 'backgroundColor'
     | 'letterSpacing'
+    | 'wordSpacing'
     | 'fontWeight'
     | 'fontStyle'
     | 'textDecoration'
@@ -582,7 +583,7 @@ function collectTargetBlocks(root: HTMLElement, range: Range): HTMLElement[] {
 export function applyBlockStyleToSelection(
   root: HTMLElement,
   fallbackRange: Range | null,
-  styles: Partial<Record<'lineHeight' | 'marginBottom' | 'marginTop' | 'letterSpacing' | 'textAlign' | 'paddingLeft', string>>
+  styles: Partial<Record<'lineHeight' | 'marginBottom' | 'marginTop' | 'letterSpacing' | 'wordSpacing' | 'textAlign' | 'paddingLeft', string>>
 ): Range | null {
   const resolved = getActiveRange(root, fallbackRange);
   if (!resolved) return null;

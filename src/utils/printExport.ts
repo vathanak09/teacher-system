@@ -1,4 +1,5 @@
 import { domToCanvas } from 'modern-screenshot';
+import { tagLangSpansInRoot } from '@/utils/langTypography';
 
 export type ExportQualityScale = 2 | 3 | 4 | 5;
 
@@ -516,6 +517,15 @@ async function buildVectorPdfHtmlDocument(
 
     const clone = original.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('.no-print').forEach((n) => n.remove());
+
+    // Apply per-character language spans on cloned print sheet when per-language typography is active
+    if (
+      clone.classList.contains('print-ov-lang-typo') ||
+      scopeClasses.includes('print-ov-lang-typo') ||
+      clone.querySelector('.print-ov-lang-typo')
+    ) {
+      tagLangSpansInRoot(clone);
+    }
 
     // Normalize preview-only inline styles without altering internal element layout
     clone.style.transform = 'none';
