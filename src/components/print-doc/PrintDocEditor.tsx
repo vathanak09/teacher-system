@@ -488,6 +488,7 @@ export default function PrintDocEditor({
   const [activeLetterSpacingPx, setActiveLetterSpacingPx] = useState<number>(0);
   const [activeWordSpacingPx, setActiveWordSpacingPx] = useState<number>(0);
   const [activeParaGapPt, setActiveParaGapPt] = useState<number>(4);
+  const [floatingLangDraft, setFloatingLangDraft] = useState<MultiLangTypographyConfig | null>(null);
   const [customFontInput, setCustomFontInput] = useState<string>('');
   const [moreFontTab, setMoreFontTab] = useState<'google' | 'pc'>('google');
   const [moreFontSearch, setMoreFontSearch] = useState<string>('');
@@ -565,6 +566,9 @@ export default function PrintDocEditor({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const isKeyboardIntendedRef = useRef<boolean>(false);
   const lastKeepKeyboardAtRef = useRef<number>(0);
+  const keyboardTargetRef = useRef<'doc' | 'floating'>('doc');
+  const activeFloatingBodyRef = useRef<{ elementId: string; dom: HTMLDivElement } | null>(null);
+  const savedFloatingRangeRef = useRef<Range | null>(null);
   const headerInputRef = useRef<HTMLInputElement | null>(null);
   const footerInputRef = useRef<HTMLInputElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
@@ -730,19 +734,74 @@ export default function PrintDocEditor({
       ? Math.min(1, Math.max(0.32, canvasContainerWidth / earlyDims.widthPx))
       : zoomMode;
 
+  const getSelectedFloatingDom = useCallback(
+    (targetId: string | null | undefined): HTMLDivElement | null => {
+      if (!targetId) return null;
+      if (
+        activeFloatingBodyRef.current?.elementId === targetId &&
+        activeFloatingBodyRef.current.dom.isConnected
+      ) {
+        return activeFloatingBodyRef.current.dom;
+      }
+      if (canvasWrapRef.current) {
+        const found = canvasWrapRef.current.querySelector<HTMLDivElement>(
+          `[data-floating-editable-id="${targetId}"]`
+        );
+        if (found) {
+          activeFloatingBodyRef.current = { elementId: targetId, dom: found };
+          return found;
+        }
+      }
+      return null;
+    },
+    []
+  );
+
   const restoreEditorKeyboardIfActive = useCallback(
     (explicitRange?: Range | null) => {
-      const el = editorRef.current;
-      if (!el || !isActivePageEditable || !isKeyboardIntendedRef.current) return;
+      if (!isActivePageEditable || !isKeyboardIntendedRef.current) return;
       if (typeof document === 'undefined') return;
       const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        activeEl &&
-        activeEl !== el &&
-        (activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          Boolean(activeEl.closest('[data-floating-box]')))
-      ) {
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        return;
+      }
+
+      if (keyboardTargetRef.current === 'floating') {
+        const floatEl = (activePage?.floatingItems || []).find(
+          (fi) => fi.id === selectedFloatingId
+        );
+        if (floatEl && floatEl.kind !== 'image') {
+          const floatDom = getSelectedFloatingDom(floatEl.id);
+          if (floatDom) {
+            if (document.activeElement !== floatDom) {
+              try {
+                floatDom.focus({ preventScroll: true });
+              } catch {
+                floatDom.focus();
+              }
+            }
+            const rangeToRestore = explicitRange || savedFloatingRangeRef.current;
+            if (rangeToRestore && isRangeValidInRoot(floatDom, rangeToRestore)) {
+              const sel = window.getSelection();
+              const liveRange = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+              const alreadySame =
+                liveRange &&
+                liveRange.startContainer === rangeToRestore.startContainer &&
+                liveRange.startOffset === rangeToRestore.startOffset &&
+                liveRange.endContainer === rangeToRestore.endContainer &&
+                liveRange.endOffset === rangeToRestore.endOffset;
+              if (!alreadySame) {
+                restoreRange(rangeToRestore);
+              }
+            }
+            return;
+          }
+        }
+      }
+
+      const el = editorRef.current;
+      if (!el) return;
+      if (activeEl && activeEl !== el && Boolean(activeEl.closest('[data-floating-box]'))) {
         return;
       }
       if (document.activeElement !== el) {
@@ -767,7 +826,7 @@ export default function PrintDocEditor({
         }
       }
     },
-    [isActivePageEditable]
+    [activePage?.floatingItems, getSelectedFloatingDom, isActivePageEditable, selectedFloatingId]
   );
 
   // Clear keyboard-intent when user deliberately taps outside the PrintDocEditor shell & its portaled popovers
@@ -791,13 +850,21 @@ export default function PrintDocEditor({
   const handleShellPointerDownCapture = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    if (
-      target.closest('input, textarea, [data-floating-box], [data-bsis-no-refocus="true"]')
-    ) {
+    if (target.closest('input, textarea, [data-bsis-no-refocus="true"]')) {
       isKeyboardIntendedRef.current = false;
       return;
     }
+    if (target.closest('[data-floating-editable-id]')) {
+      keyboardTargetRef.current = 'floating';
+      lastKeepKeyboardAtRef.current = Date.now();
+      return;
+    }
+    if (target.closest('[data-floating-box]')) {
+      // Tapping drag handle / box frame without focusing editable body
+      return;
+    }
     if (target.closest('.bsis-print-doc-content')) {
+      keyboardTargetRef.current = 'doc';
       lastKeepKeyboardAtRef.current = Date.now();
       return;
     }
@@ -811,7 +878,7 @@ export default function PrintDocEditor({
     if (!target) return;
     if (
       target.closest(
-        '.bsis-print-doc-content, input, textarea, [data-floating-box], [data-bsis-no-refocus="true"]'
+        '[data-floating-editable-id], .bsis-print-doc-content, input, textarea, [data-floating-box], [data-bsis-no-refocus="true"]'
       )
     ) {
       return;
@@ -837,7 +904,7 @@ export default function PrintDocEditor({
       if (!target || !isKeyboardIntendedRef.current) return;
       if (
         target.closest(
-          '.bsis-print-doc-content, input, textarea, select, option, [data-floating-box], [data-bsis-no-refocus="true"]'
+          '[data-floating-editable-id], .bsis-print-doc-content, input, textarea, select, option, [data-floating-box], [data-bsis-no-refocus="true"]'
         )
       ) {
         return;
@@ -922,6 +989,10 @@ export default function PrintDocEditor({
     () => (activePage?.floatingItems || []).find((el) => el.id === selectedFloatingId) || null,
     [activePage?.floatingItems, selectedFloatingId]
   );
+
+  useEffect(() => {
+    setFloatingLangDraft(null);
+  }, [selectedFloatingId]);
 
   const showQuickToast = useCallback((message: string, durationMs = 2800) => {
     setAutoFlowToast(message);
@@ -3036,253 +3107,6 @@ export default function PrintDocEditor({
     [activePage, commitEditorHtml, copiedFloatingElement, getPreferredSavedRange, handlePasteFloatingElement, imageInsertAsFloating, postCode, rememberRange, syncSelectionContext, updateActivePage]
   );
 
-  // Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super)
-  const handleToggleInlineFormat = useCallback(
-    (format: InlineToggleFormat) => {
-      if (
-        applyMutatorAcrossCrossSelection(
-          (sandbox, range) => toggleInlineFormatOnSelection(sandbox, range, format),
-          { keepSelection: true }
-        )
-      ) {
-        return;
-      }
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = toggleInlineFormatOnSelection(root, getPreferredSavedRange(), format);
-      if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      applyMutatorAcrossCrossSelection,
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-    ]
-  );
-
-  const handleClearFormatting = useCallback(() => {
-    if (
-      applyMutatorAcrossCrossSelection(
-        (sandbox, range) => clearInlineFormattingOnSelection(sandbox, range),
-        { keepSelection: true }
-      )
-    ) {
-      return;
-    }
-    const root = editorRef.current;
-    if (!root) return;
-    const nextRange = clearInlineFormattingOnSelection(root, getPreferredSavedRange());
-    if (nextRange) rememberRange(nextRange, false);
-    commitEditorHtml(true);
-    restoreEditorKeyboardIfActive(nextRange);
-  }, [
-    applyMutatorAcrossCrossSelection,
-    commitEditorHtml,
-    getPreferredSavedRange,
-    rememberRange,
-    restoreEditorKeyboardIfActive,
-  ]);
-
-  const handleApplyAlignment = useCallback(
-    (align: 'left' | 'center' | 'right' | 'justify') => {
-      if (
-        applyMutatorAcrossCrossSelection(
-          (sandbox, range) => applyAlignmentToSelection(sandbox, range, align),
-          { keepSelection: true }
-        )
-      ) {
-        return;
-      }
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = applyAlignmentToSelection(root, getPreferredSavedRange(), align);
-      if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      applyMutatorAcrossCrossSelection,
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-    ]
-  );
-
-  const handleApplyIndent = useCallback(
-    (direction: 'indent' | 'outdent') => {
-      if (
-        applyMutatorAcrossCrossSelection(
-          (sandbox, range) => applyIndentToSelection(sandbox, range, direction),
-          { keepSelection: true }
-        )
-      ) {
-        return;
-      }
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = applyIndentToSelection(root, getPreferredSavedRange(), direction);
-      if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      applyMutatorAcrossCrossSelection,
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-    ]
-  );
-
-  const handleToggleList = useCallback(
-    (listType: 'ul' | 'ol') => {
-      if (
-        applyMutatorAcrossCrossSelection(
-          (sandbox, range) => toggleListOnSelection(sandbox, range, listType),
-          { keepSelection: true }
-        )
-      ) {
-        return;
-      }
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = toggleListOnSelection(root, getPreferredSavedRange(), listType);
-      if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      applyMutatorAcrossCrossSelection,
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-    ]
-  );
-
-  const handleApplyInlineStyle = useCallback(
-    (
-      styles: Parameters<typeof applyInlineStyleToSelection>[2],
-      closeAfter = false,
-      extraPagePatch?: Partial<LessonPrintPage>
-    ) => {
-      if (
-        applyMutatorAcrossCrossSelection(
-          (sandbox, range) => applyInlineStyleToSelection(sandbox, range, styles),
-          { keepSelection: true }
-        )
-      ) {
-        if (closeAfter) setOpenPopover(null);
-        return;
-      }
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = applyInlineStyleToSelection(root, getPreferredSavedRange(), styles);
-      if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true, extraPagePatch);
-      if (closeAfter) setOpenPopover(null);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      applyMutatorAcrossCrossSelection,
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-    ]
-  );
-
-  const handleApplyBlockStyle = useCallback(
-    (
-      styles: Parameters<typeof applyBlockStyleToSelection>[2],
-      closeAfter = false,
-      extraPagePatch?: Partial<LessonPrintPage>
-    ) => {
-      if (
-        applyMutatorAcrossCrossSelection(
-          (sandbox, range) => applyBlockStyleToSelection(sandbox, range, styles),
-          { keepSelection: true }
-        )
-      ) {
-        if (closeAfter) setOpenPopover(null);
-        return;
-      }
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = applyBlockStyleToSelection(root, getPreferredSavedRange(), styles);
-      if (nextRange) rememberRange(nextRange, false);
-      commitEditorHtml(true, extraPagePatch);
-      if (closeAfter) setOpenPopover(null);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      applyMutatorAcrossCrossSelection,
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-    ]
-  );
-
-  const handleInsertSnippet = useCallback(
-    (html: string, closeAfter = true) => {
-      const root = editorRef.current;
-      if (!root) return;
-      const nextRange = insertHtmlAtCaret(root, getPreferredSavedRange(), html);
-      rememberRange(nextRange, true);
-      syncSelectionContext();
-      commitEditorHtml(true);
-      if (closeAfter) setOpenPopover(null);
-      restoreEditorKeyboardIfActive(nextRange);
-    },
-    [
-      commitEditorHtml,
-      getPreferredSavedRange,
-      rememberRange,
-      restoreEditorKeyboardIfActive,
-      syncSelectionContext,
-    ]
-  );
-
-  // Floating Draggable Elements CRUD (Textboxes, Callout Notes, Images)
-  const handleAddFloatingElement = useCallback(
-    (kind: 'textbox' | 'callout' | 'image', overrides: Partial<PrintFloatingElement> = {}) => {
-      if (!activePage) return;
-      const created = createFloatingElement(kind, activePage, overrides);
-      const nextItems = [...(activePage.floatingItems || []), created];
-      updateActivePage({ floatingItems: nextItems });
-      setSelectedFloatingId(created.id);
-      setOpenPopover(null);
-    },
-    [activePage, updateActivePage]
-  );
-
-  const handleAddFloatingCallout = useCallback(
-    (preset: CalloutPreset) => {
-      const cfgMap: Record<
-        CalloutPreset,
-        { fill: string; stroke: string; title: string }
-      > = {
-        info: { fill: '#eff6ff', stroke: '#2563eb', title: 'ចំណាំសំខាន់ (Note)' },
-        note: { fill: '#fffbeb', stroke: '#d97706', title: 'សំគាល់ / គន្លឹះ (Tip)' },
-        success: { fill: '#ecfdf5', stroke: '#059669', title: 'ឧទាហរណ៍ (Example)' },
-        question: { fill: '#f5f3ff', stroke: '#7c3aed', title: 'សំណួរអនុវត្តន៍ (Exercise)' },
-      };
-      const cfg = cfgMap[preset];
-      handleAddFloatingElement('callout', {
-        fillColor: cfg.fill,
-        strokeColor: cfg.stroke,
-        calloutAccent: cfg.stroke,
-        calloutTitle: cfg.title,
-      });
-    },
-    [handleAddFloatingElement]
-  );
-
   const handleUpdateFloatingElement = useCallback(
     (id: string, patch: Partial<PrintFloatingElement>) => {
       const currPages = pagesRef.current;
@@ -3323,6 +3147,740 @@ export default function PrintDocEditor({
       onChange(nextPages);
     },
     [activePage?.id, isPageEditable, onChange]
+  );
+
+  // Mobile-bulletproof unified command router for both Main Document & Selected Floating Textbox
+  const getSelectedFloatingEditableContext = useCallback(() => {
+    if (!activePage || !isActivePageEditable || !selectedFloatingId) return null;
+    const el = (activePage.floatingItems || []).find((fi) => fi.id === selectedFloatingId);
+    if (!el || el.kind === 'image') return null;
+    const dom = getSelectedFloatingDom(el.id);
+    return { element: el, dom };
+  }, [activePage, getSelectedFloatingDom, isActivePageEditable, selectedFloatingId]);
+
+  const applyCommandToSelectedFloating = useCallback(
+    (
+      executor: (dom: HTMLElement, range: Range | null) => Range | null,
+      options?: {
+        elementPatch?: Partial<PrintFloatingElement>;
+        isSnippet?: boolean;
+        forceSyncBoxPatch?: boolean;
+      }
+    ): boolean => {
+      const ctx = getSelectedFloatingEditableContext();
+      if (!ctx) return false;
+      const { element, dom } = ctx;
+      if (!dom) {
+        if (options?.elementPatch) {
+          handleUpdateFloatingElement(element.id, options.elementPatch);
+        }
+        return true;
+      }
+
+      const curRange = getActiveRange(dom, savedFloatingRangeRef.current);
+      const isWholeOrUnfocused =
+        !curRange || (curRange.collapsed && !options?.isSnippet) || isWholeEditorSelected(dom, curRange);
+      let targetRange = curRange;
+      if (!targetRange) {
+        const fallback = document.createRange();
+        fallback.selectNodeContents(dom);
+        if (options?.isSnippet) {
+          fallback.collapse(false);
+        }
+        targetRange = fallback;
+      }
+
+      const nextRange = executor(dom, targetRange);
+      if (nextRange && isRangeValidInRoot(dom, nextRange)) {
+        savedFloatingRangeRef.current = nextRange.cloneRange();
+      }
+      const cleanHtml = stripEditorMarkers(dom.innerHTML);
+      const shouldSyncBox = Boolean(
+        options?.elementPatch && (options?.forceSyncBoxPatch || isWholeOrUnfocused)
+      );
+      handleUpdateFloatingElement(element.id, {
+        html: cleanHtml,
+        ...(shouldSyncBox ? options?.elementPatch : undefined),
+      });
+      if (keyboardTargetRef.current === 'floating') {
+        restoreEditorKeyboardIfActive(nextRange);
+      }
+      return true;
+    },
+    [
+      getSelectedFloatingEditableContext,
+      handleUpdateFloatingElement,
+      isWholeEditorSelected,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  // Mobile-bulletproof inline format toggle (Bold, Italic, Underline, Strike, Sub, Super)
+  const handleToggleInlineFormat = useCallback(
+    (format: InlineToggleFormat) => {
+      if (
+        applyCommandToSelectedFloating((dom, range) =>
+          toggleInlineFormatOnSelection(dom, range, format)
+        )
+      ) {
+        return;
+      }
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => toggleInlineFormatOnSelection(sandbox, range, format),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = toggleInlineFormatOnSelection(root, getPreferredSavedRange(), format);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleClearFormatting = useCallback(() => {
+    if (
+      applyCommandToSelectedFloating(
+        (dom, range) => clearInlineFormattingOnSelection(dom, range),
+        {
+          forceSyncBoxPatch: true,
+          elementPatch: {
+            fontWeight: 'normal',
+            letterSpacingPx: 0,
+            wordSpacingPx: 0,
+          },
+        }
+      )
+    ) {
+      return;
+    }
+    if (
+      applyMutatorAcrossCrossSelection(
+        (sandbox, range) => clearInlineFormattingOnSelection(sandbox, range),
+        { keepSelection: true }
+      )
+    ) {
+      return;
+    }
+    const root = editorRef.current;
+    if (!root) return;
+    const nextRange = clearInlineFormattingOnSelection(root, getPreferredSavedRange());
+    if (nextRange) rememberRange(nextRange, false);
+    commitEditorHtml(true);
+    restoreEditorKeyboardIfActive(nextRange);
+  }, [
+    applyCommandToSelectedFloating,
+    applyMutatorAcrossCrossSelection,
+    commitEditorHtml,
+    getPreferredSavedRange,
+    rememberRange,
+    restoreEditorKeyboardIfActive,
+  ]);
+
+  const handleApplyAlignment = useCallback(
+    (align: 'left' | 'center' | 'right' | 'justify') => {
+      if (
+        applyCommandToSelectedFloating(
+          (dom, range) => applyAlignmentToSelection(dom, range, align),
+          { elementPatch: { textAlign: align } }
+        )
+      ) {
+        return;
+      }
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyAlignmentToSelection(sandbox, range, align),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyAlignmentToSelection(root, getPreferredSavedRange(), align);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleApplyIndent = useCallback(
+    (direction: 'indent' | 'outdent') => {
+      if (
+        applyCommandToSelectedFloating((dom, range) =>
+          applyIndentToSelection(dom, range, direction)
+        )
+      ) {
+        return;
+      }
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyIndentToSelection(sandbox, range, direction),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyIndentToSelection(root, getPreferredSavedRange(), direction);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleToggleList = useCallback(
+    (listType: 'ul' | 'ol') => {
+      if (
+        applyCommandToSelectedFloating((dom, range) =>
+          toggleListOnSelection(dom, range, listType)
+        )
+      ) {
+        return;
+      }
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => toggleListOnSelection(sandbox, range, listType),
+          { keepSelection: true }
+        )
+      ) {
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = toggleListOnSelection(root, getPreferredSavedRange(), listType);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleApplyInlineStyle = useCallback(
+    (
+      styles: Parameters<typeof applyInlineStyleToSelection>[2],
+      closeAfter = false,
+      extraPagePatch?: Partial<LessonPrintPage>,
+      extraFloatingPatch?: Partial<PrintFloatingElement>
+    ) => {
+      const mappedFloatingPatch: Partial<PrintFloatingElement> | undefined =
+        extraPagePatch || extraFloatingPatch
+          ? {
+              ...(extraPagePatch?.fontSizePt !== undefined
+                ? { fontSizePt: extraPagePatch.fontSizePt }
+                : {}),
+              ...(extraPagePatch?.fontFamily !== undefined
+                ? { fontFamily: extraPagePatch.fontFamily }
+                : {}),
+              ...(extraPagePatch?.textColor !== undefined
+                ? { textColor: extraPagePatch.textColor }
+                : {}),
+              ...(extraPagePatch?.letterSpacingPx !== undefined
+                ? { letterSpacingPx: extraPagePatch.letterSpacingPx }
+                : {}),
+              ...extraFloatingPatch,
+            }
+          : undefined;
+      if (
+        applyCommandToSelectedFloating(
+          (dom, range) => applyInlineStyleToSelection(dom, range, styles),
+          {
+            elementPatch: mappedFloatingPatch,
+            forceSyncBoxPatch: Boolean(mappedFloatingPatch),
+          }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyInlineStyleToSelection(sandbox, range, styles),
+          { keepSelection: true }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyInlineStyleToSelection(root, getPreferredSavedRange(), styles);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true, extraPagePatch);
+      if (closeAfter) setOpenPopover(null);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleApplyBlockStyle = useCallback(
+    (
+      styles: Parameters<typeof applyBlockStyleToSelection>[2],
+      closeAfter = false,
+      extraPagePatch?: Partial<LessonPrintPage>,
+      extraFloatingPatch?: Partial<PrintFloatingElement>
+    ) => {
+      const mappedFloatingPatch: Partial<PrintFloatingElement> | undefined =
+        extraPagePatch || extraFloatingPatch
+          ? {
+              ...(extraPagePatch?.lineHeight !== undefined
+                ? { lineHeight: extraPagePatch.lineHeight }
+                : {}),
+              ...(extraPagePatch?.letterSpacingPx !== undefined
+                ? { letterSpacingPx: extraPagePatch.letterSpacingPx }
+                : {}),
+              ...(extraPagePatch?.paragraphSpacingPt !== undefined
+                ? { paragraphSpacingPt: extraPagePatch.paragraphSpacingPt }
+                : {}),
+              ...extraFloatingPatch,
+            }
+          : undefined;
+      if (
+        applyCommandToSelectedFloating(
+          (dom, range) => applyBlockStyleToSelection(dom, range, styles),
+          {
+            elementPatch: mappedFloatingPatch,
+            forceSyncBoxPatch: Boolean(mappedFloatingPatch),
+          }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
+      if (
+        applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyBlockStyleToSelection(sandbox, range, styles),
+          { keepSelection: true }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = applyBlockStyleToSelection(root, getPreferredSavedRange(), styles);
+      if (nextRange) rememberRange(nextRange, false);
+      commitEditorHtml(true, extraPagePatch);
+      if (closeAfter) setOpenPopover(null);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleInsertSnippet = useCallback(
+    (html: string, closeAfter = true) => {
+      if (
+        applyCommandToSelectedFloating(
+          (dom, range) => insertHtmlAtCaret(dom, range, html),
+          { isSnippet: true }
+        )
+      ) {
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
+      const root = editorRef.current;
+      if (!root) return;
+      const nextRange = insertHtmlAtCaret(root, getPreferredSavedRange(), html);
+      rememberRange(nextRange, true);
+      syncSelectionContext();
+      commitEditorHtml(true);
+      if (closeAfter) setOpenPopover(null);
+      restoreEditorKeyboardIfActive(nextRange);
+    },
+    [
+      applyCommandToSelectedFloating,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+      syncSelectionContext,
+    ]
+  );
+
+  const handleApplyHeadingChoice = useCallback(
+    (val: Parameters<typeof applyHeadingFormat>[2]) => {
+      if (
+        applyCommandToSelectedFloating((dom, range) => applyHeadingFormat(dom, range, val))
+      ) {
+        return;
+      }
+      if (
+        !applyMutatorAcrossCrossSelection(
+          (sandbox, range) => applyHeadingFormat(sandbox, range, val),
+          { keepSelection: true }
+        ) &&
+        editorRef.current
+      ) {
+        const nextRange = applyHeadingFormat(editorRef.current, getPreferredSavedRange(), val);
+        if (nextRange) rememberRange(nextRange, false);
+        commitEditorHtml(true);
+        restoreEditorKeyboardIfActive(nextRange);
+      }
+    },
+    [
+      applyCommandToSelectedFloating,
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  const handleApplyFontFamilyChoice = useCallback(
+    (cssVal: string, closePopoverAfter = true) => {
+      setActiveFontFamily(cssVal);
+      const floatingCtx = getSelectedFloatingEditableContext();
+      if (floatingCtx) {
+        const { dom } = floatingCtx;
+        const r = dom ? getActiveRange(dom, savedFloatingRangeRef.current) : null;
+        const whole = !dom || !r || r.collapsed || isWholeEditorSelected(dom, r);
+        if (r && !r.collapsed) {
+          handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
+        } else {
+          // Format whole floating box + update box fontFamily
+          applyCommandToSelectedFloating(
+            (boxDom) => {
+              const full = document.createRange();
+              full.selectNodeContents(boxDom);
+              return applyInlineStyleToSelection(boxDom, full, { fontFamily: cssVal });
+            },
+            { elementPatch: { fontFamily: cssVal }, forceSyncBoxPatch: true }
+          );
+        }
+        if (closePopoverAfter) setOpenPopover(null);
+        return;
+      }
+
+      const r = getPreferredSavedRange();
+      const whole = isWholeEditorSelected(editorRef.current, r);
+      if (r && !r.collapsed) {
+        handleApplyInlineStyle(
+          { fontFamily: cssVal },
+          false,
+          whole ? { fontFamily: cssVal } : undefined
+        );
+      } else {
+        updateActivePage({ fontFamily: cssVal });
+      }
+      if (closePopoverAfter) setOpenPopover(null);
+    },
+    [
+      applyCommandToSelectedFloating,
+      getPreferredSavedRange,
+      getSelectedFloatingEditableContext,
+      handleApplyInlineStyle,
+      isWholeEditorSelected,
+      updateActivePage,
+    ]
+  );
+
+  const handleApplyFontSizeChoice = useCallback(
+    (rawPt: number, closePopoverAfter = false) => {
+      const next = Math.max(3, Math.min(96, Number(rawPt.toFixed(1))));
+      setActiveFontSizePt(next);
+      const floatingCtx = getSelectedFloatingEditableContext();
+      if (floatingCtx) {
+        const { dom } = floatingCtx;
+        const r = dom ? getActiveRange(dom, savedFloatingRangeRef.current) : null;
+        const syncBox = !dom || !r || r.collapsed || isWholeEditorSelected(dom, r);
+        if (r && !r.collapsed) {
+          handleApplyInlineStyle(
+            { fontSize: `${next}pt` },
+            closePopoverAfter,
+            syncBox ? { fontSizePt: next } : undefined
+          );
+        } else {
+          // Format full Textbox cleanly down to 3pt so existing text inside box reflects 3pt right away
+          applyCommandToSelectedFloating(
+            (boxDom) => {
+              const full = document.createRange();
+              full.selectNodeContents(boxDom);
+              return applyInlineStyleToSelection(boxDom, full, { fontSize: `${next}pt` });
+            },
+            { elementPatch: { fontSizePt: next }, forceSyncBoxPatch: true }
+          );
+          if (closePopoverAfter) setOpenPopover(null);
+        }
+        return;
+      }
+
+      const r = getPreferredSavedRange();
+      const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+      handleApplyInlineStyle(
+        { fontSize: `${next}pt` },
+        closePopoverAfter,
+        syncPage ? { fontSizePt: next } : undefined
+      );
+    },
+    [
+      applyCommandToSelectedFloating,
+      getPreferredSavedRange,
+      getSelectedFloatingEditableContext,
+      handleApplyInlineStyle,
+      isWholeEditorSelected,
+    ]
+  );
+
+  const handleApplyInlinePopoverStyle = useCallback(
+    (
+      styles: Parameters<typeof applyInlineStyleToSelection>[2],
+      extraPagePatch?: Partial<LessonPrintPage>,
+      extraFloatingPatch?: Partial<PrintFloatingElement>,
+      closeAfter = false
+    ) => {
+      const floatingCtx = getSelectedFloatingEditableContext();
+      if (floatingCtx) {
+        const { dom } = floatingCtx;
+        const r = dom ? getActiveRange(dom, savedFloatingRangeRef.current) : null;
+        if (r && !r.collapsed) {
+          const syncBox = !dom || isWholeEditorSelected(dom, r);
+          handleApplyInlineStyle(
+            styles,
+            closeAfter,
+            syncBox ? extraPagePatch : undefined,
+            syncBox ? extraFloatingPatch : undefined
+          );
+        } else {
+          applyCommandToSelectedFloating(
+            (boxDom) => {
+              const full = document.createRange();
+              full.selectNodeContents(boxDom);
+              return applyInlineStyleToSelection(boxDom, full, styles);
+            },
+            {
+              elementPatch: extraFloatingPatch,
+              forceSyncBoxPatch: Boolean(extraFloatingPatch),
+            }
+          );
+          if (closeAfter) setOpenPopover(null);
+        }
+        return;
+      }
+      const r = getPreferredSavedRange();
+      const whole = isWholeEditorSelected(editorRef.current, r);
+      handleApplyInlineStyle(styles, closeAfter, whole ? extraPagePatch : undefined);
+    },
+    [
+      applyCommandToSelectedFloating,
+      getPreferredSavedRange,
+      getSelectedFloatingEditableContext,
+      handleApplyInlineStyle,
+      isWholeEditorSelected,
+    ]
+  );
+
+  const handleApplyLineSpacingChoice = useCallback(
+    (lh: number, closeAfter = false) => {
+      setActiveLineHeight(lh);
+      const floatingCtx = getSelectedFloatingEditableContext();
+      if (floatingCtx) {
+        const { dom } = floatingCtx;
+        const r = dom ? getActiveRange(dom, savedFloatingRangeRef.current) : null;
+        const syncBox = !dom || !r || r.collapsed || isWholeEditorSelected(dom, r);
+        applyCommandToSelectedFloating(
+          (boxDom, range) => {
+            let targetRange = range;
+            if (syncBox) {
+              const full = document.createRange();
+              full.selectNodeContents(boxDom);
+              targetRange = full;
+            }
+            return applyBlockStyleToSelection(boxDom, targetRange, { lineHeight: String(lh) });
+          },
+          syncBox ? { elementPatch: { lineHeight: lh }, forceSyncBoxPatch: true } : undefined
+        );
+        if (closeAfter) setOpenPopover(null);
+        return;
+      }
+      const r = getPreferredSavedRange();
+      const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
+      handleApplyBlockStyle(
+        { lineHeight: String(lh) },
+        closeAfter,
+        syncPage ? { lineHeight: lh } : undefined
+      );
+    },
+    [
+      applyCommandToSelectedFloating,
+      getPreferredSavedRange,
+      getSelectedFloatingEditableContext,
+      handleApplyBlockStyle,
+      isWholeEditorSelected,
+    ]
+  );
+
+  const handleApplyWordSpacingChoice = useCallback(
+    (wsp: number) => {
+      setActiveWordSpacingPx(wsp);
+      const cssWord = wsp === 0 ? 'normal' : `${wsp}px`;
+      const floatingCtx = getSelectedFloatingEditableContext();
+      if (floatingCtx) {
+        const { dom } = floatingCtx;
+        const r = dom ? getActiveRange(dom, savedFloatingRangeRef.current) : null;
+        const syncBox = !dom || !r || r.collapsed || isWholeEditorSelected(dom, r);
+        if (r && !r.collapsed) {
+          handleApplyInlineStyle(
+            { wordSpacing: cssWord },
+            false,
+            undefined,
+            syncBox ? { wordSpacingPx: wsp } : undefined
+          );
+        } else {
+          applyCommandToSelectedFloating(
+            (boxDom) => {
+              const full = document.createRange();
+              full.selectNodeContents(boxDom);
+              return applyInlineStyleToSelection(boxDom, full, { wordSpacing: cssWord });
+            },
+            { elementPatch: { wordSpacingPx: wsp }, forceSyncBoxPatch: true }
+          );
+        }
+        return;
+      }
+      const r = getPreferredSavedRange();
+      if (r && !r.collapsed) {
+        handleApplyInlineStyle({ wordSpacing: cssWord }, false);
+      } else {
+        handleApplyBlockStyle({ wordSpacing: cssWord }, false);
+      }
+    },
+    [
+      applyCommandToSelectedFloating,
+      getPreferredSavedRange,
+      getSelectedFloatingEditableContext,
+      handleApplyBlockStyle,
+      handleApplyInlineStyle,
+      isWholeEditorSelected,
+    ]
+  );
+
+  const handleFloatingBodyContextUpdate = useCallback(
+    (elementId: string, bodyEl: HTMLDivElement) => {
+      activeFloatingBodyRef.current = { elementId, dom: bodyEl };
+      if (typeof document !== 'undefined' && document.activeElement === bodyEl) {
+        keyboardTargetRef.current = 'floating';
+        isKeyboardIntendedRef.current = true;
+        lastKeepKeyboardAtRef.current = Date.now();
+      }
+      const r = getActiveRange(bodyEl, null);
+      if (r && isRangeValidInRoot(bodyEl, r)) {
+        savedFloatingRangeRef.current = r.cloneRange();
+      }
+      if (typeof window !== 'undefined') {
+        const anchor = r?.startContainer;
+        const inspectEl =
+          anchor?.nodeType === Node.ELEMENT_NODE
+            ? (anchor as HTMLElement)
+            : anchor?.parentElement || bodyEl;
+        if (inspectEl && bodyEl.contains(inspectEl)) {
+          const cs = window.getComputedStyle(inspectEl);
+          const px = parseFloat(cs.fontSize);
+          if (Number.isFinite(px) && px > 0) {
+            setActiveFontSizePt(Math.max(3, Math.round(((px * 72) / 96) * 2) / 2));
+            const lhPx = parseFloat(cs.lineHeight);
+            if (Number.isFinite(lhPx) && lhPx > 0) {
+              const ratio = Math.round((lhPx / px) * 20) / 20;
+              if (ratio >= 0.7 && ratio <= 4) setActiveLineHeight(ratio);
+            }
+          }
+          const lsPx = parseFloat(cs.letterSpacing);
+          if (Number.isFinite(lsPx)) {
+            setActiveLetterSpacingPx(Math.round(lsPx * 4) / 4);
+          }
+          const wsPx = parseFloat(cs.wordSpacing);
+          if (Number.isFinite(wsPx)) {
+            setActiveWordSpacingPx(Math.round(wsPx * 2) / 2);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  // Floating Draggable Elements CRUD (Textboxes, Callout Notes, Images)
+  const handleAddFloatingElement = useCallback(
+    (kind: 'textbox' | 'callout' | 'image', overrides: Partial<PrintFloatingElement> = {}) => {
+      if (!activePage) return;
+      const created = createFloatingElement(kind, activePage, overrides);
+      const nextItems = [...(activePage.floatingItems || []), created];
+      updateActivePage({ floatingItems: nextItems });
+      setSelectedFloatingId(created.id);
+      setOpenPopover(null);
+    },
+    [activePage, updateActivePage]
+  );
+
+  const handleAddFloatingCallout = useCallback(
+    (preset: CalloutPreset) => {
+      const cfgMap: Record<
+        CalloutPreset,
+        { fill: string; stroke: string; title: string }
+      > = {
+        info: { fill: '#eff6ff', stroke: '#2563eb', title: 'ចំណាំសំខាន់ (Note)' },
+        note: { fill: '#fffbeb', stroke: '#d97706', title: 'សំគាល់ / គន្លឹះ (Tip)' },
+        success: { fill: '#ecfdf5', stroke: '#059669', title: 'ឧទាហរណ៍ (Example)' },
+        question: { fill: '#f5f3ff', stroke: '#7c3aed', title: 'សំណួរអនុវត្តន៍ (Exercise)' },
+      };
+      const cfg = cfgMap[preset];
+      handleAddFloatingElement('callout', {
+        fillColor: cfg.fill,
+        strokeColor: cfg.stroke,
+        calloutAccent: cfg.stroke,
+        calloutTitle: cfg.title,
+      });
+    },
+    [handleAddFloatingElement]
   );
 
   const insertTokenIntoHeaderFooterField = useCallback(
@@ -3490,13 +4048,40 @@ export default function PrintDocEditor({
     [activePage, onChange, showQuickToast]
   );
 
+  // Create/Convert Header or Footer Moveable Floating Elements
   const handleCreateHeaderFooterFloating = useCallback(
-    (role: 'header' | 'footer', kind: 'image' | 'textbox', imageUrl?: string) => {
-      if (!activePage) return;
+    (
+      role: 'header' | 'footer',
+      kind: 'image' | 'textbox',
+      imageUrl?: string,
+      options?: { fromBand?: boolean }
+    ) => {
+      if (!activePage || !isActivePageEditable) return;
       const dims = getPageDimensions(activePage.template, activePage.orientation);
       const pageWMm = dims.widthCm * 10;
       const pageHMm = dims.heightCm * 10;
       const groupId = generateFloatingElementId();
+      const rootId = activePage.parentPageId || activePage.id;
+
+      const rawBandText =
+        options?.fromBand
+          ? role === 'header'
+            ? (activePage.headerText || '').trim()
+            : (activePage.footerText || '').trim()
+          : '';
+      const escapedBandHtml = rawBandText
+        ? `<p style="margin:0;">${rawBandText
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')}</p>`
+        : role === 'header'
+        ? `<p style="margin:0;">${postTitle ? postTitle.replace(/</g, '&lt;') : 'ក្បាលទំព័រ (Header) — សាលា...'}</p>`
+        : `<p style="margin:0;">ជើងទំព័រ (Footer) — ទំព័រ {{page}} / {{total}}</p>`;
+
+      const bandFontSize =
+        role === 'header'
+          ? activePage.headerFontSizePt || Math.max(3, Number(((activePage.fontSizePt || 11) * 0.78).toFixed(1)))
+          : activePage.footerFontSizePt || Math.max(3, Number(((activePage.fontSizePt || 11) * 0.76).toFixed(1)));
 
       const overrides: Partial<PrintFloatingElement> =
         kind === 'image'
@@ -3504,25 +4089,35 @@ export default function PrintDocEditor({
               imageUrl: imageUrl || '',
               widthMm: Math.round(Math.min(pageWMm * 0.25, 36)),
               xMm: Math.max(4, activePage.marginLeftMm || 10),
-              yMm: role === 'header' ? 4 : Math.max(8, Math.round(pageHMm - 18)),
+              yMm: role === 'header' ? 3 : Math.max(4, Math.round(pageHMm - 16)),
               repeatRole: role,
               repeatGroupId: groupId,
             }
           : {
-              widthMm: Math.round(Math.max(45, pageWMm - (activePage.marginLeftMm || 10) - (activePage.marginRightMm || 10))),
+              widthMm: Math.round(Math.max(40, pageWMm - (activePage.marginLeftMm || 10) - (activePage.marginRightMm || 10))),
               xMm: Math.max(4, activePage.marginLeftMm || 10),
-              yMm: role === 'header' ? 4 : Math.max(8, Math.round(pageHMm - 15)),
-              html:
-                role === 'header'
-                  ? `<p style="margin:0;">${postTitle ? postTitle.replace(/</g, '&lt;') : 'ក្បាលទំព័រ (Header) — សាលា...'}</p>`
-                  : `<p style="margin:0;">ជើងទំព័រ (Footer) — ទំព័រ {{page}} / {{total}}</p>`,
+              yMm: role === 'header' ? 3 : Math.max(4, Math.round(pageHMm - 13)),
+              html: escapedBandHtml,
               fillColor: 'transparent',
               strokeStyle: 'none',
               strokeWidthPt: 0,
               paddingMm: 1,
-              fontSizePt: Math.max(8.5, (activePage.fontSizePt || 11) - 2),
-              textColor: '#475569',
-              textAlign: role === 'footer' ? 'center' : 'left',
+              fontFamily: activePage.fontFamily || "'Kantumruy Pro', 'Battambang', 'Inter', sans-serif",
+              fontSizePt: Math.max(3, bandFontSize),
+              textColor:
+                options?.fromBand
+                  ? role === 'header'
+                    ? activePage.headerTextColor || '#475569'
+                    : activePage.footerTextColor || '#475569'
+                  : '#475569',
+              textAlign:
+                options?.fromBand
+                  ? role === 'header'
+                    ? activePage.headerAlign || 'left'
+                    : activePage.footerAlign || 'center'
+                  : role === 'footer'
+                  ? 'center'
+                  : 'left',
               repeatRole: role,
               repeatGroupId: groupId,
             };
@@ -3530,9 +4125,23 @@ export default function PrintDocEditor({
       const created = createFloatingElement(kind, activePage, overrides);
       const now = Date.now();
       const nextPages = pagesRef.current.map((p) => {
+        const inActiveDoc = p.id === rootId || p.parentPageId === rootId;
+        if (!inActiveDoc || !isPageEditable(p)) return p;
         const clone = p.id === activePage.id ? created : { ...created, id: generateFloatingElementId() };
+        const clearBandPatch: Partial<LessonPrintPage> = options?.fromBand
+          ? role === 'header'
+            ? {
+                headerText: '',
+                showHeader: Boolean(p.headerImageUrl?.trim()) || (p.headerDividerStyle && p.headerDividerStyle !== 'none') ? p.showHeader : false,
+              }
+            : {
+                footerText: '',
+                showFooter: Boolean(p.footerImageUrl?.trim()) || (p.footerDividerStyle && p.footerDividerStyle !== 'none') ? p.showFooter : false,
+              }
+          : {};
         return {
           ...p,
+          ...clearBandPatch,
           floatingItems: [...(p.floatingItems || []), clone],
           updatedAt: now,
         };
@@ -3542,12 +4151,16 @@ export default function PrintDocEditor({
       setSelectedFloatingId(created.id);
       setOpenPopover(null);
       showQuickToast(
-        role === 'header'
-          ? `បានបន្ថែម ${kind === 'image' ? 'រូបភាព' : 'Textbox'} Header លើគ្រប់ទំព័រ!`
-          : `បានបន្ថែម ${kind === 'image' ? 'រូបភាព' : 'Textbox'} Footer លើគ្រប់ទំព័រ!`
+        options?.fromBand
+          ? role === 'header'
+            ? 'បានបំប្លែង Header ជាប្រអប់ Float អូសផ្លាស់ទីបាន — ចុចអូស ឬកែទំហំ/អក្សរតាមចិត្ត!'
+            : 'បានបំប្លែង Footer ជាប្រអប់ Float អូសផ្លាស់ទីបាន — ចុចអូស ឬកែទំហំ/អក្សរតាមចិត្ត!'
+          : role === 'header'
+          ? `បានបន្ថែម ${kind === 'image' ? 'រូបភាព' : 'Textbox'} Header អូសផ្លាស់ទីបាន!`
+          : `បានបន្ថែម ${kind === 'image' ? 'រូបភាព' : 'Textbox'} Footer អូសផ្លាស់ទីបាន!`
       );
     },
-    [activePage, onChange, postTitle, showQuickToast]
+    [activePage, isActivePageEditable, isPageEditable, onChange, postTitle, showQuickToast]
   );
 
   const handleApplyHeaderFooterToAllPages = useCallback(() => {
@@ -4063,6 +4676,14 @@ export default function PrintDocEditor({
 
   const handleSelectFloatingElement = useCallback(
     (id: string | null) => {
+      if (!id) {
+        activeFloatingBodyRef.current = null;
+        savedFloatingRangeRef.current = null;
+        keyboardTargetRef.current = 'doc';
+      } else if (activeFloatingBodyRef.current?.elementId !== id) {
+        savedFloatingRangeRef.current = null;
+      }
+
       if (id && formatBrushMode !== 'off' && formatBrushFloatingStyle) {
         handleUpdateFloatingElement(id, formatBrushFloatingStyle);
         setSelectedFloatingId(id);
@@ -4072,9 +4693,28 @@ export default function PrintDocEditor({
         showQuickToast('បានអនុវត្តទម្រង់ជក់លើប្រអប់នេះរួចរាល់!', 2000);
         return;
       }
+
       setSelectedFloatingId(id);
+      if (id && activePage) {
+        const picked = (activePage.floatingItems || []).find((fi) => fi.id === id);
+        if (picked && picked.kind !== 'image') {
+          if (picked.fontSizePt) setActiveFontSizePt(picked.fontSizePt);
+          if (picked.fontFamily) setActiveFontFamily(picked.fontFamily);
+          if (picked.textColor) setActiveTextColor(picked.textColor);
+          if (picked.lineHeight) setActiveLineHeight(picked.lineHeight);
+          setActiveLetterSpacingPx(picked.letterSpacingPx || 0);
+          setActiveWordSpacingPx(picked.wordSpacingPx || 0);
+          setActiveParaGapPt(picked.paragraphSpacingPt ?? 4);
+        }
+      }
     },
-    [formatBrushFloatingStyle, formatBrushMode, handleUpdateFloatingElement, showQuickToast]
+    [
+      activePage,
+      formatBrushFloatingStyle,
+      formatBrushMode,
+      handleUpdateFloatingElement,
+      showQuickToast,
+    ]
   );
 
   // Global keyboard shortcuts: Escape (Popover -> Brush -> Selection -> Full-Screen), Floating Ctrl+C/X/V & Delete
@@ -4641,12 +5281,46 @@ export default function PrintDocEditor({
         zIndex: 1,
       }}
     >
-      <PrintPageHeaderBand
-        page={activePage}
-        pageNumber={activePageIdx + 1}
-        totalPages={totalPagesCount}
-        tokenContext={editorTokenContext}
-      />
+      <div style={{ position: 'relative' }}>
+        <PrintPageHeaderBand
+          page={activePage}
+          pageNumber={activePageIdx + 1}
+          totalPages={totalPagesCount}
+          tokenContext={editorTokenContext}
+        />
+        {isActivePageEditable && activePage.showHeader && activePage.headerText?.trim() ? (
+          <button
+            type="button"
+            data-bsis-no-refocus="true"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleCreateHeaderFooterFloating('header', 'textbox', undefined, { fromBand: true });
+            }}
+            title="បំប្លែង Header នេះជាប្រអប់ Float អូសផ្លាស់ទីបានសេរី"
+            style={{
+              position: 'absolute',
+              right: '2px',
+              top: '1px',
+              zIndex: 5,
+              padding: '1px 6px',
+              borderRadius: '4px',
+              border: '1px solid #93c5fd',
+              background: 'rgba(239, 246, 255, 0.94)',
+              color: '#1d4ed8',
+              fontSize: '9px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              lineHeight: 1.35,
+            }}
+          >
+            ✋ Float Header
+          </button>
+        ) : null}
+      </div>
 
       <div
         style={{
@@ -4665,6 +5339,8 @@ export default function PrintDocEditor({
           data-page-content-id={activePage.id}
           data-page-columns={activePage.pageColumns || 1}
           onFocus={() => {
+            keyboardTargetRef.current = 'doc';
+            savedFloatingRangeRef.current = null;
             if (isActivePageEditable) {
               isKeyboardIntendedRef.current = true;
             }
@@ -4728,12 +5404,46 @@ export default function PrintDocEditor({
         />
       </div>
 
-      <PrintPageFooterBand
-        page={activePage}
-        pageNumber={activePageIdx + 1}
-        totalPages={totalPagesCount}
-        tokenContext={editorTokenContext}
-      />
+      <div style={{ position: 'relative' }}>
+        <PrintPageFooterBand
+          page={activePage}
+          pageNumber={activePageIdx + 1}
+          totalPages={totalPagesCount}
+          tokenContext={editorTokenContext}
+        />
+        {isActivePageEditable && activePage.showFooter && activePage.footerText?.trim() ? (
+          <button
+            type="button"
+            data-bsis-no-refocus="true"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleCreateHeaderFooterFloating('footer', 'textbox', undefined, { fromBand: true });
+            }}
+            title="បំប្លែង Footer នេះជាប្រអប់ Float អូសផ្លាស់ទីបានសេរី"
+            style={{
+              position: 'absolute',
+              right: '2px',
+              bottom: '1px',
+              zIndex: 5,
+              padding: '1px 6px',
+              borderRadius: '4px',
+              border: '1px solid #6ee7b7',
+              background: 'rgba(236, 253, 245, 0.94)',
+              color: '#047857',
+              fontSize: '9px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              lineHeight: 1.35,
+            }}
+          >
+            ✋ Float Footer
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 
@@ -5602,18 +6312,8 @@ export default function PrintDocEditor({
             aria-label="រចនាប័ទ្មអត្ថបទ"
             defaultValue="p"
             onChange={(e) => {
-              const val = e.target.value as any;
-              if (
-                !applyMutatorAcrossCrossSelection(
-                  (sandbox, range) => applyHeadingFormat(sandbox, range, val),
-                  { keepSelection: true }
-                ) &&
-                editorRef.current
-              ) {
-                const nextRange = applyHeadingFormat(editorRef.current, getPreferredSavedRange(), val);
-                if (nextRange) rememberRange(nextRange, false);
-                commitEditorHtml(true);
-              }
+              const val = e.target.value as Parameters<typeof applyHeadingFormat>[2];
+              handleApplyHeadingChoice(val);
               e.target.value = 'p';
             }}
             style={{
@@ -5644,28 +6344,16 @@ export default function PrintDocEditor({
             value={activeFontFamily}
             onChange={(e) => {
               const val = e.target.value;
-              const r = getPreferredSavedRange();
-              const whole = isWholeEditorSelected(editorRef.current, r);
               if (val === '__custom__') {
                 const name = window.prompt('វាយឈ្មោះពុម្ពអក្សរក្នុងកុំព្យូទ័រ (ឧ. Khmer OS Muol Light ឬ Tacteing):', customFontInput);
                 if (name && name.trim()) {
                   const cssVal = formatLocalFontFamilyCss(name.trim());
                   setCustomFontInput(name.trim());
-                  setActiveFontFamily(cssVal);
-                  if (r && !r.collapsed) {
-                    handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
-                  } else {
-                    updateActivePage({ fontFamily: cssVal });
-                  }
+                  handleApplyFontFamilyChoice(cssVal, false);
                 }
                 return;
               }
-              setActiveFontFamily(val);
-              if (r && !r.collapsed) {
-                handleApplyInlineStyle({ fontFamily: val }, false, whole ? { fontFamily: val } : undefined);
-              } else {
-                updateActivePage({ fontFamily: val });
-              }
+              handleApplyFontFamilyChoice(val, false);
             }}
             style={{
               height: '28px',
@@ -5804,16 +6492,8 @@ export default function PrintDocEditor({
                         if (!clean) return;
                         loadGoogleFontFamily(clean);
                         const cssVal = formatFontFamilyCss(clean, 'sans-serif');
-                        setActiveFontFamily(cssVal);
-                        const r = getPreferredSavedRange();
-                        const whole = isWholeEditorSelected(editorRef.current, r);
-                        if (r && !r.collapsed) {
-                          handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
-                        } else {
-                          updateActivePage({ fontFamily: cssVal });
-                        }
+                        handleApplyFontFamilyChoice(cssVal, true);
                         setCustomGoogleFontInput('');
-                        setOpenPopover(null);
                       }}
                       style={{
                         padding: '0.34rem 0.55rem',
@@ -5855,15 +6535,7 @@ export default function PrintDocEditor({
                         onClick={() => {
                           loadGoogleFontFamily(gf.name);
                           const cssVal = formatFontFamilyCss(gf.name, gf.fallback);
-                          setActiveFontFamily(cssVal);
-                          const r = getPreferredSavedRange();
-                          const whole = isWholeEditorSelected(editorRef.current, r);
-                          if (r && !r.collapsed) {
-                            handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
-                          } else {
-                            updateActivePage({ fontFamily: cssVal });
-                          }
-                          setOpenPopover(null);
+                          handleApplyFontFamilyChoice(cssVal, true);
                         }}
                         style={{
                           textAlign: 'left',
@@ -5938,15 +6610,7 @@ export default function PrintDocEditor({
                         const clean = sanitizeFontName(customFontInput);
                         if (!clean) return;
                         const cssVal = formatLocalFontFamilyCss(clean);
-                        setActiveFontFamily(cssVal);
-                        const r = getPreferredSavedRange();
-                        const whole = isWholeEditorSelected(editorRef.current, r);
-                        if (r && !r.collapsed) {
-                          handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
-                        } else {
-                          updateActivePage({ fontFamily: cssVal });
-                        }
-                        setOpenPopover(null);
+                        handleApplyFontFamilyChoice(cssVal, true);
                       }}
                       style={{
                         padding: '0.32rem 0.55rem',
@@ -5987,15 +6651,7 @@ export default function PrintDocEditor({
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => {
                                 const cssVal = formatLocalFontFamilyCss(fam);
-                                setActiveFontFamily(cssVal);
-                                const r = getPreferredSavedRange();
-                                const whole = isWholeEditorSelected(editorRef.current, r);
-                                if (r && !r.collapsed) {
-                                  handleApplyInlineStyle({ fontFamily: cssVal }, false, whole ? { fontFamily: cssVal } : undefined);
-                                } else {
-                                  updateActivePage({ fontFamily: cssVal });
-                                }
-                                setOpenPopover(null);
+                                handleApplyFontFamilyChoice(cssVal, true);
                               }}
                               style={{
                                 textAlign: 'left',
@@ -6045,10 +6701,38 @@ export default function PrintDocEditor({
             >
               <MultiLangTypographyPanel
                 unit="pt"
-                value={normalizeMultiLangTypography(activePage.langTypography, 'pt')}
+                value={
+                  selectedFloatingElement && selectedFloatingElement.kind !== 'image' && floatingLangDraft
+                    ? floatingLangDraft
+                    : normalizeMultiLangTypography(activePage.langTypography, 'pt')
+                }
                 onChange={(nextCfg) => {
                   const normalized: MultiLangTypographyConfig = { ...nextCfg };
                   loadLangTypographyFonts(normalized);
+                  if (selectedFloatingElement && selectedFloatingElement.kind !== 'image') {
+                    setFloatingLangDraft(normalized);
+                    const floatingDom = getSelectedFloatingDom(selectedFloatingElement.id);
+                    if (floatingDom) {
+                      if (hasActiveLangTypography(normalized)) {
+                        tagLangSpansInRoot(floatingDom, normalized);
+                        floatingDom.querySelectorAll<HTMLElement>('span[data-bsis-lang]').forEach((sp) => {
+                          const langKey = sp.getAttribute('data-bsis-lang') as 'km' | 'en' | 'zh' | null;
+                          if (!langKey) return;
+                          const rule = normalized[langKey];
+                          if (rule?.fontFamily?.trim()) sp.style.fontFamily = rule.fontFamily;
+                          if (rule?.fontSize !== null && rule?.fontSize !== undefined) {
+                            sp.style.fontSize = `${Math.max(3, rule.fontSize)}pt`;
+                          }
+                        });
+                      } else {
+                        stripLangSpansFromRoot(floatingDom);
+                      }
+                      handleUpdateFloatingElement(selectedFloatingElement.id, {
+                        html: stripEditorMarkers(floatingDom.innerHTML),
+                      });
+                    }
+                    return;
+                  }
                   if (editorRef.current) {
                     if (hasActiveLangTypography(normalized)) {
                       tagLangSpansInRoot(editorRef.current, normalized);
@@ -6064,6 +6748,27 @@ export default function PrintDocEditor({
                 onApply={(cfg) => {
                   const nextCfg: MultiLangTypographyConfig = { ...cfg, enabled: true };
                   loadLangTypographyFonts(nextCfg);
+                  if (selectedFloatingElement && selectedFloatingElement.kind !== 'image') {
+                    setFloatingLangDraft(nextCfg);
+                    const floatingDom = getSelectedFloatingDom(selectedFloatingElement.id);
+                    if (floatingDom) {
+                      tagLangSpansInRoot(floatingDom, nextCfg);
+                      floatingDom.querySelectorAll<HTMLElement>('span[data-bsis-lang]').forEach((sp) => {
+                        const langKey = sp.getAttribute('data-bsis-lang') as 'km' | 'en' | 'zh' | null;
+                        if (!langKey) return;
+                        const rule = nextCfg[langKey];
+                        if (rule?.fontFamily?.trim()) sp.style.fontFamily = rule.fontFamily;
+                        if (rule?.fontSize !== null && rule?.fontSize !== undefined) {
+                          sp.style.fontSize = `${Math.max(3, rule.fontSize)}pt`;
+                        }
+                      });
+                      handleUpdateFloatingElement(selectedFloatingElement.id, {
+                        html: stripEditorMarkers(floatingDom.innerHTML),
+                      });
+                    }
+                    setOpenPopover(null);
+                    return;
+                  }
                   if (editorRef.current) {
                     tagLangSpansInRoot(editorRef.current, nextCfg);
                     commitEditorHtml(true, { langTypography: nextCfg });
@@ -6099,15 +6804,9 @@ export default function PrintDocEditor({
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                const next = Math.max(6, Number((activeFontSizePt - 1).toFixed(1)));
-                setActiveFontSizePt(next);
-                const r = getPreferredSavedRange();
-                const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
-                handleApplyInlineStyle(
-                  { fontSize: `${next}pt` },
-                  false,
-                  syncPage ? { fontSizePt: next } : undefined
-                );
+                const step = activeFontSizePt <= 6 ? 0.5 : 1;
+                const next = Math.max(3, Number((activeFontSizePt - step).toFixed(1)));
+                handleApplyFontSizeChoice(next, false);
               }}
               style={{
                 ...fontStepperBtnBase,
@@ -6119,7 +6818,7 @@ export default function PrintDocEditor({
                 minWidth: '22px',
                 padding: '0 4px',
               }}
-              title="បន្ថយទំហំអក្សរ (-1pt)"
+              title="បន្ថយទំហំអក្សរ (តូចបំផុត 3pt)"
             >
               −
             </button>
@@ -6145,15 +6844,9 @@ export default function PrintDocEditor({
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                const next = Math.min(96, Number((activeFontSizePt + 1).toFixed(1)));
-                setActiveFontSizePt(next);
-                const r = getPreferredSavedRange();
-                const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
-                handleApplyInlineStyle(
-                  { fontSize: `${next}pt` },
-                  false,
-                  syncPage ? { fontSizePt: next } : undefined
-                );
+                const step = activeFontSizePt < 6 ? 0.5 : 1;
+                const next = Math.min(96, Number((activeFontSizePt + step).toFixed(1)));
+                handleApplyFontSizeChoice(next, false);
               }}
               style={{
                 ...fontStepperBtnBase,
@@ -6165,7 +6858,7 @@ export default function PrintDocEditor({
                 minWidth: '22px',
                 padding: '0 4px',
               }}
-              title="បង្កើនទំហំអក្សរ (+1pt)"
+              title="បង្កើនទំហំអក្សរ"
             >
               +
             </button>
@@ -6174,10 +6867,33 @@ export default function PrintDocEditor({
               open={openPopover === 'fontSize'}
               isMobile={isCompactViewport}
               onClose={() => setOpenPopover(null)}
-              desktopStyle={{ minWidth: '170px', maxHeight: '260px', overflowY: 'auto' }}
+              desktopStyle={{ minWidth: '188px', maxHeight: '300px', overflowY: 'auto' }}
             >
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '0.35rem' }}>
-                  ទំហំអក្សរ (pt)
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', marginBottom: '0.4rem' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569' }}>
+                    ទំហំអក្សរ (3–96 pt)
+                  </span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={96}
+                    step={0.5}
+                    value={activeFontSizePt}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (!Number.isFinite(val)) return;
+                      handleApplyFontSizeChoice(Math.max(3, Math.min(96, val)), false);
+                    }}
+                    style={{
+                      width: '56px',
+                      padding: '0.18rem 0.3rem',
+                      borderRadius: '5px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '0.73rem',
+                      fontWeight: 700,
+                      textAlign: 'center',
+                    }}
+                  />
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.25rem', marginBottom: '0.5rem' }}>
                   {DOC_FONT_SIZES_PT.map((sz) => (
@@ -6185,16 +6901,7 @@ export default function PrintDocEditor({
                       key={sz}
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setActiveFontSizePt(sz);
-                        const r = getPreferredSavedRange();
-                        const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
-                        handleApplyInlineStyle(
-                          { fontSize: `${sz}pt` },
-                          true,
-                          syncPage ? { fontSizePt: sz } : undefined
-                        );
-                      }}
+                      onClick={() => handleApplyFontSizeChoice(sz, true)}
                       style={{
                         padding: '0.25rem',
                         borderRadius: '5px',
@@ -6212,8 +6919,12 @@ export default function PrintDocEditor({
                 <button
                   type="button"
                   onClick={() => {
-                    updateActivePage({ fontSizePt: activeFontSizePt });
-                    setOpenPopover(null);
+                    if (getSelectedFloatingEditableContext()) {
+                      handleApplyFontSizeChoice(activeFontSizePt, true);
+                    } else {
+                      updateActivePage({ fontSizePt: activeFontSizePt });
+                      setOpenPopover(null);
+                    }
                   }}
                   style={{
                     width: '100%',
@@ -6226,7 +6937,9 @@ export default function PrintDocEditor({
                     cursor: 'pointer',
                   }}
                 >
-                  កំណត់ {activeFontSizePt}pt ជាទំហំដើមទំព័រ
+                  {selectedFloatingElement && selectedFloatingElement.kind !== 'image'
+                    ? `កំណត់ ${activeFontSizePt}pt លើប្រអប់នេះទាំងមូល`
+                    : `កំណត់ ${activeFontSizePt}pt ជាទំហំដើមទំព័រ`}
                 </button>
             </ResponsivePopoverPanel>
           </div>
@@ -6273,12 +6986,11 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveTextColor(hex);
-                        const r = getPreferredSavedRange();
-                        const whole = isWholeEditorSelected(editorRef.current, r);
-                        handleApplyInlineStyle(
+                        handleApplyInlinePopoverStyle(
                           { color: hex },
-                          true,
-                          whole ? { textColor: hex } : undefined
+                          { textColor: hex },
+                          { textColor: hex },
+                          true
                         );
                       }}
                       style={{
@@ -6301,12 +7013,11 @@ export default function PrintDocEditor({
                     onChange={(e) => {
                       const val = e.target.value;
                       setActiveTextColor(val);
-                      const r = getPreferredSavedRange();
-                      const whole = isWholeEditorSelected(editorRef.current, r);
-                      handleApplyInlineStyle(
+                      handleApplyInlinePopoverStyle(
                         { color: val },
-                        false,
-                        whole ? { textColor: val } : undefined
+                        { textColor: val },
+                        { textColor: val },
+                        false
                       );
                     }}
                     style={{ width: '36px', height: '28px', border: 'none', cursor: 'pointer' }}
@@ -6348,7 +7059,12 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveHighlightColor(hex);
-                        handleApplyInlineStyle({ backgroundColor: hex }, true);
+                        handleApplyInlinePopoverStyle(
+                          { backgroundColor: hex },
+                          undefined,
+                          undefined,
+                          true
+                        );
                       }}
                       style={{
                         width: isCompactViewport ? '100%' : '26px',
@@ -6457,16 +7173,7 @@ export default function PrintDocEditor({
                       key={lh}
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setActiveLineHeight(lh);
-                        const r = getPreferredSavedRange();
-                        const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
-                        handleApplyBlockStyle(
-                          { lineHeight: String(lh) },
-                          false,
-                          syncPage ? { lineHeight: lh } : undefined
-                        );
-                      }}
+                      onClick={() => handleApplyLineSpacingChoice(lh, false)}
                       style={{
                         padding: '0.25rem 0.5rem',
                         borderRadius: '5px',
@@ -6488,17 +7195,7 @@ export default function PrintDocEditor({
                     max={3.0}
                     step={0.05}
                     value={activeLineHeight}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setActiveLineHeight(val);
-                      const r = getPreferredSavedRange();
-                      const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
-                      handleApplyBlockStyle(
-                        { lineHeight: String(val) },
-                        false,
-                        syncPage ? { lineHeight: val } : undefined
-                      );
-                    }}
+                    onChange={(e) => handleApplyLineSpacingChoice(Number(e.target.value), false)}
                     style={{ flex: 1 }}
                   />
                   <span style={{ fontSize: '0.74rem', fontWeight: 700, minWidth: '34px' }}>{activeLineHeight}</span>
@@ -6522,8 +7219,12 @@ export default function PrintDocEditor({
                 <button
                   type="button"
                   onClick={() => {
-                    updateActivePage({ lineHeight: activeLineHeight });
-                    setOpenPopover(null);
+                    if (getSelectedFloatingEditableContext()) {
+                      handleApplyLineSpacingChoice(activeLineHeight, true);
+                    } else {
+                      updateActivePage({ lineHeight: activeLineHeight });
+                      setOpenPopover(null);
+                    }
                   }}
                   style={{
                     width: '100%',
@@ -6537,7 +7238,9 @@ export default function PrintDocEditor({
                     cursor: 'pointer',
                   }}
                 >
-                  អនុវត្តគម្លាតបន្ទាត់ {activeLineHeight} លើទំព័រទាំងមូល
+                  {selectedFloatingElement && selectedFloatingElement.kind !== 'image'
+                    ? `អនុវត្តគម្លាតបន្ទាត់ ${activeLineHeight} លើប្រអប់នេះ`
+                    : `អនុវត្តគម្លាតបន្ទាត់ ${activeLineHeight} លើទំព័រទាំងមូល`}
                 </button>
             </ResponsivePopoverPanel>
           </div>
@@ -6571,6 +7274,15 @@ export default function PrintDocEditor({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setActiveLetterSpacingPx(sp);
+                        if (getSelectedFloatingEditableContext()) {
+                          handleApplyInlinePopoverStyle(
+                            { letterSpacing: `${sp}px` },
+                            { letterSpacingPx: sp },
+                            { letterSpacingPx: sp },
+                            false
+                          );
+                          return;
+                        }
                         const r = getPreferredSavedRange();
                         const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
                         if (r && !r.collapsed) {
@@ -6611,6 +7323,15 @@ export default function PrintDocEditor({
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setActiveLetterSpacingPx(val);
+                      if (getSelectedFloatingEditableContext()) {
+                        handleApplyInlinePopoverStyle(
+                          { letterSpacing: `${val}px` },
+                          { letterSpacingPx: val },
+                          { letterSpacingPx: val },
+                          false
+                        );
+                        return;
+                      }
                       const r = getPreferredSavedRange();
                       const syncPage = !r || r.collapsed || isWholeEditorSelected(editorRef.current, r);
                       if (r && !r.collapsed) {
@@ -6634,8 +7355,17 @@ export default function PrintDocEditor({
                 <button
                   type="button"
                   onClick={() => {
-                    updateActivePage({ letterSpacingPx: activeLetterSpacingPx });
-                    setOpenPopover(null);
+                    if (getSelectedFloatingEditableContext()) {
+                      handleApplyInlinePopoverStyle(
+                        { letterSpacing: `${activeLetterSpacingPx}px` },
+                        { letterSpacingPx: activeLetterSpacingPx },
+                        { letterSpacingPx: activeLetterSpacingPx },
+                        true
+                      );
+                    } else {
+                      updateActivePage({ letterSpacingPx: activeLetterSpacingPx });
+                      setOpenPopover(null);
+                    }
                   }}
                   style={{
                     width: '100%',
@@ -6649,7 +7379,9 @@ export default function PrintDocEditor({
                     cursor: 'pointer',
                   }}
                 >
-                  អនុវត្តគម្លាតអក្សរ {activeLetterSpacingPx}px លើទំព័រទាំងមូល
+                  {selectedFloatingElement && selectedFloatingElement.kind !== 'image'
+                    ? `អនុវត្តគម្លាតអក្សរ ${activeLetterSpacingPx}px លើប្រអប់នេះ`
+                    : `អនុវត្តគម្លាតអក្សរ ${activeLetterSpacingPx}px លើទំព័រទាំងមូល`}
                 </button>
 
                 {/* Word Spacing */}
@@ -6663,15 +7395,7 @@ export default function PrintDocEditor({
                         key={wsp}
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setActiveWordSpacingPx(wsp);
-                          const r = getPreferredSavedRange();
-                          if (r && !r.collapsed) {
-                            handleApplyInlineStyle({ wordSpacing: wsp === 0 ? 'normal' : `${wsp}px` }, false);
-                          } else {
-                            handleApplyBlockStyle({ wordSpacing: wsp === 0 ? 'normal' : `${wsp}px` }, false);
-                          }
-                        }}
+                        onClick={() => handleApplyWordSpacingChoice(wsp)}
                         style={{
                           padding: '0.22rem 0.42rem',
                           borderRadius: '5px',
@@ -6693,16 +7417,7 @@ export default function PrintDocEditor({
                       max={24}
                       step={0.5}
                       value={activeWordSpacingPx}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setActiveWordSpacingPx(val);
-                        const r = getPreferredSavedRange();
-                        if (r && !r.collapsed) {
-                          handleApplyInlineStyle({ wordSpacing: val === 0 ? 'normal' : `${val}px` }, false);
-                        } else {
-                          handleApplyBlockStyle({ wordSpacing: val === 0 ? 'normal' : `${val}px` }, false);
-                        }
-                      }}
+                      onChange={(e) => handleApplyWordSpacingChoice(Number(e.target.value))}
                       style={{ flex: 1 }}
                     />
                     <span style={{ fontSize: '0.74rem', fontWeight: 700, minWidth: '40px' }}>{activeWordSpacingPx}px</span>
@@ -7780,11 +8495,11 @@ export default function PrintDocEditor({
                         />
                         <input
                           type="number"
-                          min={6}
+                          min={3}
                           max={24}
                           step={0.5}
-                          value={activePage.headerFontSizePt || Math.max(7, Math.round((activePage.fontSizePt || 11) * 0.78))}
-                          onChange={(e) => updateActivePage({ headerFontSizePt: Math.max(6, Number(e.target.value) || 9), showHeader: true })}
+                          value={activePage.headerFontSizePt || Math.max(3, Math.round((activePage.fontSizePt || 11) * 0.78))}
+                          onChange={(e) => updateActivePage({ headerFontSizePt: Math.max(3, Number(e.target.value) || 9), showHeader: true })}
                           title="ទំហំអក្សរ Header (pt)"
                           style={{ width: '48px', padding: '0.18rem 0.25rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
                         />
@@ -7898,9 +8613,9 @@ export default function PrintDocEditor({
                     </div>
 
                     {/* Draggable Floating Header Image / Textbox */}
-                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
-                      <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#1d4ed8', marginBottom: '0.32rem' }}>
-                        ប្រើរូបភាព ឬ Textbox អូសផ្លាស់ទីជា Header (ដូចគ្នាគ្រប់ទំព័រ)
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#eff6ff', border: '1px solid #bfdbfe', display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+                      <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#1d4ed8' }}>
+                        Header ចល័ត (Float — អូសផ្លាស់ទីបានសេរី &amp; កែពុម្ព/ទំហំដល់ 3pt ពី Toolbar)
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem' }}>
                         <button
@@ -7916,12 +8631,27 @@ export default function PrintDocEditor({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleCreateHeaderFooterFloating('header', 'textbox')}
+                          onClick={() => {
+                            handleCreateHeaderFooterFloating('header', 'textbox');
+                            setOpenPopover(null);
+                          }}
                           style={{ flex: 1, padding: '0.3rem 0.45rem', borderRadius: '6px', border: 'none', background: '#2563eb', color: '#ffffff', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
                         >
                           + Textbox Header
                         </button>
                       </div>
+                      {activePage.headerText?.trim() ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleCreateHeaderFooterFloating('header', 'textbox', undefined, { fromBand: true });
+                            setOpenPopover(null);
+                          }}
+                          style={{ width: '100%', padding: '0.3rem 0.45rem', borderRadius: '6px', border: '1px dashed #2563eb', background: '#ffffff', color: '#1e40af', fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          ✋ បំប្លែង Header ខាងលើជាប្រអប់ Float អូសផ្លាស់ទី
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -8023,11 +8753,11 @@ export default function PrintDocEditor({
                         />
                         <input
                           type="number"
-                          min={6}
+                          min={3}
                           max={24}
                           step={0.5}
-                          value={activePage.footerFontSizePt || Math.max(7, Math.round((activePage.fontSizePt || 11) * 0.76))}
-                          onChange={(e) => updateActivePage({ footerFontSizePt: Math.max(6, Number(e.target.value) || 9), showFooter: true })}
+                          value={activePage.footerFontSizePt || Math.max(3, Math.round((activePage.fontSizePt || 11) * 0.76))}
+                          onChange={(e) => updateActivePage({ footerFontSizePt: Math.max(3, Number(e.target.value) || 9), showFooter: true })}
                           title="ទំហំអក្សរ Footer (pt)"
                           style={{ width: '48px', padding: '0.18rem 0.25rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.71rem' }}
                         />
@@ -8141,9 +8871,9 @@ export default function PrintDocEditor({
                     </div>
 
                     {/* Draggable Floating Footer Image / Textbox */}
-                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
-                      <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#047857', marginBottom: '0.32rem' }}>
-                        ប្រើរូបភាព ឬ Textbox អូសផ្លាស់ទីជា Footer (ដូចគ្នាគ្រប់ទំព័រ)
+                    <div style={{ padding: '0.45rem', borderRadius: '7px', background: '#ecfdf5', border: '1px solid #a7f3d0', display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+                      <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#047857' }}>
+                        Footer ចល័ត (Float — អូសផ្លាស់ទីបានសេរី &amp; កែពុម្ព/ទំហំដល់ 3pt ពី Toolbar)
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem' }}>
                         <button
@@ -8159,12 +8889,27 @@ export default function PrintDocEditor({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleCreateHeaderFooterFloating('footer', 'textbox')}
+                          onClick={() => {
+                            handleCreateHeaderFooterFloating('footer', 'textbox');
+                            setOpenPopover(null);
+                          }}
                           style={{ flex: 1, padding: '0.3rem 0.45rem', borderRadius: '6px', border: 'none', background: '#059669', color: '#ffffff', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
                         >
                           + Textbox Footer
                         </button>
                       </div>
+                      {activePage.footerText?.trim() ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleCreateHeaderFooterFloating('footer', 'textbox', undefined, { fromBand: true });
+                            setOpenPopover(null);
+                          }}
+                          style={{ width: '100%', padding: '0.3rem 0.45rem', borderRadius: '6px', border: '1px dashed #059669', background: '#ffffff', color: '#065f46', fontSize: '0.71rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          ✋ បំប្លែង Footer ខាងលើជាប្រអប់ Float អូសផ្លាស់ទី
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -8271,11 +9016,11 @@ export default function PrintDocEditor({
                         <span>ទំហំ:</span>
                         <input
                           type="number"
-                          min={6}
+                          min={3}
                           max={24}
                           step={0.5}
-                          value={activePage.pageNumberFontSizePt || Math.max(7, Math.round((activePage.fontSizePt || 11) * 0.8))}
-                          onChange={(e) => updateActivePage({ pageNumberFontSizePt: Math.max(6, Number(e.target.value) || 9), showPageNumber: true })}
+                          value={activePage.pageNumberFontSizePt || Math.max(3, Math.round((activePage.fontSizePt || 11) * 0.8))}
+                          onChange={(e) => updateActivePage({ pageNumberFontSizePt: Math.max(3, Number(e.target.value) || 9), showPageNumber: true })}
                           style={{ width: '46px', padding: '0.18rem 0.25rem', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.72rem' }}
                         />
                         <span>pt</span>
@@ -8988,9 +9733,9 @@ export default function PrintDocEditor({
           <button
             type="button"
             onClick={() => {
-              const next = Math.max(6, Number((activeFontSizePt - 1).toFixed(1)));
-              setActiveFontSizePt(next);
-              handleApplyInlineStyle({ fontSize: `${next}pt` });
+              const step = activeFontSizePt <= 6 ? 0.5 : 1;
+              const next = Math.max(3, Number((activeFontSizePt - step).toFixed(1)));
+              handleApplyFontSizeChoice(next, false);
             }}
             style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
           >
@@ -8999,9 +9744,9 @@ export default function PrintDocEditor({
           <button
             type="button"
             onClick={() => {
-              const next = Math.min(96, Number((activeFontSizePt + 1).toFixed(1)));
-              setActiveFontSizePt(next);
-              handleApplyInlineStyle({ fontSize: `${next}pt` });
+              const step = activeFontSizePt < 6 ? 0.5 : 1;
+              const next = Math.min(96, Number((activeFontSizePt + step).toFixed(1)));
+              handleApplyFontSizeChoice(next, false);
             }}
             style={{ ...btnBase, background: '#fff', border: '1px solid #93c5fd' }}
           >
@@ -10483,6 +11228,7 @@ export default function PrintDocEditor({
                           tokenContext={editorTokenContext}
                           onSelect={handleSelectFloatingElement}
                           onUpdateElement={handleUpdateFloatingElement}
+                          onBodyContextUpdate={handleFloatingBodyContextUpdate}
                           onCrossPageHover={setCrossPageDropTargetId}
                           onDraggingChange={setIsDraggingFloating}
                           onMoveToOtherPage={handleMoveFloatingToPage}

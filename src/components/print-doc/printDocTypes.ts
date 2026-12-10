@@ -66,6 +66,8 @@ export interface PrintFloatingElement {
   fontWeight?: 'normal' | 'bold';
   lineHeight?: number;
   letterSpacingPx?: number;
+  wordSpacingPx?: number;
+  paragraphSpacingPt?: number;
 }
 
 export interface LessonPrintPage {
@@ -644,6 +646,12 @@ export function normalizeFloatingElement(raw: any): PrintFloatingElement {
   if (raw?.lineHeight !== undefined && Number.isFinite(Number(raw.lineHeight))) result.lineHeight = Number(raw.lineHeight);
   if (raw?.letterSpacingPx !== undefined && Number.isFinite(Number(raw.letterSpacingPx))) {
     result.letterSpacingPx = Number(raw.letterSpacingPx);
+  }
+  if (raw?.wordSpacingPx !== undefined && Number.isFinite(Number(raw.wordSpacingPx))) {
+    result.wordSpacingPx = Number(raw.wordSpacingPx);
+  }
+  if (raw?.paragraphSpacingPt !== undefined && Number.isFinite(Number(raw.paragraphSpacingPt))) {
+    result.paragraphSpacingPt = Math.max(0, Number(raw.paragraphSpacingPt));
   }
   if (raw?.repeatRole === 'header' || raw?.repeatRole === 'footer') {
     result.repeatRole = raw.repeatRole;

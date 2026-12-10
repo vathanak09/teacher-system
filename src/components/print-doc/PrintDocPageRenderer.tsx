@@ -26,6 +26,8 @@ import {
 export const PRINT_DOC_CONTENT_CSS = `
 .bsis-print-doc-sheet {
   box-sizing: border-box;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
   color-adjust: exact !important;
@@ -55,6 +57,8 @@ ${LANG_TYPOGRAPHY_CSS_RULES}
   outline: none;
   word-wrap: break-word;
   overflow-wrap: break-word;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
   -webkit-user-select: text;
   user-select: text;
   -webkit-touch-callout: default;
@@ -377,6 +381,10 @@ export function getFloatingElementBoxStyle(el: PrintFloatingElement): React.CSSP
     if (el.fontWeight) base.fontWeight = el.fontWeight;
     if (el.lineHeight) base.lineHeight = el.lineHeight;
     if (el.letterSpacingPx) base.letterSpacing = `${el.letterSpacingPx}px`;
+    if (el.wordSpacingPx) base.wordSpacing = `${el.wordSpacingPx}px`;
+    if (el.paragraphSpacingPt !== undefined) {
+      (base as Record<string, unknown>)['--bsis-para-gap'] = `${el.paragraphSpacingPt}pt`;
+    }
   }
 
   return base;

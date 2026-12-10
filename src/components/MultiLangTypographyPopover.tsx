@@ -54,7 +54,7 @@ export default function MultiLangTypographyPanel({
   const [customFontSource, setCustomFontSource] = useState<'google' | 'pc'>('google');
 
   const isSidebarDark = variant === 'sidebar-dark';
-  const minSize = unit === 'pt' ? 6 : 10;
+  const minSize = unit === 'pt' ? 3 : 10;
   const maxSize = unit === 'pt' ? 60 : 56;
   const stepSize = unit === 'pt' ? 0.5 : 1;
 

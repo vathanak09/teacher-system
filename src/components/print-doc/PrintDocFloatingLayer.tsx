@@ -465,16 +465,45 @@ export function FloatingElementInspectorBar({
             <option value="__custom__">+ Font ផ្ទាល់ខ្លួន...</option>
           </select>
 
-          <select
-            aria-label="ទំហំអក្សរ Textbox"
-            value={String(element.fontSizePt || 11)}
-            onChange={(e) => onUpdate({ fontSizePt: Number(e.target.value) })}
-            style={{ height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
-          >
-            {DOC_FONT_SIZES_PT.map((sz) => (
-              <option key={sz} value={sz}>{sz}pt</option>
-            ))}
-          </select>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+            <button
+              type="button"
+              onClick={() => {
+                const cur = element.fontSizePt || 11;
+                const step = cur <= 6 ? 0.5 : 1;
+                onUpdate({ fontSizePt: Math.max(3, Number((cur - step).toFixed(1))) });
+              }}
+              style={{ ...pillStyle, padding: '0 5px', fontWeight: 700 }}
+              title="បន្ថយទំហំអក្សរ (រហូតដល់ 3pt)"
+            >
+              A−
+            </button>
+            <select
+              aria-label="ទំហំអក្សរ Textbox"
+              value={String(element.fontSizePt || 11)}
+              onChange={(e) => onUpdate({ fontSizePt: Math.max(3, Number(e.target.value) || 11) })}
+              style={{ height: '24px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.72rem' }}
+            >
+              {element.fontSizePt && !DOC_FONT_SIZES_PT.includes(element.fontSizePt) ? (
+                <option value={String(element.fontSizePt)}>{element.fontSizePt}pt</option>
+              ) : null}
+              {DOC_FONT_SIZES_PT.map((sz) => (
+                <option key={sz} value={sz}>{sz}pt</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                const cur = element.fontSizePt || 11;
+                const step = cur < 6 ? 0.5 : 1;
+                onUpdate({ fontSizePt: Math.min(96, Number((cur + step).toFixed(1))) });
+              }}
+              style={{ ...pillStyle, padding: '0 5px', fontWeight: 700 }}
+              title="បង្កើនទំហំអក្សរ"
+            >
+              A+
+            </button>
+          </div>
 
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 600 }}>
             <span>អក្សរ:</span>
@@ -557,6 +586,21 @@ export function FloatingElementInspectorBar({
             </button>
           ) : null}
 
+          <span
+            style={{
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              color: '#4f46e5',
+              background: '#eef2ff',
+              border: '1px solid #c7d2fe',
+              borderRadius: '5px',
+              padding: '2px 6px',
+            }}
+            title="លោកអ្នកអាចប្រើឧបករណ៍ Toolbar ខាងលើ (B, I, U, Color, Spacing, Alignment, Font, 3pt...) សម្រាប់អក្សរក្នុង Textbox នេះបានដូចអត្ថបទធម្មតា!"
+          >
+            ✨ កែអក្សរពី Toolbar ខាងលើបាន (3pt+)
+          </span>
+
           {(element.repeatRole === 'header' || element.repeatRole === 'footer') && onInjectToken ? (
             <div
               style={{
@@ -616,6 +660,21 @@ export function FloatingElementInspectorBar({
             </button>
           ) : null}
 
+          <span
+            style={{
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              color: '#4f46e5',
+              background: '#eef2ff',
+              border: '1px solid #c7d2fe',
+              borderRadius: '5px',
+              padding: '2px 6px',
+            }}
+            title="លោកអ្នកអាចប្រើឧបករណ៍ Toolbar ខាងលើ (B, I, U, Color, Spacing, Alignment, Font, 3pt...) សម្រាប់អក្សរក្នុង Textbox នេះបានដូចអត្ថបទធម្មតា!"
+          >
+            ✨ កែអក្សរពី Toolbar ខាងលើបាន (3pt+)
+          </span>
+
           {(element.repeatRole === 'header' || element.repeatRole === 'footer') && onInjectToken ? (
             <div
               style={{
@@ -658,11 +717,18 @@ export function FloatingElementInspectorBar({
 }
 
 interface FloatingEditableBodyProps {
+  elementId: string;
   html: string;
   onChangeHtml: (nextHtml: string) => void;
+  onBodyContextUpdate?: (elementId: string, bodyEl: HTMLDivElement) => void;
 }
 
-function FloatingEditableBody({ html, onChangeHtml }: FloatingEditableBodyProps) {
+function FloatingEditableBody({
+  elementId,
+  html,
+  onChangeHtml,
+  onBodyContextUpdate,
+}: FloatingEditableBodyProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const lastHtmlRef = useRef<string>('');
 
@@ -680,10 +746,17 @@ function FloatingEditableBody({ html, onChangeHtml }: FloatingEditableBodyProps)
       contentEditable
       suppressContentEditableWarning
       className="bsis-print-doc-content"
+      data-floating-editable-id={elementId}
+      onFocus={(e) => onBodyContextUpdate?.(elementId, e.currentTarget)}
+      onClick={(e) => onBodyContextUpdate?.(elementId, e.currentTarget)}
+      onKeyUp={(e) => onBodyContextUpdate?.(elementId, e.currentTarget)}
+      onMouseUp={(e) => onBodyContextUpdate?.(elementId, e.currentTarget)}
+      onTouchEnd={(e) => onBodyContextUpdate?.(elementId, e.currentTarget)}
       onInput={(e) => {
         const next = e.currentTarget.innerHTML;
         lastHtmlRef.current = next;
         onChangeHtml(next);
+        onBodyContextUpdate?.(elementId, e.currentTarget);
       }}
       onPointerDown={(e) => e.stopPropagation()}
       style={{
@@ -706,6 +779,7 @@ export interface PrintDocFloatingLayerProps {
   tokenContext?: HeaderFooterTokenContext;
   onSelect: (id: string | null) => void;
   onUpdateElement: (id: string, patch: Partial<PrintFloatingElement>) => void;
+  onBodyContextUpdate?: (elementId: string, bodyEl: HTMLDivElement) => void;
   onCrossPageHover?: (targetPageId: string | null) => void;
   onDraggingChange?: (dragging: boolean) => void;
   onMoveToOtherPage?: (
@@ -764,6 +838,7 @@ export default function PrintDocFloatingLayer({
   tokenContext,
   onSelect,
   onUpdateElement,
+  onBodyContextUpdate,
   onCrossPageHover,
   onDraggingChange,
   onMoveToOtherPage,
@@ -852,8 +927,8 @@ export default function PrintDocFloatingLayer({
             onUpdateElement(el.id, { xMm: rawX, yMm: rawY });
           } else {
             movedOutOfSourceBounds = false;
-            const nextX = Math.max(-4, Math.min(pageWMm - 10, rawX));
-            const nextY = Math.max(-4, Math.min(pageHMm - 8, rawY));
+            const nextX = Math.max(-4, Math.min(pageWMm - 4, rawX));
+            const nextY = Math.max(-4, Math.min(pageHMm - 3, rawY));
             onUpdateElement(el.id, { xMm: nextX, yMm: nextY });
           }
         }
@@ -1065,8 +1140,10 @@ export default function PrintDocFloatingLayer({
                     />
                   ) : (
                     <FloatingEditableBody
+                      elementId={el.id}
                       html={el.html || '<p style="margin:0;"><br /></p>'}
                       onChangeHtml={(nextHtml) => onUpdateElement(el.id, { html: nextHtml })}
+                      onBodyContextUpdate={onBodyContextUpdate}
                     />
                   )}
                 </>
