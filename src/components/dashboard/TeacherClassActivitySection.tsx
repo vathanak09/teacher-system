@@ -12,6 +12,7 @@ import CustomDatePicker from '@/components/CustomDatePicker';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import ClassTodoListPanel, { ClassTodoListPanelHandle } from '@/components/classes/ClassTodoListPanel';
 import { teachingRecordService } from '@/services/db';
+import DashboardSection from './DashboardSection';
 import { EnrichedClassSummary } from './dashboardMetrics';
 import {
   EnrichedTeachingRecord,
@@ -318,10 +319,10 @@ export default function TeacherClassActivitySection({
 
   useBackClose(isRecordModalOpen, closeRecordModal, 'dashboard-teaching-record-modal');
 
-  // Precompute per-class teaching records slices (latest 3 + total counts)
+  // Precompute per-class teaching records slices (latest 1 + total counts)
   const classActivityList = useMemo(() => {
     return classes.map((ec) => {
-      const recordSlice = getLatestClassTeachingRecords(ec.cls, teachingRecords, 3);
+      const recordSlice = getLatestClassTeachingRecords(ec.cls, teachingRecords, 1);
       return {
         ec,
         recordSlice,
@@ -458,102 +459,81 @@ export default function TeacherClassActivitySection({
   const firstClassId = classes[0]?.cls?.id || '';
 
   return (
-    <section style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-      {/* Section Header */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '0.65rem',
-        }}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <AppIcon name="book-open" size={19} style={{ color: '#2563eb' }} />
-            <h2
+    <>
+      <DashboardSection
+        title="កំណត់ត្រាបង្រៀន & To-Do List តាមថ្នាក់"
+        subtitle="បង្ហាញកំណត់ត្រាបង្រៀនចុងក្រោយ ១ និងបញ្ជី To-Do List ផ្ទាល់ខ្លួនរបស់គ្រូ — គ្រីសរួចរក្សាទុកក្នុងកន្លែងធ្វើរួច"
+        icon="book-open"
+        accentColor="#2563eb"
+        badge={`${classes.length} ថ្នាក់`}
+        actions={
+          <>
+            {firstClassId && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openAddRecordModal(firstClassId)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                    padding: '0.42rem 0.78rem',
+                    borderRadius: '9px',
+                    border: '1px solid rgba(37, 99, 235, 0.28)',
+                    background: 'rgba(37, 99, 235, 0.12)',
+                    color: '#2563eb',
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <AppIcon name="plus" size={14} />
+                  <span>បន្ថែមកំណត់ត្រា</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => todoPanelRefs.current[firstClassId]?.openAddModal()}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                    padding: '0.42rem 0.78rem',
+                    borderRadius: '9px',
+                    border: '1px solid rgba(13, 148, 136, 0.28)',
+                    background: 'rgba(13, 148, 136, 0.12)',
+                    color: '#0d9488',
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <AppIcon name="plus" size={14} />
+                  <span>បន្ថែម To-Do</span>
+                </button>
+              </>
+            )}
+            <Link
+              href="/dashboard/classes"
               style={{
-                margin: 0,
-                fontSize: '1.04rem',
-                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.2rem',
+                padding: '0.42rem 0.65rem',
+                borderRadius: '9px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-primary)',
                 color: 'var(--text-primary)',
+                fontSize: '0.77rem',
+                fontWeight: 700,
+                textDecoration: 'none',
               }}
             >
-              កំណត់ត្រាបង្រៀន & To-Do List តាមថ្នាក់ ({classes.length} ថ្នាក់)
-            </h2>
-          </div>
-          <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-            កត់ត្រាបង្រៀន 3 ចុងក្រោយ និងបញ្ជី To-Do List ផ្ទាល់ខ្លួនរបស់គ្រូ — គ្រីសរួចរក្សាទុកក្នុងកន្លែងធ្វើរួច
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {firstClassId && (
-            <>
-              <button
-                type="button"
-                onClick={() => openAddRecordModal(firstClassId)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.32rem',
-                  padding: '0.42rem 0.78rem',
-                  borderRadius: '9px',
-                  border: '1px solid rgba(37, 99, 235, 0.25)',
-                  background: 'rgba(37, 99, 235, 0.1)',
-                  color: '#2563eb',
-                  fontSize: '0.78rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                }}
-              >
-                <AppIcon name="plus" size={14} />
-                <span>បន្ថែមកំណត់ត្រា</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => todoPanelRefs.current[firstClassId]?.openAddModal()}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.32rem',
-                  padding: '0.42rem 0.78rem',
-                  borderRadius: '9px',
-                  border: '1px solid rgba(13, 148, 136, 0.25)',
-                  background: 'rgba(13, 148, 136, 0.1)',
-                  color: '#0d9488',
-                  fontSize: '0.78rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                }}
-              >
-                <AppIcon name="plus" size={14} />
-                <span>បន្ថែម To-Do</span>
-              </button>
-            </>
-          )}
-          <Link
-            href="/dashboard/classes"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.2rem',
-              padding: '0.42rem 0.65rem',
-              borderRadius: '9px',
-              border: '1px solid var(--border-color)',
-              background: 'var(--main-bg)',
-              color: 'var(--text-primary)',
-              fontSize: '0.77rem',
-              fontWeight: 700,
-              textDecoration: 'none',
-            }}
-          >
-            <span>ទំព័រថ្នាក់រៀន</span>
-            <AppIcon name="chevron-right" size={13} />
-          </Link>
-        </div>
-      </div>
+              <span>ទំព័រថ្នាក់រៀន</span>
+              <AppIcon name="chevron-right" size={13} />
+            </Link>
+          </>
+        }
+      >
 
       {/* Per-Class Cards Grid */}
       {classes.length === 0 ? (
@@ -709,7 +689,7 @@ export default function TeacherClassActivitySection({
                   </div>
                 </div>
 
-                {/* List 1: Latest 3 Teaching Records */}
+                {/* List 1: Latest 1 Teaching Record */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <div
                     style={{
@@ -722,7 +702,7 @@ export default function TeacherClassActivitySection({
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
                       <AppIcon name="book-open" size={15} style={{ color: '#2563eb' }} />
                       <span style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        កំណត់ត្រាបង្រៀន (3 ចុងក្រោយ)
+                        កំណត់ត្រាបង្រៀន (ចុងក្រោយ)
                       </span>
                     </div>
                     <span
@@ -783,7 +763,7 @@ export default function TeacherClassActivitySection({
                           onDelete={handleDeleteRecord}
                         />
                       ))}
-                      {recordSlice.totalCount > 3 && (
+                      {recordSlice.totalCount > 1 && (
                         <button
                           type="button"
                           onClick={() =>
@@ -805,7 +785,7 @@ export default function TeacherClassActivitySection({
                         >
                           <span>
                             {showAllRecords
-                              ? 'បង្រួមមក 3 ចុងក្រោយ'
+                              ? 'បង្រួមមក 1 ចុងក្រោយ'
                               : `មើលទាំងអស់ (${recordSlice.totalCount})`}
                           </span>
                           <AppIcon
@@ -819,24 +799,27 @@ export default function TeacherClassActivitySection({
                 </div>
 
                 {/* List 2: Per-Teacher Checkbox To-Do List + Saved Done Archive */}
-                <ClassTodoListPanel
-                  ref={(el) => {
-                    todoPanelRefs.current[cls.id] = el;
-                  }}
-                  classId={cls.id}
-                  classNameLabel={cls.className || cls.classCode}
-                  tasks={tasks}
-                  teacherId={resolvedTeacherId}
-                  teacherName={resolvedTeacherName}
-                  teacherMatchIds={resolvedMatchIds}
-                  isAdminAllTeachers={false}
-                  compact={true}
-                />
+                <div style={{ paddingTop: '0.7rem', borderTop: '1px dashed var(--border-color)' }}>
+                  <ClassTodoListPanel
+                    ref={(el) => {
+                      todoPanelRefs.current[cls.id] = el;
+                    }}
+                    classId={cls.id}
+                    classNameLabel={cls.className || cls.classCode}
+                    tasks={tasks}
+                    teacherId={resolvedTeacherId}
+                    teacherName={resolvedTeacherName}
+                    teacherMatchIds={resolvedMatchIds}
+                    isAdminAllTeachers={false}
+                    compact={true}
+                  />
+                </div>
               </div>
             );
           })}
         </div>
       )}
+      </DashboardSection>
 
       {/* Teaching Record Add / Edit Modal (Portal) */}
       {isRecordModalOpen &&
@@ -1043,6 +1026,6 @@ export default function TeacherClassActivitySection({
           </div>,
           document.body
         )}
-    </section>
+    </>
   );
 }

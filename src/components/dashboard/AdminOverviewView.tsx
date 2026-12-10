@@ -22,6 +22,7 @@ import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
 import TopicPrintQueuePanel from '@/components/teacher-tracking/TopicPrintQueuePanel';
 import { filterTopicPrintRequests, TopicPrintRequest } from '@/components/teacher-tracking/topicPrintModel';
 import { topicPrintRequestService } from '@/services/db';
+import DashboardSection from './DashboardSection';
 import {
   EnrichedClassSummary,
   TeacherReportRow,
@@ -454,7 +455,7 @@ export default function AdminOverviewView({
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.05rem' }}>
+    <div className="dashboard-stack">
       {/* Executive Header Banner */}
       <div
         className="glass-panel"
@@ -542,6 +543,13 @@ export default function AdminOverviewView({
       )}
 
       {/* 1. Five School KPIs — Featured Span + 2x2 Grid on Mobile, 5 Columns on Desktop */}
+      <DashboardSection
+        title="ស្ថិតិសង្ខេបទូទាំងសាលា"
+        subtitle="សិស្សកំពុងសិក្សា • ចំណូល • ដល់ថ្ងៃបង់ • វត្តមាន • គ្រូ និងថ្នាក់សកម្ម"
+        icon="activity"
+        accentColor="#0284c7"
+        badge={`ខែ ${shortScoreMonthKh}`}
+      >
       <div className="dashboard-admin-kpi-grid">
         {/* KPI 1: Total Students Across School (spans 2 cols on mobile for symmetrical 1 + 2x2 layout) */}
         <Link
@@ -762,34 +770,18 @@ export default function AdminOverviewView({
           </div>
         </Link>
       </div>
+      </DashboardSection>
 
       {/* 2. Per-Teacher Teaching Report & Drill-down */}
-      <div className="glass-panel" style={{ padding: '0', borderRadius: '18px', overflow: 'hidden' }}>
-        <div
-          style={{
-            padding: '0.95rem 1.15rem',
-            borderBottom: '1px solid var(--border-color)',
-            background: 'var(--main-bg)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <AppIcon name="users" size={18} style={{ color: 'var(--primary-color, #2563eb)' }} />
-            <div>
-              <h2 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                របាយការណ៍បង្រៀនតាមគ្រូម្នាក់ៗ ({filteredTeacherReports.length} នាក់)
-              </h2>
-              <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                ស្ថានភាពវត្តមាន ({isAttendanceToday ? 'ថ្ងៃនេះ' : attendanceDateShortKh}) • ការបញ្ចូលពិន្ទុ ({scoreMonthKh}) • សៀវភៅបង្រៀន • ថ្ងៃទី ២០ រាប់ខែថ្មី
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+      <DashboardSection
+        title="របាយការណ៍បង្រៀនតាមគ្រូម្នាក់ៗ"
+        subtitle={`ស្ថានភាពវត្តមាន (${isAttendanceToday ? 'ថ្ងៃនេះ' : attendanceDateShortKh}) • ការបញ្ចូលពិន្ទុ (${scoreMonthKh}) • សៀវភៅបង្រៀន • ថ្ងៃទី ២០ រាប់ខែថ្មី`}
+        icon="users"
+        accentColor="#4f46e5"
+        badge={`${filteredTeacherReports.length} នាក់`}
+        noBodyPadding={true}
+        actions={
+          <>
             {onChangeHiddenTeacherIds && eligibleTeacherReports.length > 0 && (
               <MultiSelectDropdown
                 options={teacherVisibilityOptions}
@@ -846,7 +838,7 @@ export default function AdminOverviewView({
                   padding: '0.36rem 0.68rem',
                   border: 'none',
                   background:
-                    teacherViewMode === 'cards' ? 'var(--primary-color, #2563eb)' : 'transparent',
+                    teacherViewMode === 'cards' ? '#4f46e5' : 'transparent',
                   color: teacherViewMode === 'cards' ? '#ffffff' : 'var(--text-secondary)',
                   fontWeight: 700,
                   fontSize: '0.75rem',
@@ -862,7 +854,7 @@ export default function AdminOverviewView({
                   padding: '0.36rem 0.68rem',
                   border: 'none',
                   background:
-                    teacherViewMode === 'table' ? 'var(--primary-color, #2563eb)' : 'transparent',
+                    teacherViewMode === 'table' ? '#4f46e5' : 'transparent',
                   color: teacherViewMode === 'table' ? '#ffffff' : 'var(--text-secondary)',
                   fontWeight: 700,
                   fontSize: '0.75rem',
@@ -872,8 +864,9 @@ export default function AdminOverviewView({
                 តារាង
               </button>
             </div>
-          </div>
-        </div>
+          </>
+        }
+      >
 
         {teacherViewMode === 'table' ? (
           <div style={{ overflowX: 'auto' }}>
@@ -1343,9 +1336,16 @@ export default function AdminOverviewView({
             )}
           </div>
         )}
-      </div>
+      </DashboardSection>
 
       {/* 3. School Analytics Charts Row */}
+      <DashboardSection
+        title="ក្រាហ្វិកវិភាគហិរញ្ញវត្ថុ & ទិន្នន័យសិស្ស"
+        subtitle="ចំណូលប្រចាំខែ (៦ ខែចុងក្រោយ) • ស្ថានភាពបង់ប្រាក់ • សិស្សសកម្មតាមវេន ឬកម្រិត"
+        icon="bar-chart"
+        accentColor="#059669"
+        badge="3 ក្រាហ្វិក"
+      >
       <div
         style={{
           display: 'grid',
@@ -1492,8 +1492,20 @@ export default function AdminOverviewView({
           </div>
         </div>
       </div>
+      </DashboardSection>
 
       {/* 4. Attention Needed Box */}
+      <DashboardSection
+        title="ចំណុចត្រូវយកចិត្តទុកដាក់បន្ទាន់"
+        subtitle="សិស្សហួសថ្ងៃបង់ប្រាក់យូរជាងគេ និងថ្នាក់រៀនត្រូវពិនិត្យសម្អាតឈ្មោះសិស្ស"
+        icon="alert-triangle"
+        accentColor="#e11d48"
+        badge={
+          finance.dueAndOverdueCount + classesNeedingCleanup.length > 0
+            ? `${finance.dueAndOverdueCount + classesNeedingCleanup.length} ករណី`
+            : 'ស្អាតល្អ'
+        }
+      >
       <div
         style={{
           display: 'grid',
@@ -1714,6 +1726,7 @@ export default function AdminOverviewView({
           )}
         </div>
       </div>
+      </DashboardSection>
     </div>
   );
 }

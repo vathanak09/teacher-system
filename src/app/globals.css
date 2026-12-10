@@ -1760,6 +1760,139 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
 }
 
 /* ==========================================================================
+   Home Dashboard Distinct Section Containers (Admin & Teacher)
+   ========================================================================== */
+.dashboard-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+}
+
+.dashboard-section {
+  --section-accent: var(--primary-color, #2563eb);
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--section-accent) 24%, var(--border-color));
+  border-top: 3.5px solid var(--section-accent);
+  background: color-mix(in srgb, var(--section-accent) 3.5%, var(--card-bg));
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.05);
+  overflow: hidden;
+}
+
+[data-theme='dark'] .dashboard-section {
+  border-color: color-mix(in srgb, var(--section-accent) 32%, var(--border-color));
+  background: color-mix(in srgb, var(--section-accent) 6%, var(--card-bg));
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.24);
+}
+
+.dashboard-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  padding: 0.85rem 1.15rem;
+  background: color-mix(in srgb, var(--section-accent) 8.5%, var(--bg-secondary));
+  border-bottom: 1px solid color-mix(in srgb, var(--section-accent) 18%, var(--border-color));
+}
+
+[data-theme='dark'] .dashboard-section-header {
+  background: color-mix(in srgb, var(--section-accent) 13%, var(--bg-secondary));
+  border-bottom-color: color-mix(in srgb, var(--section-accent) 24%, var(--border-color));
+}
+
+.dashboard-section-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--section-accent) 16%, var(--bg-primary));
+  border: 1px solid color-mix(in srgb, var(--section-accent) 30%, transparent);
+  color: var(--section-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dashboard-section-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.28;
+}
+
+.dashboard-section-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--section-accent) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--section-accent) 28%, transparent);
+  color: var(--section-accent);
+  white-space: nowrap;
+}
+
+.dashboard-section-subtitle {
+  margin: 0.16rem 0 0;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.dashboard-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.dashboard-section-body {
+  padding: 1.05rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.dashboard-section-body-flush {
+  padding: 0;
+  gap: 0;
+}
+
+@media (max-width: 640px) {
+  .dashboard-stack {
+    gap: 0.95rem;
+  }
+  .dashboard-section {
+    border-radius: 14px;
+    border-top-width: 3px;
+  }
+  .dashboard-section-header {
+    padding: 0.68rem 0.75rem;
+    gap: 0.5rem;
+  }
+  .dashboard-section-icon {
+    width: 31px;
+    height: 31px;
+    border-radius: 8px;
+  }
+  .dashboard-section-title {
+    font-size: 0.92rem;
+  }
+  .dashboard-section-subtitle {
+    font-size: 0.71rem;
+  }
+  .dashboard-section-body {
+    padding: 0.68rem 0.65rem;
+    gap: 0.68rem;
+  }
+  .dashboard-section-body-flush {
+    padding: 0;
+  }
+}
+
+/* ==========================================================================
    Home Dashboard Responsive Bento Grids (Desktop & Mobile 2-Column Compact)
    ========================================================================== */
 .dashboard-kpi-grid {

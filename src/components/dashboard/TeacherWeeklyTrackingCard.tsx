@@ -380,16 +380,13 @@ export default function TeacherWeeklyTrackingCard({
       : null;
 
   return (
-    <div
-      className="surface-card"
-      style={{
-        padding: '1.1rem 1.15rem',
-        borderRadius: '18px',
-        border: '1px solid var(--border-color)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.95rem',
-      }}
+    <section
+      className="dashboard-section"
+      style={
+        {
+          '--section-accent': '#0d9488',
+        } as React.CSSProperties
+      }
     >
       <style>{`
         .teacher-weekly-entry-grid {
@@ -405,29 +402,9 @@ export default function TeacherWeeklyTrackingCard({
       `}</style>
 
       {/* Card Header + Live Save State */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', minWidth: 0 }}>
-          <div
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '11px',
-              background: 'rgba(13, 148, 136, 0.12)',
-              color: '#0d9488',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
+      <div className="dashboard-section-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', minWidth: 0, flex: '1 1 240px' }}>
+          <div className="dashboard-section-icon">
             <AppIcon name="clipboard-check" size={18} strokeWidth={2.2} />
           </div>
           <div style={{ minWidth: 0 }}>
@@ -439,26 +416,10 @@ export default function TeacherWeeklyTrackingCard({
                 flexWrap: 'wrap',
               }}
             >
-              <h3
-                style={{
-                  margin: 0,
-                  fontSize: '0.98rem',
-                  fontWeight: 800,
-                  color: 'var(--text-primary)',
-                }}
-              >
+              <h2 className="dashboard-section-title">
                 តាមដាន និងកត់ត្រាការងារប្រចាំសប្តាហ៍
-              </h3>
-              <span
-                style={{
-                  padding: '0.12rem 0.5rem',
-                  borderRadius: '999px',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  background: 'rgba(79, 70, 229, 0.1)',
-                  color: '#4f46e5',
-                }}
-              >
+              </h2>
+              <span className="dashboard-section-badge">
                 ខែ {trackingMonthKh}
               </span>
               {isAdminInspecting && (
@@ -476,20 +437,13 @@ export default function TeacherWeeklyTrackingCard({
                 </span>
               )}
             </div>
-            <p
-              style={{
-                margin: '0.2rem 0 0',
-                fontSize: '0.77rem',
-                color: 'var(--text-secondary)',
-                lineHeight: 1.45,
-              }}
-            >
+            <p className="dashboard-section-subtitle">
               បញ្ចូលចំនួន Topic, កិច្ចការផ្ទះ, ថតវីដេអូ និងកិច្ចការពិសេស / ថ្នាក់ពិសេសដោយខ្លួនឯង (ភ្ជាប់ផ្ទាល់ជាមួយប្រព័ន្ធ Admin)
             </p>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+        <div className="dashboard-section-actions">
           {saveStatus === 'pending' && (
             <span
               style={{
@@ -601,6 +555,7 @@ export default function TeacherWeeklyTrackingCard({
         </div>
       </div>
 
+      <div className="dashboard-section-body">
       {/* Week Selector Tabs */}
       <div
         style={{
@@ -1241,6 +1196,7 @@ export default function TeacherWeeklyTrackingCard({
           }
         }}
       />
-    </div>
+      </div>
+    </section>
   );
 }

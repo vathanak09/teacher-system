@@ -28,6 +28,7 @@ import {
 } from '@/components/teacher-tracking/trackingModel';
 import TeacherWeeklyTrackingCard from './TeacherWeeklyTrackingCard';
 import TeacherClassActivitySection from './TeacherClassActivitySection';
+import DashboardSection from './DashboardSection';
 import {
   EnrichedClassSummary,
   TeacherReportRow,
@@ -177,7 +178,7 @@ export default function TeacherDashboardView({
     teacherReport.scoreClassesComplete > 0 || teacherReport.scoreClassesPartial > 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+    <div className="dashboard-stack">
       {/* Optional Admin Inspection Banner */}
       {isAdminInspecting && (
         <div
@@ -528,6 +529,13 @@ export default function TeacherDashboardView({
       )}
 
       {/* 2. Four Core Teacher KPIs — 2x2 Grid on Mobile, 4 Columns on Desktop */}
+      <DashboardSection
+        title="ទិដ្ឋភាពសង្ខេបថ្ងៃនេះ"
+        subtitle="ថ្នាក់ទទួលបន្ទុក • សិស្សសរុប • វត្តមានថ្ងៃនេះ • ស្ថានភាពពិន្ទុ"
+        icon="activity"
+        accentColor="#6366f1"
+        badge={`ខែ ${shortScoreMonthKh}`}
+      >
       <div className="dashboard-kpi-grid">
         {/* KPI 1: Assigned Classes */}
         <Link
@@ -715,6 +723,7 @@ export default function TeacherDashboardView({
           </div>
         </Link>
       </div>
+      </DashboardSection>
 
       {/* Per-Class Teaching Records & Checkbox To-Do List */}
       <TeacherClassActivitySection
@@ -762,8 +771,13 @@ export default function TeacherDashboardView({
         <div
           className="glass-panel"
           style={{
-            padding: '0.85rem 1.1rem',
+            padding: '0.9rem 1.15rem',
             borderRadius: '15px',
+            borderLeft: '4px solid #0d9488',
+            border: '1px solid rgba(13, 148, 136, 0.25)',
+            borderLeftWidth: '4px',
+            borderLeftColor: '#0d9488',
+            background: 'color-mix(in srgb, #0d9488 5%, var(--card-bg))',
             display: 'flex',
             flexDirection: 'column',
             gap: '0.6rem',
@@ -881,31 +895,13 @@ export default function TeacherDashboardView({
       )}
 
       {/* 3. My Classes & Today's Status Grid */}
-      <div>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '0.4rem',
-            marginBottom: '0.75rem',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <AppIcon
-              name="graduation-cap"
-              size={19}
-              style={{ color: 'var(--primary-color, #3b82f6)' }}
-            />
-            <h2 style={{ margin: 0, fontSize: '1.04rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              ថ្នាក់រៀនរបស់ខ្ញុំ & ស្ថានភាពថ្ងៃនេះ ({classes.length} ថ្នាក់)
-            </h2>
-          </div>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-            ចុចលើវត្តមាន ឬពិន្ទុ ដើម្បីចូលបំពេញទិន្នន័យភ្លាមៗ
-          </span>
-        </div>
+      <DashboardSection
+        title="ថ្នាក់រៀនរបស់ខ្ញុំ & ស្ថានភាពថ្ងៃនេះ"
+        subtitle="ចុចលើវត្តមាន ឬពិន្ទុ ដើម្បីចូលបំពេញទិន្នន័យភ្លាមៗ"
+        icon="graduation-cap"
+        accentColor="#7c3aed"
+        badge={`${classes.length} ថ្នាក់`}
+      >
 
         {classes.length === 0 ? (
           <div
@@ -1143,9 +1139,16 @@ export default function TeacherDashboardView({
             })}
           </div>
         )}
-      </div>
+      </DashboardSection>
 
       {/* 4. Charts Row */}
+      <DashboardSection
+        title="ក្រាហ្វិកវិភាគសៀវភៅ & លទ្ធផលពិន្ទុ"
+        subtitle={`វឌ្ឍនភាពសៀវភៅតាមថ្នាក់ និងសមាមាត្រនិទ្ទេស A–F (${scoreMonthKh})`}
+        icon="bar-chart"
+        accentColor="#d97706"
+        badge="2 ក្រាហ្វិក"
+      >
       <div
         style={{
           display: 'grid',
@@ -1268,6 +1271,7 @@ export default function TeacherDashboardView({
           )}
         </div>
       </div>
+      </DashboardSection>
     </div>
   );
 }

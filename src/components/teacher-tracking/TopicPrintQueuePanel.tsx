@@ -122,6 +122,7 @@ export default function TopicPrintQueuePanel({
         border: hasPending
           ? '1px solid rgba(245, 158, 11, 0.42)'
           : '1px solid rgba(16, 185, 129, 0.35)',
+        borderTop: hasPending ? '3.5px solid #f59e0b' : '3.5px solid #10b981',
         background: hasPending
           ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.09) 0%, var(--card-bg) 100%)'
           : 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, var(--card-bg) 100%)',
