@@ -367,7 +367,8 @@ export default function TopicPrintQueuePanel({
             >
               {displayedList.map((req) => {
                 const isPrinted = req.status === 'printed';
-                const href = buildTopicPostViewHref(req.postCode, req.postId);
+                const href = buildTopicPostViewHref(req.postCode, req.postId, req.externalUrl);
+                const isExternal = /^https?:\/\//i.test(href);
                 const weekLabel =
                   WEEK_META.find((w) => w.key === req.weekKey)?.label || req.weekKey;
 
@@ -423,8 +424,10 @@ export default function TopicPrintQueuePanel({
                       }}
                     >
                       {href && (
-                        <Link
+                        <a
                           href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -438,24 +441,38 @@ export default function TopicPrintQueuePanel({
                             textDecoration: 'none',
                             flexShrink: 0,
                           }}
-                          title="ចុចដើម្បីបើកមើលផុសមេរៀន"
+                          title="ចុចដើម្បីបើកលីងក្នុង Tab ថ្មី"
                         >
-                          <span>#{req.postCode || req.postId}</span>
+                          <span>{isExternal ? 'បើកលីង' : `#${req.postCode || req.postId}`}</span>
                           <AppIcon name="external-link" size={11} />
-                        </Link>
+                        </a>
                       )}
-                      <span
-                        style={{
-                          fontSize: '0.8rem',
-                          fontWeight: 700,
-                          color: 'var(--text-primary)',
-                          lineHeight: 1.38,
-                          flex: 1,
-                          minWidth: 0,
-                        }}
-                      >
-                        {req.topicTitle}
-                      </span>
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.12rem' }}>
+                        <span
+                          style={{
+                            fontSize: '0.8rem',
+                            fontWeight: 700,
+                            color: 'var(--text-primary)',
+                            lineHeight: 1.38,
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {req.topicTitle}
+                        </span>
+                        {req.lessonSubtitle && (
+                          <span
+                            style={{
+                              fontSize: '0.73rem',
+                              fontWeight: 600,
+                              color: '#4f46e5',
+                              lineHeight: 1.35,
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            ↳ {req.lessonSubtitle}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {req.attachments && req.attachments.length > 0 && (

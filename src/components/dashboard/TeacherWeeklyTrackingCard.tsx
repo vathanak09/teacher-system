@@ -796,23 +796,25 @@ export default function TeacherWeeklyTrackingCard({
                 setIsPrintModalOpen(true);
               }}
               style={{
-                height: '26px',
-                padding: '0 0.55rem',
-                borderRadius: '8px',
-                border: '1px solid rgba(59, 130, 246, 0.35)',
-                background: 'rgba(59, 130, 246, 0.12)',
-                color: '#2563eb',
-                fontSize: '0.72rem',
+                minHeight: '38px',
+                padding: '0.45rem 1rem',
+                borderRadius: '11px',
+                border: '1px solid rgba(59, 130, 246, 0.55)',
+                background: 'linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)',
+                color: '#ffffff',
+                fontSize: '0.86rem',
                 fontWeight: 800,
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.26rem',
+                gap: '0.4rem',
                 whiteSpace: 'nowrap',
+                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.32)',
+                letterSpacing: '0.01em',
               }}
-              title="ស្នើឱ្យសាលា Print Topic ដោយភ្ជាប់ Post ID"
+              title="ស្នើឱ្យសាលា Print Topic ដោយភ្ជាប់ Post ID ឬលីងមេរៀន"
             >
-              <AppIcon name="printer" size={12} />
+              <AppIcon name="printer" size={16} />
               <span>+ ស្នើ Print Topic</span>
             </button>
           </div>

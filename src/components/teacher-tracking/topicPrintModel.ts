@@ -40,6 +40,10 @@ export interface TopicPrintRequest {
   postId: string;
   postCollection: 'lessons' | 'methodologies' | '';
   topicTitle: string;
+  /** Optional subtitle / specific lesson typed by the teacher inside that post */
+  lessonSubtitle: string;
+  /** Optional external link (Google Docs, Drive, website, etc.) */
+  externalUrl: string;
   classId: string;
   className: string;
   copies: number;
@@ -395,13 +399,23 @@ function convertKhmerDigits(raw: string): string {
   return String(raw || '').replace(/[០-៩]/g, (ch) => KHMER_DIGITS[ch] ?? ch);
 }
 
+export function isExternalHttpUrl(raw: string): boolean {
+  const s = String(raw || '').trim();
+  if (!/^https?:\/\/\S+$/i.test(s)) return false;
+  // Internal app post links (/dashboard/view/CODE or /p/CODE) should be parsed as Post IDs instead
+  if (/(?:\/dashboard\/view\/|\/p\/)[^/?#\s]+/i.test(s)) return false;
+  return true;
+}
+
 /**
  * Normalizes a Post ID input from Khmer digits, URLs (`/dashboard/view/4821`, `/p/4821`),
  * or prefixed formats (`#4821`, `ID: 4821`).
+ * Returns empty string if input is an external http(s) URL (handled via externalUrl).
  */
 export function normalizePostCodeInput(raw: string): string {
   let s = convertKhmerDigits(String(raw || '')).trim();
   if (!s) return '';
+  if (isExternalHttpUrl(s)) return '';
 
   const routeMatch = s.match(/(?:\/dashboard\/view\/|\/p\/)([^/?#\s]+)/i);
   if (routeMatch && routeMatch[1]) {
@@ -417,10 +431,22 @@ export function normalizePostCodeInput(raw: string): string {
 }
 
 /**
- * Builds the internal post viewer route `/dashboard/view/<code>` for clickable links.
+ * Builds the clickable href (external URL or internal `/dashboard/view/<code>`) for opening in a new tab.
  */
-export function buildTopicPostViewHref(postCode?: string, postId?: string): string {
-  const cleanCode = normalizePostCodeInput(postCode || '');
+export function buildTopicPostViewHref(
+  postCode?: string,
+  postId?: string,
+  externalUrl?: string
+): string {
+  const cleanExternal = String(externalUrl || '').trim();
+  if (/^https?:\/\/\S+$/i.test(cleanExternal)) {
+    return cleanExternal;
+  }
+  const rawCode = String(postCode || '').trim();
+  if (isExternalHttpUrl(rawCode)) {
+    return rawCode;
+  }
+  const cleanCode = normalizePostCodeInput(rawCode);
   const code = cleanCode || String(postId || '').trim();
   return code ? `/dashboard/view/${encodeURIComponent(code)}` : '';
 }
@@ -510,13 +536,21 @@ export function normalizeTopicPrintRequest(raw: any): TopicPrintRequest | null {
   const weekKey = String(raw.weekKey || '').trim() as WeekKey;
   const teacherId = String(raw.teacherId || '').trim();
   const topicTitle = String(raw.topicTitle || '').trim();
+  const lessonSubtitle = String(raw.lessonSubtitle || '').trim();
+  const rawExternal = String(raw.externalUrl || '').trim();
+  const externalUrl =
+    /^https?:\/\/\S+$/i.test(rawExternal)
+      ? rawExternal
+      : isExternalHttpUrl(String(raw.postCode || ''))
+        ? String(raw.postCode || '').trim()
+        : '';
   const postCode = normalizePostCodeInput(String(raw.postCode || ''));
   const attachments = normalizeTopicPrintAttachments(raw.attachments);
 
   if (!id || !monthKey || !VALID_WEEKS.has(weekKey) || !teacherId) {
     return null;
   }
-  if (!topicTitle && !postCode && attachments.length === 0) {
+  if (!topicTitle && !postCode && !externalUrl && attachments.length === 0) {
     return null;
   }
 
@@ -538,7 +572,9 @@ export function normalizeTopicPrintRequest(raw: any): TopicPrintRequest | null {
     postCollection,
     topicTitle:
       topicTitle ||
-      (postCode ? `Topic #${postCode}` : attachments[0]?.originalName || 'Topic'),
+      (postCode ? `Topic #${postCode}` : externalUrl ? 'Topic Link' : attachments[0]?.originalName || 'Topic'),
+    lessonSubtitle,
+    externalUrl,
     classId: String(raw.classId || '').trim(),
     className: String(raw.className || '').trim(),
     copies,
@@ -565,6 +601,8 @@ export function buildTopicPrintRequestPayload(input: {
   postId?: string;
   postCollection?: 'lessons' | 'methodologies' | '';
   topicTitle: string;
+  lessonSubtitle?: string;
+  externalUrl?: string;
   classId?: string;
   className?: string;
   copies: number;
@@ -577,13 +615,21 @@ export function buildTopicPrintRequestPayload(input: {
 }): Omit<TopicPrintRequest, 'id'> {
   const nowIso = String(input.nowIso || new Date().toISOString()).trim();
   const existing = input.existing || null;
+  const cleanExternal = String(input.externalUrl || '').trim();
+  const safeExternal =
+    /^https?:\/\/\S+$/i.test(cleanExternal)
+      ? cleanExternal
+      : isExternalHttpUrl(input.postCode || '')
+        ? String(input.postCode || '').trim()
+        : '';
   const cleanCode = normalizePostCodeInput(input.postCode || '');
   const cleanAttachments = normalizeTopicPrintAttachments(
     input.attachments !== undefined ? input.attachments : existing?.attachments || []
   );
   const cleanTitle =
     String(input.topicTitle || '').trim() ||
-    (cleanCode ? `Topic #${cleanCode}` : cleanAttachments[0]?.originalName || '');
+    (cleanCode ? `Topic #${cleanCode}` : safeExternal ? 'Topic Link' : cleanAttachments[0]?.originalName || '');
+  const cleanSubtitle = String(input.lessonSubtitle || '').trim();
   const rawCopies = Number(input.copies);
   const safeCopies = Number.isFinite(rawCopies) && rawCopies >= 1 ? Math.round(rawCopies) : 1;
 
@@ -606,6 +652,8 @@ export function buildTopicPrintRequestPayload(input: {
     postId: String(input.postId || '').trim(),
     postCollection: col,
     topicTitle: cleanTitle,
+    lessonSubtitle: cleanSubtitle,
+    externalUrl: safeExternal,
     classId: String(input.classId || '').trim(),
     className: String(input.className || '').trim(),
     copies: safeCopies,

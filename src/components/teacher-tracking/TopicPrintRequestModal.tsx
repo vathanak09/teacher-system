@@ -31,6 +31,7 @@ import {
   computeDefaultCopiesForClass,
   formatFileSizeCompact,
   getAttachmentFileTypeMeta,
+  isExternalHttpUrl,
   matchCatalogPosts,
   normalizePostCodeInput,
 } from './topicPrintModel';
@@ -124,8 +125,10 @@ export function TopicPrintRequestModal({
   const [postQuery, setPostQuery] = useState('');
   const [postCode, setPostCode] = useState('');
   const [postId, setPostId] = useState('');
+  const [externalUrl, setExternalUrl] = useState('');
   const [postCollection, setPostCollection] = useState<'lessons' | 'methodologies' | ''>('');
   const [topicTitle, setTopicTitle] = useState('');
+  const [lessonSubtitle, setLessonSubtitle] = useState('');
   const [classId, setClassId] = useState('');
   const [className, setClassName] = useState('');
   const [copies, setCopies] = useState(1);
@@ -230,11 +233,13 @@ export function TopicPrintRequestModal({
 
     if (editingRequest) {
       titleManuallyEditedRef.current = true;
-      setPostQuery(editingRequest.postCode || editingRequest.postId || '');
+      setPostQuery(editingRequest.externalUrl || editingRequest.postCode || editingRequest.postId || '');
       setPostCode(editingRequest.postCode || '');
       setPostId(editingRequest.postId || '');
+      setExternalUrl(editingRequest.externalUrl || '');
       setPostCollection(editingRequest.postCollection || '');
       setTopicTitle(editingRequest.topicTitle || '');
+      setLessonSubtitle(editingRequest.lessonSubtitle || '');
       setClassId(editingRequest.classId || '');
       setClassName(editingRequest.className || '');
       setCopies(Math.max(1, editingRequest.copies || 1));
@@ -246,8 +251,10 @@ export function TopicPrintRequestModal({
       setPostQuery('');
       setPostCode('');
       setPostId('');
+      setExternalUrl('');
       setPostCollection('');
       setTopicTitle('');
+      setLessonSubtitle('');
       if (classOptions.length === 1) {
         const onlyClass = classOptions[0];
         setClassId(onlyClass.id);
@@ -297,9 +304,18 @@ export function TopicPrintRequestModal({
     [catalog, postQuery]
   );
 
-  // Automatically bind exact Post ID & auto-fill title when user enters an exact Post ID
+  // Automatically bind exact Post ID, external URL link, & auto-fill title when user enters an exact Post ID or Link
   useEffect(() => {
     if (!isOpen) return;
+    const rawQ = postQuery.trim();
+    if (isExternalHttpUrl(rawQ)) {
+      setExternalUrl(rawQ);
+      setPostCode('');
+      setPostId('');
+      setPostCollection('');
+      return;
+    }
+    setExternalUrl('');
     if (exactMatch) {
       setPostCode(exactMatch.postCode || exactMatch.id);
       setPostId(exactMatch.id);
@@ -327,6 +343,7 @@ export function TopicPrintRequestModal({
     setPostQuery(code);
     setPostCode(code);
     setPostId(item.id);
+    setExternalUrl('');
     setPostCollection(item.collectionName);
     setTopicTitle(item.title);
     titleManuallyEditedRef.current = false;
@@ -364,8 +381,8 @@ export function TopicPrintRequestModal({
   );
 
   const previewHref = useMemo(
-    () => buildTopicPostViewHref(postCode, postId),
-    [postCode, postId]
+    () => buildTopicPostViewHref(postCode, postId, externalUrl),
+    [postCode, postId, externalUrl]
   );
 
   const isDriveConnected = Boolean(driveConfig?.scriptUrl || hasEnvDriveConfig);
@@ -484,10 +501,12 @@ export function TopicPrintRequestModal({
       return;
     }
     const cleanTitle = topicTitle.trim();
+    const cleanSubtitle = lessonSubtitle.trim();
     const cleanCode = normalizePostCodeInput(postCode);
+    const cleanExternal = externalUrl.trim();
 
-    if (!cleanTitle && !cleanCode && attachments.length === 0) {
-      setErrorMsg('សូមបញ្ចូលចំណងជើង Topic, Post ID ឬ Upload ឯកសារជាមុនសិន។');
+    if (!cleanTitle && !cleanCode && !cleanExternal && attachments.length === 0) {
+      setErrorMsg('សូមបញ្ចូលចំណងជើង Topic, Post ID/លីង ឬ Upload ឯកសារជាមុនសិន។');
       return;
     }
 
@@ -501,8 +520,10 @@ export function TopicPrintRequestModal({
         teacherName,
         postCode: cleanCode,
         postId,
+        externalUrl: cleanExternal,
         postCollection,
         topicTitle: cleanTitle,
+        lessonSubtitle: cleanSubtitle,
         classId,
         className,
         copies,
@@ -658,25 +679,33 @@ export function TopicPrintRequestModal({
                   color: 'var(--text-secondary)',
                 }}
               >
-                Post ID ឬ ស្វែងរកមេរៀន
+                Post ID, លីងមេរៀន ឬ ស្វែងរកមេរៀន
               </label>
               {previewHref && (
-                <Link
+                <a
                   href={previewHref}
                   target="_blank"
+                  rel="noopener noreferrer"
                   style={{
                     fontSize: '0.75rem',
-                    fontWeight: 700,
-                    color: '#2563eb',
+                    fontWeight: 800,
+                    color: '#ffffff',
+                    background: '#2563eb',
+                    padding: '0.2rem 0.55rem',
+                    borderRadius: '7px',
                     textDecoration: 'none',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '0.25rem',
+                    gap: '0.28rem',
                   }}
                 >
-                  <span>បើកមើលផុស #{normalizePostCodeInput(postCode) || postId}</span>
+                  <span>
+                    {externalUrl
+                      ? 'បើកលីងក្នុង Tab ថ្មី'
+                      : `បើកផុស #${normalizePostCodeInput(postCode) || postId} (Tab ថ្មី)`}
+                  </span>
                   <AppIcon name="external-link" size={12} />
-                </Link>
+                </a>
               )}
             </div>
 
@@ -689,7 +718,7 @@ export function TopicPrintRequestModal({
                   setPostQuery(e.target.value);
                   setShowSuggestions(true);
                 }}
-                placeholder="វាយលេខ Post ID (ឧ. 4821) ឬឈ្មោះមេរៀន..."
+                placeholder="វាយ Post ID (ឧ. 4821), ឈ្មោះមេរៀន ឬបិទភ្ជាប់ Link (https://...)..."
                 style={{
                   width: '100%',
                   boxSizing: 'border-box',
@@ -709,6 +738,7 @@ export function TopicPrintRequestModal({
                     setPostQuery('');
                     setPostCode('');
                     setPostId('');
+                    setExternalUrl('');
                     setPostCollection('');
                   }}
                   style={{
@@ -882,6 +912,38 @@ export function TopicPrintRequestModal({
                 background: 'var(--bg-secondary)',
                 color: 'var(--text-primary)',
                 fontSize: '0.9rem',
+                fontWeight: 600,
+              }}
+            />
+          </div>
+
+          {/* 2b. Lesson Subtitle (specific lesson / section inside the post typed by teacher) */}
+          <div>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '0.8rem',
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                marginBottom: '0.32rem',
+              }}
+            >
+              ចំណងជើងរង / មេរៀនជាក់លាក់ក្នុងផុស (Subtitle — ស្រេចចិត្ត)
+            </label>
+            <input
+              type="text"
+              value={lessonSubtitle}
+              onChange={(e) => setLessonSubtitle(e.target.value)}
+              placeholder="ឧ. Lesson 4: Past Simple · ទំព័រ 12-14 ឬផ្នែកដែលត្រូវ Print..."
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '0.54rem 0.78rem',
+                borderRadius: '10px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                fontSize: '0.86rem',
                 fontWeight: 600,
               }}
             />
@@ -1586,7 +1648,8 @@ export function TopicPrintCellList({
     <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? '0.32rem' : '0.42rem' }}>
       {requests.map((req) => {
         const isPrinted = req.status === 'printed';
-        const href = buildTopicPostViewHref(req.postCode, req.postId);
+        const href = buildTopicPostViewHref(req.postCode, req.postId, req.externalUrl);
+        const isExternal = /^https?:\/\//i.test(href);
 
         return (
           <div
@@ -1615,8 +1678,10 @@ export function TopicPrintCellList({
               }}
             >
               {href && (
-                <Link
+                <a
                   href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -1630,25 +1695,38 @@ export function TopicPrintCellList({
                     textDecoration: 'none',
                     flexShrink: 0,
                   }}
-                  title="ចុចដើម្បីបើកមើលមេរៀន"
+                  title="ចុចដើម្បីបើកលីងក្នុង Tab ថ្មី"
                 >
-                  <span>#{req.postCode || req.postId}</span>
+                  <span>{isExternal ? 'បើកលីង' : `#${req.postCode || req.postId}`}</span>
                   <AppIcon name="external-link" size={10} />
-                </Link>
+                </a>
               )}
-              <span
-                style={{
-                  fontSize: compact ? '0.74rem' : '0.78rem',
-                  fontWeight: 700,
-                  color: 'var(--text-primary)',
-                  lineHeight: 1.35,
-                  wordBreak: 'break-word',
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {req.topicTitle}
-              </span>
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
+                <span
+                  style={{
+                    fontSize: compact ? '0.74rem' : '0.78rem',
+                    fontWeight: 700,
+                    color: 'var(--text-primary)',
+                    lineHeight: 1.35,
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {req.topicTitle}
+                </span>
+                {req.lessonSubtitle && (
+                  <span
+                    style={{
+                      fontSize: compact ? '0.68rem' : '0.72rem',
+                      fontWeight: 600,
+                      color: '#4f46e5',
+                      lineHeight: 1.3,
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    ↳ {req.lessonSubtitle}
+                  </span>
+                )}
+              </div>
             </div>
 
             {req.attachments && req.attachments.length > 0 && (

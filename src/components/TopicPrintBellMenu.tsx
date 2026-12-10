@@ -44,6 +44,8 @@ export default function TopicPrintBellMenu({
   const [anchorRect, setAnchorRect] = useState<{
     top: number;
     right: number;
+    left?: number;
+    isMobile: boolean;
   } | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -71,10 +73,18 @@ export default function TopicPrintBellMenu({
   const updateAnchorPosition = () => {
     if (!triggerRef.current || typeof window === 'undefined') return;
     const rect = triggerRef.current.getBoundingClientRect();
-    setAnchorRect({
-      top: Math.min(rect.bottom + 8, window.innerHeight - 220),
-      right: Math.max(12, window.innerWidth - rect.right),
-    });
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isMobile = vw < 640;
+    const top = Math.max(48, Math.min(rect.bottom + 8, vh - 260));
+    if (isMobile) {
+      setAnchorRect({ top, left: 10, right: 10, isMobile: true });
+      return;
+    }
+    const popoverWidth = Math.min(400, vw - 24);
+    const maxRight = Math.max(12, vw - popoverWidth - 12);
+    const clampedRight = Math.max(12, Math.min(vw - rect.right, maxRight));
+    setAnchorRect({ top, right: clampedRight, isMobile: false });
   };
 
   useEffect(() => {
@@ -198,8 +208,17 @@ export default function TopicPrintBellMenu({
               position: 'fixed',
               top: `${anchorRect.top}px`,
               right: `${anchorRect.right}px`,
-              width: 'min(390px, calc(100vw - 24px))',
-              maxHeight: '72vh',
+              ...(anchorRect.isMobile
+                ? {
+                    left: `${anchorRect.left ?? 10}px`,
+                    width: 'auto',
+                    maxWidth: 'calc(100vw - 20px)',
+                    maxHeight: `calc(100vh - ${anchorRect.top + 14}px)`,
+                  }
+                : {
+                    width: 'min(400px, calc(100vw - 24px))',
+                    maxHeight: '72vh',
+                  }),
               zIndex: 10450,
               background: 'var(--modal-bg, var(--card-bg, var(--bg-primary)))',
               border: '1px solid var(--border-color)',
@@ -208,6 +227,7 @@ export default function TopicPrintBellMenu({
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
+              boxSizing: 'border-box',
             }}
           >
             {/* Header */}
@@ -339,7 +359,8 @@ export default function TopicPrintBellMenu({
               ) : (
                 displayed.map((req) => {
                   const isPrinted = req.status === 'printed';
-                  const href = buildTopicPostViewHref(req.postCode, req.postId);
+                  const href = buildTopicPostViewHref(req.postCode, req.postId, req.externalUrl);
+                  const isExternal = /^https?:\/\//i.test(href);
                   const weekLabel =
                     WEEK_META.find((w) => w.key === req.weekKey)?.label || req.weekKey;
 
@@ -395,8 +416,10 @@ export default function TopicPrintBellMenu({
                         }}
                       >
                         {href && (
-                          <Link
+                          <a
                             href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             onClick={() => setIsOpen(false)}
                             style={{
                               display: 'inline-flex',
@@ -411,23 +434,38 @@ export default function TopicPrintBellMenu({
                               textDecoration: 'none',
                               flexShrink: 0,
                             }}
+                            title="ចុចបើកលីងក្នុង Tab ថ្មី"
                           >
-                            <span>#{req.postCode || req.postId}</span>
+                            <span>{isExternal ? 'បើកលីង' : `#${req.postCode || req.postId}`}</span>
                             <AppIcon name="external-link" size={10} />
-                          </Link>
+                          </a>
                         )}
-                        <span
-                          style={{
-                            fontSize: '0.78rem',
-                            fontWeight: 700,
-                            color: 'var(--text-primary)',
-                            lineHeight: 1.35,
-                            flex: 1,
-                            minWidth: 0,
-                          }}
-                        >
-                          {req.topicTitle}
-                        </span>
+                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.12rem' }}>
+                          <span
+                            style={{
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                              color: 'var(--text-primary)',
+                              lineHeight: 1.35,
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            {req.topicTitle}
+                          </span>
+                          {req.lessonSubtitle && (
+                            <span
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                color: '#4f46e5',
+                                lineHeight: 1.32,
+                                wordBreak: 'break-word',
+                              }}
+                            >
+                              ↳ {req.lessonSubtitle}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {req.attachments && req.attachments.length > 0 && (
