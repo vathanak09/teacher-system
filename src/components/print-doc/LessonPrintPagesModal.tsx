@@ -10,6 +10,7 @@ import {
   DuplexFlipMode,
   DuplexPrintFilter,
   DuplexSideChoice,
+  HeaderFooterTokenContext,
   LessonPrintPage,
   LessonPrintPreset,
   PRINT_TEMPLATE_MAP,
@@ -23,6 +24,14 @@ import {
   normalizePrintPresetsList,
   serializePrintPresetsForDb,
 } from './printDocTypes';
+import { canDeletePreset, stampPresetOwner } from './printDocPermissions';
+import {
+  PRINT_ZOOM_MAX,
+  PRINT_ZOOM_MIN,
+  PRINT_ZOOM_PRESETS,
+  stepPrintZoom,
+  usePinchAndWheelZoom,
+} from './printDocZoom';
 import { loadPostPrintData, savePostPrintPresetsOnly } from '@/services/db';
 import PrintDocPageRenderer, { PRINT_DOC_CONTENT_CSS } from './PrintDocPageRenderer';
 
@@ -37,6 +46,10 @@ export interface LessonPrintPagesModalProps {
   presets?: LessonPrintPreset[];
   sourcePost?: any;
   initialSelectedDocId?: string;
+  userRole?: string;
+  userId?: string;
+  userName?: string;
+  editPrintPagesLabel?: string;
   onSavePresets?: (presets: LessonPrintPreset[]) => Promise<void> | void;
   onEditPrintPages?: () => void;
 }
@@ -52,6 +65,10 @@ export default function LessonPrintPagesModal({
   presets: rawPresets,
   sourcePost,
   initialSelectedDocId,
+  userRole,
+  userId,
+  userName,
+  editPrintPagesLabel,
   onSavePresets,
   onEditPrintPages,
 }: LessonPrintPagesModalProps) {
@@ -65,6 +82,41 @@ export default function LessonPrintPagesModal({
   const [zoomOverride, setZoomOverride] = useState<'auto' | number>('auto');
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(false);
   const [showControlsPanel, setShowControlsPanel] = useState<boolean>(true);
+  const [resolvedUser, setResolvedUser] = useState<{
+    role: string;
+    userId: string;
+    authorName: string;
+  }>(() => ({
+    role: userRole || '',
+    userId: userId || '',
+    authorName: userName || '',
+  }));
+
+  useEffect(() => {
+    let nextRole = userRole || '';
+    let nextUid = userId || '';
+    let nextName = userName || '';
+    if (typeof window !== 'undefined') {
+      if (!nextRole) nextRole = localStorage.getItem('userRole') || '';
+      if (!nextUid) nextUid = localStorage.getItem('userId') || '';
+      if (!nextName) nextName = localStorage.getItem('authorName') || '';
+    }
+    setResolvedUser({ role: nextRole, userId: nextUid, authorName: nextName });
+  }, [userRole, userId, userName, isOpen]);
+
+  const canRemovePreset = useMemo(
+    () => canDeletePreset({ role: resolvedUser.role }),
+    [resolvedUser.role]
+  );
+
+  const modalTokenContext: HeaderFooterTokenContext = useMemo(
+    () => ({
+      postTitle,
+      postCode,
+      authorName: sourcePost?.author || resolvedUser.authorName,
+    }),
+    [postCode, postTitle, resolvedUser.authorName, sourcePost?.author]
+  );
 
   // Duplex (Print ត្រឡប់ ២ មុខ) settings
   const [duplexEnabled, setDuplexEnabled] = useState<boolean>(false);
@@ -511,6 +563,26 @@ export default function LessonPrintPagesModal({
   const safeSingleIdx = Math.min(Math.max(0, singleIndex), Math.max(0, selectedPages.length - 1));
   const currentSinglePage = selectedPages[safeSingleIdx] || null;
 
+  const effectiveModalZoom = useMemo(() => {
+    if (zoomOverride !== 'auto') return zoomOverride;
+    if (layoutMode === 'a4_tiled') {
+      const a4W = tiledSheets[0]?.spec?.a4WidthPx || 794;
+      return Math.min(1, Math.max(0.26, previewWidth / a4W));
+    }
+    if (currentSinglePage) {
+      const dims = getPageDimensions(currentSinglePage.template, currentSinglePage.orientation);
+      return Math.min(1.15, Math.max(0.28, previewWidth / dims.widthPx));
+    }
+    return Math.min(1, Math.max(0.32, previewWidth / 794));
+  }, [currentSinglePage, layoutMode, previewWidth, tiledSheets, zoomOverride]);
+
+  usePinchAndWheelZoom({
+    containerRef: previewAreaRef,
+    effectiveZoom: effectiveModalZoom,
+    setZoomMode: setZoomOverride,
+    enabled: isOpen,
+  });
+
   const setPageCopies = (pageId: string, nextCount: number) => {
     const clamped = Math.max(1, Math.min(60, nextCount));
     setCopiesMap((prev) => ({ ...prev, [pageId]: clamped }));
@@ -691,20 +763,23 @@ export default function LessonPrintPagesModal({
       const targetId =
         mode === 'update' && activePresetId ? activePresetId : generatePrintPresetId();
 
-      const nextPreset: LessonPrintPreset = {
-        id: targetId,
-        name: baseName,
-        selectedPageIds: checkedOriginalPageIds,
-        copiesMap: cleanCopies,
-        layoutMode,
-        showCutLines,
-        duplexEnabled,
-        pageSideMap: cleanSides,
-        duplexFlipMode,
-        duplexSideFilter,
-        ...(presetSetAsDefault ? { isDefault: true } : {}),
-        updatedAt: now,
-      };
+      const nextPreset: LessonPrintPreset = stampPresetOwner(
+        {
+          id: targetId,
+          name: baseName,
+          selectedPageIds: checkedOriginalPageIds,
+          copiesMap: cleanCopies,
+          layoutMode,
+          showCutLines,
+          duplexEnabled,
+          pageSideMap: cleanSides,
+          duplexFlipMode,
+          duplexSideFilter,
+          ...(presetSetAsDefault ? { isDefault: true } : {}),
+          updatedAt: now,
+        },
+        resolvedUser
+      );
 
       const baseList = presetSetAsDefault
         ? savedPresets.map((pr) => {
@@ -766,6 +841,7 @@ export default function LessonPrintPagesModal({
 
   const handleDeletePreset = useCallback(
     async (presetId: string) => {
+      if (!canRemovePreset) return;
       const nextList = savedPresets.filter((pr) => pr.id !== presetId);
       if (activePresetId === presetId) {
         setActivePresetId(null);
@@ -774,7 +850,7 @@ export default function LessonPrintPagesModal({
       }
       await persistPresets(nextList);
     },
-    [activePresetId, persistPresets, savedPresets]
+    [activePresetId, canRemovePreset, persistPresets, savedPresets]
   );
 
   const handleQuickPrintPreset = useCallback(
@@ -1046,7 +1122,7 @@ export default function LessonPrintPagesModal({
               }}
             >
               <AppIcon name="edit" size={14} />
-              <span>កែប្រែ</span>
+              <span>{editPrintPagesLabel || 'កែប្រែ'}</span>
             </button>
           )}
 
@@ -1212,6 +1288,7 @@ export default function LessonPrintPagesModal({
                 >
                   <AppIcon name="star" size={11} />
                 </button>
+                {canRemovePreset && (
                 <button
                   type="button"
                   onClick={() => handleDeletePreset(pr.id)}
@@ -1231,6 +1308,7 @@ export default function LessonPrintPagesModal({
                 >
                   <AppIcon name="x" size={11} />
                 </button>
+                )}
               </div>
             </div>
           );
@@ -1881,27 +1959,74 @@ export default function LessonPrintPagesModal({
                 <span>បង្ហាញបន្ទាត់កាត់ (Cut Lines)</span>
               </label>
             )}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
               <span style={{ color: '#94a3b8' }}>ទំហំមើល (Zoom):</span>
-              <select
-                value={zoomOverride === 'auto' ? 'auto' : String(zoomOverride)}
-                onChange={(e) => setZoomOverride(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
-                style={{
-                  background: '#1e293b',
-                  color: '#f8fafc',
-                  border: '1px solid rgba(148, 163, 184, 0.3)',
-                  borderRadius: '6px',
-                  padding: '0.2rem 0.45rem',
-                  fontSize: '0.75rem',
-                }}
-              >
-                <option value="auto">សមល្មម (Auto)</option>
-                <option value="0.6">60%</option>
-                <option value="0.75">75%</option>
-                <option value="0.9">90%</option>
-                <option value="1">100%</option>
-                <option value="1.2">120%</option>
-              </select>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setZoomOverride(stepPrintZoom(effectiveModalZoom, -1))}
+                  disabled={effectiveModalZoom <= PRINT_ZOOM_MIN + 0.01}
+                  style={{
+                    background: '#1e293b',
+                    color: '#f8fafc',
+                    border: '1px solid rgba(148, 163, 184, 0.3)',
+                    borderRadius: '6px',
+                    height: '26px',
+                    width: '26px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    opacity: effectiveModalZoom <= PRINT_ZOOM_MIN + 0.01 ? 0.4 : 1,
+                  }}
+                  title="បង្រួម"
+                >
+                  <AppIcon name="zoom-out" size={12} />
+                </button>
+                <select
+                  value={zoomOverride === 'auto' ? 'auto' : String(zoomOverride)}
+                  onChange={(e) => setZoomOverride(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
+                  style={{
+                    background: '#1e293b',
+                    color: '#f8fafc',
+                    border: '1px solid rgba(148, 163, 184, 0.3)',
+                    borderRadius: '6px',
+                    padding: '0.2rem 0.45rem',
+                    fontSize: '0.75rem',
+                  }}
+                >
+                  <option value="auto">សមល្មម ({Math.round(effectiveModalZoom * 100)}%)</option>
+                  {typeof zoomOverride === 'number' && !PRINT_ZOOM_PRESETS.includes(zoomOverride) ? (
+                    <option value={String(zoomOverride)}>{Math.round(zoomOverride * 100)}%</option>
+                  ) : null}
+                  {PRINT_ZOOM_PRESETS.map((z) => (
+                    <option key={z} value={String(z)}>
+                      {Math.round(z * 100)}%
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setZoomOverride(stepPrintZoom(effectiveModalZoom, 1))}
+                  disabled={effectiveModalZoom >= PRINT_ZOOM_MAX - 0.01}
+                  style={{
+                    background: '#1e293b',
+                    color: '#f8fafc',
+                    border: '1px solid rgba(148, 163, 184, 0.3)',
+                    borderRadius: '6px',
+                    height: '26px',
+                    width: '26px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    opacity: effectiveModalZoom >= PRINT_ZOOM_MAX - 0.01 ? 0.4 : 1,
+                  }}
+                  title="ពង្រីក (រហូតដល់ 250%)"
+                >
+                  <AppIcon name="zoom-in" size={12} />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2229,20 +2354,159 @@ export default function LessonPrintPagesModal({
         </aside>
         )}
 
-        {/* RIGHT PREVIEW & PRINTABLE SHEETS CONTAINER */}
+        {/* RIGHT PREVIEW & PRINTABLE SHEETS COLUMN */}
         <div
-          ref={previewAreaRef}
           style={{
             flex: 1,
-            overflow: 'auto',
-            padding: isCompactViewport ? '0.65rem 0.45rem' : '1.25rem',
-            background: '#334155',
+            minWidth: 0,
+            minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.85rem',
+            overflow: 'hidden',
+            background: '#334155',
           }}
         >
+          {/* STICKY PREVIEW ZOOM BAR (Always accessible up to 250% + Mobile Pinch hint) */}
+          <div
+            className="no-print"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.45rem',
+              flexWrap: 'wrap',
+              padding: isCompactViewport ? '0.35rem 0.55rem' : '0.4rem 0.9rem',
+              background: '#1e293b',
+              borderBottom: '1px solid rgba(148, 163, 184, 0.2)',
+              color: '#e2e8f0',
+              fontSize: '0.74rem',
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ color: '#cbd5e1', fontWeight: 700, fontSize: '0.72rem' }}>
+              {hasPrintableOutput
+                ? `មើលមុនព្រីន · ${selectedPages.length} ទំព័រ`
+                : 'ជ្រើសឯកសារ Print ខាងក្រោម ឬបន្ទះខាងឆ្វេង'}
+            </span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', marginLeft: 'auto' }}>
+              {isCompactViewport && (
+                <span style={{ fontSize: '0.67rem', color: '#94a3b8', fontWeight: 600 }}>
+                  Pinch 2 ម្រាម
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setZoomOverride(stepPrintZoom(effectiveModalZoom, -1))}
+                disabled={effectiveModalZoom <= PRINT_ZOOM_MIN + 0.01}
+                style={{
+                  height: '26px',
+                  minWidth: '26px',
+                  padding: '0 0.35rem',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(148, 163, 184, 0.35)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#f8fafc',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  opacity: effectiveModalZoom <= PRINT_ZOOM_MIN + 0.01 ? 0.4 : 1,
+                }}
+                title="បង្រួម (Zoom Out)"
+              >
+                <AppIcon name="zoom-out" size={13} />
+              </button>
+              <select
+                aria-label="Preview Zoom Preset"
+                value={zoomOverride === 'auto' ? 'auto' : String(zoomOverride)}
+                onChange={(e) => setZoomOverride(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
+                style={{
+                  height: '26px',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(148, 163, 184, 0.35)',
+                  background: '#0f172a',
+                  color: '#f8fafc',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  padding: '0 0.35rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="auto">សមល្មម ({Math.round(effectiveModalZoom * 100)}%)</option>
+                {typeof zoomOverride === 'number' && !PRINT_ZOOM_PRESETS.includes(zoomOverride) ? (
+                  <option value={String(zoomOverride)}>{Math.round(zoomOverride * 100)}%</option>
+                ) : null}
+                {PRINT_ZOOM_PRESETS.map((z) => (
+                  <option key={z} value={String(z)}>
+                    {Math.round(z * 100)}%
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setZoomOverride(stepPrintZoom(effectiveModalZoom, 1))}
+                disabled={effectiveModalZoom >= PRINT_ZOOM_MAX - 0.01}
+                style={{
+                  height: '26px',
+                  minWidth: '26px',
+                  padding: '0 0.35rem',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(148, 163, 184, 0.35)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#f8fafc',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  opacity: effectiveModalZoom >= PRINT_ZOOM_MAX - 0.01 ? 0.4 : 1,
+                }}
+                title="ពង្រីក (រហូតដល់ 250%)"
+              >
+                <AppIcon name="zoom-in" size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomOverride(zoomOverride === 'auto' ? 1 : 'auto')}
+                style={{
+                  height: '26px',
+                  padding: '0 0.48rem',
+                  borderRadius: '6px',
+                  border: zoomOverride === 'auto' ? '1px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.35)',
+                  background: zoomOverride === 'auto' ? 'rgba(99, 102, 241, 0.25)' : 'rgba(255,255,255,0.08)',
+                  color: '#f8fafc',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title="ប្តូររវាង Auto-Fit និង 100%"
+              >
+                {zoomOverride === 'auto' ? 'Auto' : 'សមល្មម'}
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={previewAreaRef}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              touchAction: 'pan-x pan-y',
+              padding: isCompactViewport ? '0.65rem 0.45rem' : '1.25rem',
+              background: '#334155',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                minWidth: '100%',
+                width: 'max-content',
+                gap: '0.85rem',
+              }}
+            >
           {layoutMode === 'single_original' && selectedPages.length > 0 && (
             <div className="no-print" style={{ width: '100%', maxWidth: '820px' }}>
               <PrintSinglePageNavBar
@@ -2591,6 +2855,7 @@ export default function LessonPrintPagesModal({
                                     page={slotPage}
                                     pageNumber={slotPageNum}
                                     totalPages={Math.max(1, selectedPages.length)}
+                                    tokenContext={modalTokenContext}
                                     cutLineMode={cutMode}
                                   />
                                 );
@@ -2644,6 +2909,7 @@ export default function LessonPrintPagesModal({
                                 page={currentSinglePage}
                                 pageNumber={safeSingleIdx + 1}
                                 totalPages={Math.max(1, selectedPages.length)}
+                                tokenContext={modalTokenContext}
                               />
                             </div>
                           </div>
@@ -2654,6 +2920,8 @@ export default function LessonPrintPagesModal({
                 : null}
             </div>
           )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

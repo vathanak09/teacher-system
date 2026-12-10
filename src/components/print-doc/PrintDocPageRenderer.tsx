@@ -3,6 +3,7 @@
 import React from 'react';
 import {
   HeaderFooterDividerStyle,
+  HeaderFooterTokenContext,
   LessonPrintPage,
   PrintFloatingElement,
   formatPrintPageNumber,
@@ -463,16 +464,23 @@ export function PrintPageHeaderBand({
   page,
   pageNumber = 1,
   totalPages = 1,
+  tokenContext,
 }: {
   page: LessonPrintPage;
   pageNumber?: number;
   totalPages?: number;
+  tokenContext?: HeaderFooterTokenContext;
 }) {
   if (!shouldShowHeaderBand(page)) return null;
 
   const startNum = page.pageNumberStart ?? 1;
   const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
   const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const mergedCtx: HeaderFooterTokenContext = {
+    ...tokenContext,
+    printPageName: tokenContext?.printPageName || page.title,
+    docName: tokenContext?.docName || page.title,
+  };
   const showPgNumHere =
     Boolean(page.showPageNumber) &&
     Boolean(page.pageNumberPosition?.startsWith('header-')) &&
@@ -486,7 +494,7 @@ export function PrintPageHeaderBand({
 
   const resolvedText =
     page.showHeader && page.headerText
-      ? resolveHeaderFooterTokens(page.headerText, displayPageNum, displayTotal)
+      ? resolveHeaderFooterTokens(page.headerText, displayPageNum, displayTotal, mergedCtx)
       : '';
   const textSlot = page.headerAlign || 'left';
   const imgUrl = page.showHeader && page.headerImageUrl ? page.headerImageUrl.trim() : '';
@@ -593,16 +601,23 @@ export function PrintPageFooterBand({
   page,
   pageNumber = 1,
   totalPages = 1,
+  tokenContext,
 }: {
   page: LessonPrintPage;
   pageNumber?: number;
   totalPages?: number;
+  tokenContext?: HeaderFooterTokenContext;
 }) {
   if (!shouldShowFooterBand(page)) return null;
 
   const startNum = page.pageNumberStart ?? 1;
   const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
   const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const mergedCtx: HeaderFooterTokenContext = {
+    ...tokenContext,
+    printPageName: tokenContext?.printPageName || page.title,
+    docName: tokenContext?.docName || page.title,
+  };
   const showPgNumHere =
     Boolean(page.showPageNumber) &&
     (!page.pageNumberPosition || page.pageNumberPosition.startsWith('footer-')) &&
@@ -616,7 +631,7 @@ export function PrintPageFooterBand({
 
   const resolvedText =
     page.showFooter && page.footerText
-      ? resolveHeaderFooterTokens(page.footerText, displayPageNum, displayTotal)
+      ? resolveHeaderFooterTokens(page.footerText, displayPageNum, displayTotal, mergedCtx)
       : '';
   const textSlot = page.footerAlign || 'center';
   const imgUrl = page.showFooter && page.footerImageUrl ? page.footerImageUrl.trim() : '';
@@ -723,10 +738,12 @@ export function PrintPageWatermarkLayer({
   page,
   pageNumber = 1,
   totalPages = 1,
+  tokenContext,
 }: {
   page: LessonPrintPage;
   pageNumber?: number;
   totalPages?: number;
+  tokenContext?: HeaderFooterTokenContext;
 }) {
   if (!page.watermarkEnabled) return null;
   const isImage = page.watermarkType === 'image';
@@ -734,8 +751,13 @@ export function PrintPageWatermarkLayer({
   const startNum = page.pageNumberStart ?? 1;
   const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
   const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const mergedCtx: HeaderFooterTokenContext = {
+    ...tokenContext,
+    printPageName: tokenContext?.printPageName || page.title,
+    docName: tokenContext?.docName || page.title,
+  };
   const resolvedText = !isImage
-    ? resolveHeaderFooterTokens(page.watermarkText || '', displayPageNum, displayTotal).trim()
+    ? resolveHeaderFooterTokens(page.watermarkText || '', displayPageNum, displayTotal, mergedCtx).trim()
     : '';
 
   if (isImage && !imgUrl) return null;
@@ -840,6 +862,8 @@ export interface PrintDocPageRendererProps {
   /** Optional 1-based page number & total pages for automatic Page Numbering and {{page}}/{{total}} tokens */
   pageNumber?: number;
   totalPages?: number;
+  /** Optional token metadata context for Header/Footer/Watermark injection ({{post_name}}, {{post_code}}, {{print_page_name}}, etc.) */
+  tokenContext?: HeaderFooterTokenContext;
   /** Optional dashed cut line around the outer edge of this card (used in A4 tiling) */
   cutLineMode?: 'none' | 'right' | 'bottom' | 'both' | 'all';
   className?: string;
@@ -850,6 +874,7 @@ export default function PrintDocPageRenderer({
   page,
   pageNumber = 1,
   totalPages = 1,
+  tokenContext,
   cutLineMode = 'none',
   className,
   style,
@@ -864,6 +889,11 @@ export default function PrintDocPageRenderer({
   const startNum = page.pageNumberStart ?? 1;
   const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
   const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const mergedTokenContext: HeaderFooterTokenContext = {
+    ...tokenContext,
+    printPageName: tokenContext?.printPageName || page.title,
+    docName: tokenContext?.docName || page.title,
+  };
 
   const cutBorderStyle: React.CSSProperties = {};
   const cutRule = '0.5pt dashed #94a3b8';
@@ -904,7 +934,12 @@ export default function PrintDocPageRenderer({
         zIndex: 1,
       }}
     >
-      <PrintPageHeaderBand page={page} pageNumber={pageNumber} totalPages={totalPages} />
+      <PrintPageHeaderBand
+        page={page}
+        pageNumber={pageNumber}
+        totalPages={totalPages}
+        tokenContext={mergedTokenContext}
+      />
 
       <div
         style={{
@@ -934,7 +969,12 @@ export default function PrintDocPageRenderer({
         />
       </div>
 
-      <PrintPageFooterBand page={page} pageNumber={pageNumber} totalPages={totalPages} />
+      <PrintPageFooterBand
+        page={page}
+        pageNumber={pageNumber}
+        totalPages={totalPages}
+        tokenContext={mergedTokenContext}
+      />
     </div>
   );
 
@@ -964,7 +1004,12 @@ export default function PrintDocPageRenderer({
         ...style,
       }}
     >
-      <PrintPageWatermarkLayer page={page} pageNumber={pageNumber} totalPages={totalPages} />
+      <PrintPageWatermarkLayer
+        page={page}
+        pageNumber={pageNumber}
+        totalPages={totalPages}
+        tokenContext={mergedTokenContext}
+      />
 
       {hasFrame ? (
         <div
@@ -996,7 +1041,7 @@ export default function PrintDocPageRenderer({
         const rawElHtml = el.html || '';
         const resolvedElHtml =
           el.repeatRole === 'header' || el.repeatRole === 'footer'
-            ? resolveHeaderFooterTokens(rawElHtml, displayPageNum, displayTotal)
+            ? resolveHeaderFooterTokens(rawElHtml, displayPageNum, displayTotal, mergedTokenContext)
             : rawElHtml;
         return (
           <div key={el.id} style={boxStyle}>

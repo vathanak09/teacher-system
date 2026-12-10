@@ -95,6 +95,12 @@ interface AdvancedEditorProps {
   postCollection?: 'lessons' | 'methodologies' | 'posts';
   postTitle?: string;
   postCode?: string;
+  allowPostContentEdit?: boolean;
+  userRole?: string;
+  userId?: string;
+  userName?: string;
+  isPostOwner?: boolean;
+  postAuthorName?: string;
   onQuickSavePrintPages?: (pages: LessonPrintPage[], dirtyDocIds?: string[]) => Promise<void> | void;
 }
 
@@ -117,6 +123,12 @@ export default function AdvancedEditor({
   postCollection,
   postTitle,
   postCode,
+  allowPostContentEdit = true,
+  userRole,
+  userId,
+  userName,
+  isPostOwner,
+  postAuthorName,
   onQuickSavePrintPages,
 }: AdvancedEditorProps) {
   const [mounted, setMounted] = useState(false);
@@ -136,7 +148,8 @@ export default function AdvancedEditor({
   const quillWrapRef = useRef<HTMLDivElement | null>(null);
   const lastQuillSelectionRef = useRef<{ index: number; length: number } | null>(null);
 
-  const currentTab: AdvancedEditorTab = activeTab ?? internalTab;
+  const rawTab: AdvancedEditorTab = activeTab ?? internalTab;
+  const currentTab: AdvancedEditorTab = allowPostContentEdit ? rawTab : 'print';
 
   // Automatically load any Google Fonts & WenKai webfonts referenced inside the post HTML
   useEffect(() => {
@@ -507,6 +520,7 @@ export default function AdvancedEditor({
                 )}
               </button>
             )}
+            {allowPostContentEdit && (
             <button
               type="button"
               onClick={() => handleSelectTab('html')}
@@ -523,6 +537,8 @@ export default function AdvancedEditor({
             >
               HTML Style
             </button>
+            )}
+            {allowPostContentEdit && (
             <button
               type="button"
               onClick={() => handleSelectTab('word')}
@@ -539,6 +555,7 @@ export default function AdvancedEditor({
             >
               Word Style
             </button>
+            )}
           </div>
 
           {currentTab !== 'print' && (
@@ -596,6 +613,11 @@ export default function AdvancedEditor({
             onChange={onPrintPagesChange}
             postTitle={postTitle}
             postCode={postCode}
+            userRole={userRole}
+            userId={userId}
+            userName={userName}
+            isPostOwner={isPostOwner}
+            postAuthorName={postAuthorName}
             onQuickSave={onQuickSavePrintPages}
             onOpenPrintPreview={(docId) => {
               setPreviewDocId(docId);
@@ -723,6 +745,9 @@ export default function AdvancedEditor({
           pages={safePrintPages}
           presets={printPresets}
           initialSelectedDocId={previewDocId}
+          userRole={userRole}
+          userId={userId}
+          userName={userName}
           onSavePresets={async (nextPresets) => {
             onPrintPresetsChange?.(nextPresets);
             if (onQuickSavePrintPresets) {

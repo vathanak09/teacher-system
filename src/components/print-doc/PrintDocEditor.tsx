@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from '@/components/AppIcons';
 import { settingsService } from '@/services/db';
@@ -32,8 +32,10 @@ import MultiLangTypographyPanel from '@/components/MultiLangTypographyPopover';
 import EmojiSvgPickerPopover from './EmojiSvgPickerPopover';
 import {
   FloatingRepeatRole,
+  HEADER_FOOTER_TOKEN_DEFS,
   HeaderFooterAlign,
   HeaderFooterDividerStyle,
+  HeaderFooterTokenContext,
   LessonPrintPage,
   PageBorderStyle,
   PageNumberFormat,
@@ -61,8 +63,22 @@ import {
   getPageDimensions,
   groupPrintPagesIntoDocuments,
   normalizePrintDocStylePresetsList,
+  resolveHeaderFooterTokens,
   serializePrintDocStylePresetsForDb,
 } from './printDocTypes';
+import {
+  canDeletePreset,
+  canEditPrintPage,
+  isUserPostOwner,
+  stampPrintPageOwner,
+} from './printDocPermissions';
+import {
+  PRINT_ZOOM_MAX,
+  PRINT_ZOOM_MIN,
+  PRINT_ZOOM_PRESETS,
+  stepPrintZoom,
+  usePinchAndWheelZoom,
+} from './printDocZoom';
 import PrintDocFloatingLayer, {
   FloatingElementInspectorBar,
 } from './PrintDocFloatingLayer';
@@ -171,6 +187,11 @@ export interface PrintDocEditorProps {
   onChange: (pages: LessonPrintPage[]) => void;
   postTitle?: string;
   postCode?: string;
+  userRole?: string;
+  userId?: string;
+  userName?: string;
+  isPostOwner?: boolean;
+  postAuthorName?: string;
   onQuickSave?: (pages: LessonPrintPage[], dirtyDocIds?: string[]) => Promise<void> | void;
   onOpenPrintPreview?: (activeDocId?: string) => void;
 }
@@ -261,6 +282,16 @@ const popoverStyle: React.CSSProperties = {
   color: '#0f172a',
 };
 
+interface PopoverKeyboardHandlers {
+  onMouseDownCapture: (e: React.MouseEvent<HTMLElement>) => void;
+  onPointerDownCapture: (e: React.PointerEvent<HTMLElement>) => void;
+  onClick: (e: React.MouseEvent<HTMLElement>) => void;
+  onChange: (e: React.FormEvent<HTMLElement>) => void;
+  onBackdropCloseRestore?: () => void;
+}
+
+const PopoverKeyboardContext = createContext<PopoverKeyboardHandlers | null>(null);
+
 function ResponsivePopoverPanel({
   open,
   isMobile,
@@ -276,6 +307,7 @@ function ResponsivePopoverPanel({
   panelRef?: React.Ref<HTMLDivElement>;
   children: React.ReactNode;
 }) {
+  const kbHandlers = useContext(PopoverKeyboardContext);
   if (!open) return null;
   if (!isMobile) {
     return (
@@ -288,7 +320,16 @@ function ResponsivePopoverPanel({
   return createPortal(
     <div
       className="bsis-mobile-popover-backdrop"
-      onClick={onClose}
+      onMouseDownCapture={(e) => {
+        if ((e.target as HTMLElement | null)?.classList?.contains('bsis-mobile-popover-backdrop')) {
+          e.preventDefault();
+        }
+      }}
+      onPointerDownCapture={(e) => kbHandlers?.onPointerDownCapture(e)}
+      onClick={() => {
+        onClose();
+        kbHandlers?.onBackdropCloseRestore?.();
+      }}
       style={{
         position: 'fixed',
         inset: 0,
@@ -304,7 +345,13 @@ function ResponsivePopoverPanel({
       <div
         ref={panelRef}
         className="bsis-mobile-popover-sheet"
-        onClick={(e) => e.stopPropagation()}
+        onMouseDownCapture={(e) => kbHandlers?.onMouseDownCapture(e)}
+        onPointerDownCapture={(e) => kbHandlers?.onPointerDownCapture(e)}
+        onClick={(e) => {
+          e.stopPropagation();
+          kbHandlers?.onClick(e);
+        }}
+        onChange={(e) => kbHandlers?.onChange(e)}
         onMouseDown={(e) => e.stopPropagation()}
         style={{
           width: '100%',
@@ -388,6 +435,11 @@ export default function PrintDocEditor({
   onChange,
   postTitle,
   postCode,
+  userRole,
+  userId,
+  userName,
+  isPostOwner,
+  postAuthorName,
   onQuickSave,
   onOpenPrintPreview,
 }: PrintDocEditorProps) {
@@ -395,6 +447,27 @@ export default function PrintDocEditor({
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
   const [zoomMode, setZoomMode] = useState<'auto' | number>('auto');
   const [canvasContainerWidth, setCanvasContainerWidth] = useState<number>(820);
+  const [resolvedUser, setResolvedUser] = useState<{
+    role: string;
+    userId: string;
+    authorName: string;
+  }>(() => ({
+    role: userRole || '',
+    userId: userId || '',
+    authorName: userName || '',
+  }));
+
+  useEffect(() => {
+    let nextRole = userRole || '';
+    let nextUid = userId || '';
+    let nextName = userName || '';
+    if (typeof window !== 'undefined') {
+      if (!nextRole) nextRole = localStorage.getItem('userRole') || '';
+      if (!nextUid) nextUid = localStorage.getItem('userId') || '';
+      if (!nextName) nextName = localStorage.getItem('authorName') || '';
+    }
+    setResolvedUser({ role: nextRole, userId: nextUid, authorName: nextName });
+  }, [userRole, userId, userName]);
 
   // Responsive & collapsible toolbar / sidebar options for spacious mobile editing
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(false);
@@ -487,8 +560,13 @@ export default function PrintDocEditor({
     useState<Partial<PrintFloatingElement> | null>(null);
 
   // Refs
+  const editorShellRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const isKeyboardIntendedRef = useRef<boolean>(false);
+  const lastKeepKeyboardAtRef = useRef<number>(0);
+  const headerInputRef = useRef<HTMLInputElement | null>(null);
+  const footerInputRef = useRef<HTMLInputElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const lastExpandedRangeRef = useRef<Range | null>(null);
   const selectedImgRef = useRef<HTMLImageElement | null>(null);
@@ -592,6 +670,233 @@ export default function PrintDocEditor({
     () => (activeDocGroup ? activeDocGroup.pages : activePage ? [activePage] : []),
     [activeDocGroup, activePage]
   );
+
+  const isPostOwnerResolved = useMemo(() => {
+    if (typeof isPostOwner === 'boolean') return isPostOwner;
+    if (postAuthorName) {
+      return isUserPostOwner({ author: postAuthorName }, resolvedUser);
+    }
+    return false;
+  }, [isPostOwner, postAuthorName, resolvedUser]);
+
+  const canManagePresetsDelete = useMemo(
+    () => canDeletePreset({ role: resolvedUser.role }),
+    [resolvedUser.role]
+  );
+
+  const isPageEditable = useCallback(
+    (pg: LessonPrintPage | null | undefined) => {
+      if (!pg) return false;
+      if (!resolvedUser.role) return true;
+      return canEditPrintPage(pg, isPostOwnerResolved, resolvedUser);
+    },
+    [isPostOwnerResolved, resolvedUser]
+  );
+
+  const isActivePageEditable = useMemo(
+    () => isPageEditable(activePage),
+    [activePage, isPageEditable]
+  );
+
+  const editorTokenContext: HeaderFooterTokenContext = useMemo(
+    () => ({
+      postTitle,
+      postCode,
+      printPageName: activePage?.title || activeDocGroup?.title,
+      docName: activeDocGroup?.title || activePage?.title,
+      authorName: activePage?.createdByName || postAuthorName || resolvedUser.authorName,
+    }),
+    [
+      activeDocGroup?.title,
+      activePage?.createdByName,
+      activePage?.title,
+      postAuthorName,
+      postCode,
+      postTitle,
+      resolvedUser.authorName,
+    ]
+  );
+
+  const earlyDims = useMemo(
+    () =>
+      activePage
+        ? getPageDimensions(activePage.template, activePage.orientation)
+        : getPageDimensions('a4', 'portrait'),
+    [activePage]
+  );
+
+  const effectiveZoom =
+    zoomMode === 'auto'
+      ? Math.min(1, Math.max(0.32, canvasContainerWidth / earlyDims.widthPx))
+      : zoomMode;
+
+  const restoreEditorKeyboardIfActive = useCallback(
+    (explicitRange?: Range | null) => {
+      const el = editorRef.current;
+      if (!el || !isActivePageEditable || !isKeyboardIntendedRef.current) return;
+      if (typeof document === 'undefined') return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        activeEl !== el &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          Boolean(activeEl.closest('[data-floating-box]')))
+      ) {
+        return;
+      }
+      if (document.activeElement !== el) {
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          el.focus();
+        }
+      }
+      const rangeToRestore = explicitRange || savedRangeRef.current;
+      if (rangeToRestore && isRangeValidInRoot(el, rangeToRestore)) {
+        const sel = window.getSelection();
+        const liveRange = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+        const alreadySame =
+          liveRange &&
+          liveRange.startContainer === rangeToRestore.startContainer &&
+          liveRange.startOffset === rangeToRestore.startOffset &&
+          liveRange.endContainer === rangeToRestore.endContainer &&
+          liveRange.endOffset === rangeToRestore.endOffset;
+        if (!alreadySame) {
+          restoreRange(rangeToRestore);
+        }
+      }
+    },
+    [isActivePageEditable]
+  );
+
+  // Clear keyboard-intent when user deliberately taps outside the PrintDocEditor shell & its portaled popovers
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onGlobalPointerDown = (e: Event) => {
+      if (!isKeyboardIntendedRef.current) return;
+      const target = e.target as Node | null;
+      if (!target) return;
+      const el = target as Element | null;
+      if (editorShellRef.current?.contains(target)) return;
+      if (el?.closest?.('.bsis-mobile-popover-backdrop, .bsis-mobile-popover-sheet')) return;
+      if (starterPopoverRef.current?.contains(target)) return;
+      isKeyboardIntendedRef.current = false;
+      lastKeepKeyboardAtRef.current = 0;
+    };
+    document.addEventListener('pointerdown', onGlobalPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onGlobalPointerDown, true);
+  }, []);
+
+  const handleShellPointerDownCapture = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      target.closest('input, textarea, [data-floating-box], [data-bsis-no-refocus="true"]')
+    ) {
+      isKeyboardIntendedRef.current = false;
+      return;
+    }
+    if (target.closest('.bsis-print-doc-content')) {
+      lastKeepKeyboardAtRef.current = Date.now();
+      return;
+    }
+    if (isKeyboardIntendedRef.current) {
+      lastKeepKeyboardAtRef.current = Date.now();
+    }
+  }, []);
+
+  const handleShellMouseDownCapture = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      target.closest(
+        '.bsis-print-doc-content, input, textarea, [data-floating-box], [data-bsis-no-refocus="true"]'
+      )
+    ) {
+      return;
+    }
+    if (target.closest('select, option')) {
+      if (isKeyboardIntendedRef.current) {
+        lastKeepKeyboardAtRef.current = Date.now();
+      }
+      return;
+    }
+    if (
+      isKeyboardIntendedRef.current ||
+      target.closest('button, [role="button"], label, .bsis-touch-ribbon')
+    ) {
+      lastKeepKeyboardAtRef.current = Date.now();
+      e.preventDefault();
+    }
+  }, []);
+
+  const handleShellClickBubble = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || !isKeyboardIntendedRef.current) return;
+      if (
+        target.closest(
+          '.bsis-print-doc-content, input, textarea, select, option, [data-floating-box], [data-bsis-no-refocus="true"]'
+        )
+      ) {
+        return;
+      }
+      lastKeepKeyboardAtRef.current = Date.now();
+      restoreEditorKeyboardIfActive();
+    },
+    [restoreEditorKeyboardIfActive]
+  );
+
+  const handleShellChangeBubble = useCallback(
+    (e: React.FormEvent<HTMLElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName !== 'SELECT' || !isKeyboardIntendedRef.current) return;
+      lastKeepKeyboardAtRef.current = Date.now();
+      restoreEditorKeyboardIfActive();
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => restoreEditorKeyboardIfActive());
+      }
+    },
+    [restoreEditorKeyboardIfActive]
+  );
+
+  const popoverKeyboardHandlers = useMemo<PopoverKeyboardHandlers>(
+    () => ({
+      onMouseDownCapture: handleShellMouseDownCapture,
+      onPointerDownCapture: handleShellPointerDownCapture,
+      onClick: handleShellClickBubble,
+      onChange: handleShellChangeBubble,
+      onBackdropCloseRestore: () => {
+        lastKeepKeyboardAtRef.current = Date.now();
+        restoreEditorKeyboardIfActive();
+      },
+    }),
+    [
+      handleShellChangeBubble,
+      handleShellClickBubble,
+      handleShellMouseDownCapture,
+      handleShellPointerDownCapture,
+      restoreEditorKeyboardIfActive,
+    ]
+  );
+
+  usePinchAndWheelZoom({
+    containerRef: canvasWrapRef,
+    effectiveZoom,
+    setZoomMode,
+    enabled: Boolean(activePage),
+    onPinchStart: () => {
+      lastKeepKeyboardAtRef.current = Date.now();
+    },
+    onPinchEnd: () => {
+      lastKeepKeyboardAtRef.current = Date.now();
+      restoreEditorKeyboardIfActive();
+    },
+    onWheelZoom: () => {
+      lastKeepKeyboardAtRef.current = Date.now();
+    },
+  });
 
   const getActiveDocPagesFromRef = useCallback(
     (sourcePages: LessonPrintPage[] = pagesRef.current, targetPageId?: string): LessonPrintPage[] => {
@@ -804,7 +1109,7 @@ export default function PrintDocEditor({
 
   const updateActivePage = useCallback(
     (patch: Partial<LessonPrintPage>) => {
-      if (!activePage) return;
+      if (!activePage || !isActivePageEditable) return;
       const rootId = activePage.parentPageId || activePage.id;
       // Sync shared document layout properties (columns, margins, typography, frame, header/footer, autoFlow)
       // across the entire linked nested page group just like Google Docs!
@@ -890,7 +1195,7 @@ export default function PrintDocEditor({
       pagesRef.current = nextPages;
       onChange(nextPages);
     },
-    [activePage, onChange]
+    [activePage, isActivePageEditable, onChange]
   );
 
   // Full Google Docs bidirectional cascading auto-flow:
@@ -1278,6 +1583,13 @@ export default function PrintDocEditor({
   );
 
   const clearRememberedSelection = useCallback(() => {
+    if (savedRangeRef.current) {
+      try {
+        savedRangeRef.current.collapse(false);
+      } catch {
+        // ignore
+      }
+    }
     lastExpandedRangeRef.current = null;
     setSelectedTextPreview('');
     if (!crossPageSelectionRef.current) {
@@ -1286,7 +1598,16 @@ export default function PrintDocEditor({
     const sel = typeof window !== 'undefined' ? window.getSelection() : null;
     if (sel) {
       try {
-        sel.removeAllRanges();
+        if (
+          isKeyboardIntendedRef.current &&
+          savedRangeRef.current &&
+          isRangeValidInRoot(editorRef.current, savedRangeRef.current)
+        ) {
+          sel.removeAllRanges();
+          sel.addRange(savedRangeRef.current);
+        } else {
+          sel.removeAllRanges();
+        }
       } catch {
         // ignore
       }
@@ -1523,20 +1844,31 @@ export default function PrintDocEditor({
       pagesRef.current = nextPages;
       onChange(nextPages);
 
-      const sel = typeof window !== 'undefined' ? window.getSelection() : null;
-      if (sel) {
-        try {
-          sel.removeAllRanges();
-        } catch {
-          // ignore
+      if (!isKeyboardIntendedRef.current) {
+        const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+        if (sel) {
+          try {
+            sel.removeAllRanges();
+          } catch {
+            // ignore
+          }
         }
+      } else {
+        restoreEditorKeyboardIfActive();
       }
       if (!options?.keepSelection) {
         clearCrossPageSelection();
       }
       return true;
     },
-    [activePage, clearCrossPageSelection, findPageContentElement, onChange, pushHistorySnapshot]
+    [
+      activePage,
+      clearCrossPageSelection,
+      findPageContentElement,
+      onChange,
+      pushHistorySnapshot,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const buildCrossClipboardPayload = useCallback(() => {
@@ -1772,13 +2104,24 @@ export default function PrintDocEditor({
           }
 
           if (isInactiveTouchStart) {
+            if (isKeyboardIntendedRef.current && editorRef.current) {
+              try {
+                editorRef.current.focus({ preventScroll: true });
+              } catch {
+                // ignore
+              }
+            }
             pendingCaretOffsetRef.current = {
               pageId: startPageId,
               startChar: tappedOff,
               endChar: tappedOff,
+              skipFocus: !isKeyboardIntendedRef.current,
             };
             setSelectedFloatingId(null);
             setActivePageId(startPageId);
+          } else if (isKeyboardIntendedRef.current) {
+            lastKeepKeyboardAtRef.current = Date.now();
+            restoreEditorKeyboardIfActive();
           }
         };
 
@@ -2254,6 +2597,17 @@ export default function PrintDocEditor({
       anchorWordStart = wordStart;
       anchorWordEnd = wordEnd;
 
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const wasFocusedAtStart = Boolean(
+        activeEl &&
+          editorRef.current &&
+          (activeEl === editorRef.current || editorRef.current.contains(activeEl))
+      );
+      if (wasFocusedAtStart) {
+        isKeyboardIntendedRef.current = true;
+        lastKeepKeyboardAtRef.current = Date.now();
+      }
+
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (!tracking || movedBeforeHold) return;
@@ -2263,7 +2617,9 @@ export default function PrintDocEditor({
           if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
             navigator.vibrate(15);
           }
-          window.getSelection()?.removeAllRanges();
+          if (!isKeyboardIntendedRef.current) {
+            window.getSelection()?.removeAllRanges();
+          }
         } catch {
           // ignore
         }
@@ -2308,17 +2664,18 @@ export default function PrintDocEditor({
       if (!wasActive) return;
 
       touchHoldJustEndedAtRef.current = Date.now();
-      try {
-        window.getSelection()?.removeAllRanges();
-        if (document.activeElement === editorRef.current) {
-          editorRef.current?.blur();
+      lastKeepKeyboardAtRef.current = Date.now();
+      if (!isKeyboardIntendedRef.current) {
+        try {
+          window.getSelection()?.removeAllRanges();
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
 
       if (crossPageSelectionRef.current) {
         clearRememberedSelection();
+        if (isKeyboardIntendedRef.current) restoreEditorKeyboardIfActive();
         return;
       }
 
@@ -2328,20 +2685,26 @@ export default function PrintDocEditor({
       };
       const minOff = Math.min(anchorWordStart, finalPt.charOffset);
       const maxOff = Math.max(anchorWordEnd, finalPt.charOffset);
-      if (maxOff <= minOff) return;
+      if (maxOff <= minOff) {
+        if (isKeyboardIntendedRef.current) restoreEditorKeyboardIfActive();
+        return;
+      }
 
       if (anchorPageId === activePage?.id && editorRef.current) {
         const r = charOffsetsToRange(editorRef.current, minOff, maxOff);
         if (r && !r.collapsed) {
           rememberRange(r, false);
           syncSinglePageHighlight(r);
+          if (isKeyboardIntendedRef.current) {
+            restoreEditorKeyboardIfActive(r);
+          }
         }
       } else {
         pendingCaretOffsetRef.current = {
           pageId: anchorPageId,
           startChar: minOff,
           endChar: maxOff,
-          skipFocus: true,
+          skipFocus: !isKeyboardIntendedRef.current,
         };
         setSelectedFloatingId(null);
         setActivePageId(anchorPageId);
@@ -2386,6 +2749,7 @@ export default function PrintDocEditor({
     clearRememberedSelection,
     findPageContentElement,
     isDraggingFloating,
+    restoreEditorKeyboardIfActive,
     rememberRange,
     syncSinglePageHighlight,
   ]);
@@ -2688,8 +3052,15 @@ export default function PrintDocEditor({
       const nextRange = toggleInlineFormatOnSelection(root, getPreferredSavedRange(), format);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const handleClearFormatting = useCallback(() => {
@@ -2706,7 +3077,14 @@ export default function PrintDocEditor({
     const nextRange = clearInlineFormattingOnSelection(root, getPreferredSavedRange());
     if (nextRange) rememberRange(nextRange, false);
     commitEditorHtml(true);
-  }, [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]);
+    restoreEditorKeyboardIfActive(nextRange);
+  }, [
+    applyMutatorAcrossCrossSelection,
+    commitEditorHtml,
+    getPreferredSavedRange,
+    rememberRange,
+    restoreEditorKeyboardIfActive,
+  ]);
 
   const handleApplyAlignment = useCallback(
     (align: 'left' | 'center' | 'right' | 'justify') => {
@@ -2723,8 +3101,15 @@ export default function PrintDocEditor({
       const nextRange = applyAlignmentToSelection(root, getPreferredSavedRange(), align);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const handleApplyIndent = useCallback(
@@ -2742,8 +3127,15 @@ export default function PrintDocEditor({
       const nextRange = applyIndentToSelection(root, getPreferredSavedRange(), direction);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const handleToggleList = useCallback(
@@ -2761,8 +3153,15 @@ export default function PrintDocEditor({
       const nextRange = toggleListOnSelection(root, getPreferredSavedRange(), listType);
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const handleApplyInlineStyle = useCallback(
@@ -2786,8 +3185,15 @@ export default function PrintDocEditor({
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true, extraPagePatch);
       if (closeAfter) setOpenPopover(null);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const handleApplyBlockStyle = useCallback(
@@ -2811,8 +3217,15 @@ export default function PrintDocEditor({
       if (nextRange) rememberRange(nextRange, false);
       commitEditorHtml(true, extraPagePatch);
       if (closeAfter) setOpenPopover(null);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [applyMutatorAcrossCrossSelection, commitEditorHtml, getPreferredSavedRange, rememberRange]
+    [
+      applyMutatorAcrossCrossSelection,
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+    ]
   );
 
   const handleInsertSnippet = useCallback(
@@ -2824,8 +3237,15 @@ export default function PrintDocEditor({
       syncSelectionContext();
       commitEditorHtml(true);
       if (closeAfter) setOpenPopover(null);
+      restoreEditorKeyboardIfActive(nextRange);
     },
-    [commitEditorHtml, getPreferredSavedRange, rememberRange, syncSelectionContext]
+    [
+      commitEditorHtml,
+      getPreferredSavedRange,
+      rememberRange,
+      restoreEditorKeyboardIfActive,
+      syncSelectionContext,
+    ]
   );
 
   // Floating Draggable Elements CRUD (Textboxes, Callout Notes, Images)
@@ -2867,7 +3287,7 @@ export default function PrintDocEditor({
     (id: string, patch: Partial<PrintFloatingElement>) => {
       const currPages = pagesRef.current;
       const currPage = currPages.find((p) => p.id === activePage?.id);
-      if (!currPage) return;
+      if (!currPage || !isPageEditable(currPage)) return;
       const targetEl = (currPage.floatingItems || []).find((el) => el.id === id);
       if (!targetEl) return;
       const syncGroupId =
@@ -2884,7 +3304,7 @@ export default function PrintDocEditor({
           );
           return { ...p, floatingItems: nextItems, updatedAt: now };
         }
-        if (syncGroupId) {
+        if (syncGroupId && isPageEditable(p)) {
           const hasMatch = (p.floatingItems || []).some(
             (el) => el.repeatGroupId === syncGroupId || el.id === syncGroupId
           );
@@ -2902,12 +3322,70 @@ export default function PrintDocEditor({
       pagesRef.current = nextPages;
       onChange(nextPages);
     },
-    [activePage?.id, onChange]
+    [activePage?.id, isPageEditable, onChange]
+  );
+
+  const insertTokenIntoHeaderFooterField = useCallback(
+    (target: 'header' | 'footer', token: string) => {
+      if (!activePage || !isActivePageEditable) return;
+      const inputEl = target === 'header' ? headerInputRef.current : footerInputRef.current;
+      const currentVal =
+        target === 'header' ? activePage.headerText || '' : activePage.footerText || '';
+      const startPos =
+        inputEl && typeof inputEl.selectionStart === 'number'
+          ? inputEl.selectionStart
+          : currentVal.length;
+      const endPos =
+        inputEl && typeof inputEl.selectionEnd === 'number'
+          ? inputEl.selectionEnd
+          : startPos;
+      const before = currentVal.slice(0, startPos);
+      const after = currentVal.slice(endPos);
+      const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+      const needsTrailingSpace = after.length > 0 && !/^\s/.test(after);
+      const insertStr = `${needsLeadingSpace ? ' ' : ''}${token}${needsTrailingSpace ? ' ' : ''}`;
+      const nextVal = `${before}${insertStr}${after}`;
+      const nextCursor = before.length + insertStr.length;
+      if (target === 'header') {
+        updateActivePage({ headerText: nextVal, showHeader: true });
+      } else {
+        updateActivePage({ footerText: nextVal, showFooter: true });
+      }
+      if (inputEl && typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          inputEl.focus();
+          try {
+            inputEl.setSelectionRange(nextCursor, nextCursor);
+          } catch {
+            // ignore
+          }
+        });
+      }
+    },
+    [activePage, isActivePageEditable, updateActivePage]
+  );
+
+  const handleInjectTokenToFloating = useCallback(
+    (elementId: string, token: string) => {
+      if (!activePage || !isActivePageEditable) return;
+      const targetEl = (activePage.floatingItems || []).find((el) => el.id === elementId);
+      if (!targetEl || targetEl.kind === 'image') return;
+      const raw = (targetEl.html || '').trim() || '<p style="margin:0;"></p>';
+      let nextHtml = raw;
+      if (/<\/(p|div|span)>\s*$/i.test(raw)) {
+        nextHtml = raw.replace(/<\/(p|div|span)>\s*$/i, (closing) => ` ${token}${closing}`);
+      } else {
+        nextHtml = `${raw} ${token}`;
+      }
+      handleUpdateFloatingElement(elementId, { html: nextHtml });
+      showQuickToast(`បានបញ្ចូល ${token} ទៅក្នុង ${targetEl.repeatRole === 'footer' ? 'Footer' : 'Header'}!`);
+    },
+    [activePage, handleUpdateFloatingElement, isActivePageEditable, showQuickToast]
   );
 
   const handleDeleteFloatingElement = useCallback(
     (id: string) => {
-      if (!activePage) return;
+      if (!activePage || !isPageEditable(activePage)) return;
       const currPages = pagesRef.current;
       const targetEl = (activePage.floatingItems || []).find((el) => el.id === id);
       const syncGroupId =
@@ -2923,7 +3401,7 @@ export default function PrintDocEditor({
             updatedAt: now,
           };
         }
-        if (syncGroupId) {
+        if (syncGroupId && isPageEditable(p)) {
           const filtered = (p.floatingItems || []).filter(
             (el) => el.repeatGroupId !== syncGroupId && el.id !== syncGroupId
           );
@@ -3234,6 +3712,8 @@ export default function PrintDocEditor({
         isDefault: existing?.isDefault,
         includeHeaderFooter: presetIncludeHF,
         paragraphSpacingPt: activePage.paragraphSpacingPt ?? activeParaGapPt,
+        createdById: existing?.createdById || resolvedUser.userId || undefined,
+        createdByName: existing?.createdByName || resolvedUser.authorName || undefined,
       });
 
       const nextList = existing
@@ -3255,6 +3735,8 @@ export default function PrintDocEditor({
       persistStylePresets,
       presetIncludeHF,
       selectedStylePresetId,
+      resolvedUser.authorName,
+      resolvedUser.userId,
       showQuickToast,
       stylePresetNameInput,
       stylePresets,
@@ -3263,13 +3745,15 @@ export default function PrintDocEditor({
 
   const handleApplyStylePreset = useCallback(
     (preset: PrintDocStylePreset, scope: 'current' | 'all') => {
-      if (!activePage) return;
+      if (!activePage || !isActivePageEditable) return;
       const rootId = activePage.parentPageId || activePage.id;
       const syncOptions = { syncContentTypography: presetSyncContentTypography };
       const nextPages = pagesRef.current.map((p) => {
         const shouldApply =
           scope === 'all' || p.id === activePage.id || p.id === rootId || p.parentPageId === rootId;
-        return shouldApply ? applyStylePresetToPage(p, preset, syncOptions) : p;
+        return shouldApply && isPageEditable(p)
+          ? applyStylePresetToPage(p, preset, syncOptions)
+          : p;
       });
       const updatedActive = nextPages.find((p) => p.id === activePage.id);
       if (updatedActive) {
@@ -3323,6 +3807,7 @@ export default function PrintDocEditor({
 
   const handleDeleteStylePreset = useCallback(
     async (presetId: string) => {
+      if (!canManagePresetsDelete) return;
       const target = stylePresets.find((pr) => pr.id === presetId);
       if (!target) return;
       if (!window.confirm(`លុប Preset «${target.name}» មែនទេ?`)) return;
@@ -3334,7 +3819,7 @@ export default function PrintDocEditor({
       }
       showQuickToast(`បានលុប Preset «${target.name}»`);
     },
-    [persistStylePresets, selectedStylePresetId, showQuickToast, stylePresets]
+    [canManagePresetsDelete, persistStylePresets, selectedStylePresetId, showQuickToast, stylePresets]
   );
 
   const handleDuplicateFloatingElement = useCallback(
@@ -3752,6 +4237,7 @@ export default function PrintDocEditor({
     }
     created.title =
       customTitle || `ឯកសារ ${nextDocNum} (${PRINT_TEMPLATE_MAP[template].shortLabel})`;
+    created = stampPrintPageOwner(created, resolvedUser);
     const nextPages = [...pages, created];
     onChange(nextPages);
     setActivePageId(created.id);
@@ -3761,9 +4247,13 @@ export default function PrintDocEditor({
   const handleAddNestedContinuationPage = (parentPage: LessonPrintPage) => {
     const rootId = parentPage.parentPageId || parentPage.id;
     const rootPage = pages.find((p) => p.id === rootId) || parentPage;
+    if (!isPageEditable(rootPage)) return;
     const existingChildren = pages.filter((p) => p.parentPageId === rootId);
     const nextContIdx = existingChildren.length + 2;
-    const created = createContinuationPrintPage(rootPage, rootId, nextContIdx);
+    const created = stampPrintPageOwner(
+      createContinuationPrintPage(rootPage, rootId, nextContIdx),
+      resolvedUser
+    );
     // Insert right after the last page in this nested link group
     let insertIdx = pages.findIndex((p) => p.id === rootId);
     for (let i = insertIdx + 1; i < pages.length; i++) {
@@ -3780,6 +4270,8 @@ export default function PrintDocEditor({
     const trimmed = rawTitle.trim();
     setRenamingDocId(null);
     if (!trimmed) return;
+    const rootTarget = pagesRef.current.find((p) => p.id === docId);
+    if (rootTarget && !isPageEditable(rootTarget)) return;
     const now = Date.now();
     onChange(
       pagesRef.current.map((p) => (p.id === docId ? { ...p, title: trimmed, updatedAt: now } : p))
@@ -3789,14 +4281,19 @@ export default function PrintDocEditor({
   const handleDuplicateDocumentGroup = (group: PrintDocumentGroup) => {
     const now = Date.now();
     const newRootId = generatePrintPageId();
-    const clonedPages: LessonPrintPage[] = group.pages.map((pg, idx) => ({
-      ...pg,
-      id: idx === 0 ? newRootId : generatePrintPageId(),
-      parentPageId: idx === 0 ? undefined : newRootId,
-      continuationIndex: idx === 0 ? undefined : pg.continuationIndex || idx + 1,
-      title: idx === 0 ? `${group.title} (ចម្លង)` : pg.title,
-      updatedAt: now,
-    }));
+    const clonedPages: LessonPrintPage[] = group.pages.map((pg, idx) =>
+      stampPrintPageOwner(
+        {
+          ...pg,
+          id: idx === 0 ? newRootId : generatePrintPageId(),
+          parentPageId: idx === 0 ? undefined : newRootId,
+          continuationIndex: idx === 0 ? undefined : pg.continuationIndex || idx + 1,
+          title: idx === 0 ? `${group.title} (ចម្លង)` : pg.title,
+          updatedAt: now,
+        },
+        resolvedUser
+      )
+    );
     const idx = documentGroups.findIndex((g) => g.docId === group.docId);
     const nextGroups = [...documentGroups];
     const copiedGroup: PrintDocumentGroup = {
@@ -3822,6 +4319,7 @@ export default function PrintDocEditor({
   };
 
   const handleDeleteDocumentGroup = (group: PrintDocumentGroup) => {
+    if (!isPageEditable(group.rootPage)) return;
     if (
       group.pageCount > 1 &&
       typeof window !== 'undefined' &&
@@ -3839,6 +4337,8 @@ export default function PrintDocEditor({
   };
 
   const handleDeletePage = (id: string) => {
+    const targetPage = pages.find((p) => p.id === id);
+    if (!isPageEditable(targetPage)) return;
     // If deleting a root page that has nested children, promote the first child cleanly
     const children = pages.filter((p) => p.parentPageId === id);
     const nextPages = pages
@@ -3858,7 +4358,7 @@ export default function PrintDocEditor({
   };
 
   const handleTemplateSwitch = (nextTemplate: PrintTemplateId) => {
-    if (!activePage) return;
+    if (!activePage || !isActivePageEditable) return;
     const meta = PRINT_TEMPLATE_MAP[nextTemplate];
     const rootId = activePage.parentPageId || activePage.id;
     const patch: Partial<LessonPrintPage> = {
@@ -3872,7 +4372,7 @@ export default function PrintDocEditor({
     // Sync template & dimensions across the entire nested linked page group
     onChange(
       pagesRef.current.map((p) =>
-        p.id === rootId || p.parentPageId === rootId
+        (p.id === rootId || p.parentPageId === rootId) && isPageEditable(p)
           ? { ...p, ...patch, updatedAt: Date.now() }
           : p
       )
@@ -3884,11 +4384,11 @@ export default function PrintDocEditor({
   };
 
   const handleOrientationSwitch = (nextOrientation: PrintOrientation) => {
-    if (!activePage) return;
+    if (!activePage || !isActivePageEditable) return;
     const rootId = activePage.parentPageId || activePage.id;
     onChange(
       pagesRef.current.map((p) =>
-        p.id === rootId || p.parentPageId === rootId
+        (p.id === rootId || p.parentPageId === rootId) && isPageEditable(p)
           ? { ...p, orientation: nextOrientation, updatedAt: Date.now() }
           : p
       )
@@ -3902,12 +4402,12 @@ export default function PrintDocEditor({
     if (!onQuickSave) return;
     const latestHtml = editorRef.current ? stripEditorMarkers(editorRef.current.innerHTML) : null;
     const latestPages =
-      activePage && latestHtml !== null
+      activePage && isActivePageEditable && latestHtml !== null
         ? pagesRef.current.map((p) =>
             p.id === activePage.id ? { ...p, html: latestHtml, updatedAt: Date.now() } : p
           )
         : pagesRef.current;
-    if (activePage && latestHtml !== null && latestHtml !== activePage.html) {
+    if (activePage && isActivePageEditable && latestHtml !== null && latestHtml !== activePage.html) {
       onChange(latestPages);
     }
     const nextGroups = groupPrintPagesIntoDocuments(latestPages);
@@ -4095,12 +4595,8 @@ export default function PrintDocEditor({
   }
 
   // Active page dimensions & scale calculation
-  const dims = getPageDimensions(activePage.template, activePage.orientation);
+  const dims = earlyDims;
   const tilingSpec = getA4TilingSpec(activePage.template, activePage.orientation);
-  const effectiveZoom =
-    zoomMode === 'auto'
-      ? Math.min(1, Math.max(0.32, canvasContainerWidth / dims.widthPx))
-      : zoomMode;
 
   const { outerFrameStyle, hasDoubleInner, innerBorderStyle } = getPageInnerBorderProps(activePage);
   const hasFrame = activePage.borderStyle !== 'none';
@@ -4149,6 +4645,7 @@ export default function PrintDocEditor({
         page={activePage}
         pageNumber={activePageIdx + 1}
         totalPages={totalPagesCount}
+        tokenContext={editorTokenContext}
       />
 
       <div
@@ -4162,11 +4659,45 @@ export default function PrintDocEditor({
       >
         <div
           ref={editorRef}
-          contentEditable
+          contentEditable={isActivePageEditable}
           suppressContentEditableWarning
           className="bsis-print-doc-content"
           data-page-content-id={activePage.id}
           data-page-columns={activePage.pageColumns || 1}
+          onFocus={() => {
+            if (isActivePageEditable) {
+              isKeyboardIntendedRef.current = true;
+            }
+          }}
+          onBlur={(e) => {
+            const related = e.relatedTarget as HTMLElement | null;
+            if (
+              related &&
+              (related.tagName === 'INPUT' ||
+                related.tagName === 'TEXTAREA' ||
+                Boolean(related.closest('[data-floating-box], [data-bsis-no-refocus="true"]')))
+            ) {
+              isKeyboardIntendedRef.current = false;
+              return;
+            }
+            if (
+              Date.now() - lastKeepKeyboardAtRef.current < 700 &&
+              isKeyboardIntendedRef.current &&
+              isActivePageEditable &&
+              typeof window !== 'undefined'
+            ) {
+              window.requestAnimationFrame(() => {
+                if (
+                  Date.now() - lastKeepKeyboardAtRef.current < 850 &&
+                  isKeyboardIntendedRef.current
+                ) {
+                  restoreEditorKeyboardIfActive();
+                }
+              });
+              return;
+            }
+            isKeyboardIntendedRef.current = false;
+          }}
           onInput={handleEditorInput}
           onKeyUp={syncSelectionContext}
           onMouseUp={handleApplyFormatBrushToEditor}
@@ -4185,7 +4716,11 @@ export default function PrintDocEditor({
             left: 0,
             width: '100%',
             height: '100%',
-            cursor: formatBrushMode !== 'off' && formatBrushStyle ? 'cell' : 'text',
+            cursor: !isActivePageEditable
+              ? 'default'
+              : formatBrushMode !== 'off' && formatBrushStyle
+              ? 'cell'
+              : 'text',
             overflowY: activePage.autoFlow !== false || activePage.pageColumns > 1 ? 'hidden' : 'auto',
             overflowX: activePage.autoFlow === false && activePage.pageColumns > 1 ? 'auto' : 'hidden',
             ...columnsStyle,
@@ -4197,12 +4732,19 @@ export default function PrintDocEditor({
         page={activePage}
         pageNumber={activePageIdx + 1}
         totalPages={totalPagesCount}
+        tokenContext={editorTokenContext}
       />
     </div>
   );
 
   const editorShell = (
+    <PopoverKeyboardContext.Provider value={popoverKeyboardHandlers}>
     <div
+      ref={editorShellRef}
+      onMouseDownCapture={handleShellMouseDownCapture}
+      onPointerDownCapture={handleShellPointerDownCapture}
+      onClick={handleShellClickBubble}
+      onChange={handleShellChangeBubble}
       className={`bsis-print-doc-editor ${isCompactViewport ? 'bsis-compact-ui' : ''}`.trim()}
       style={
         isFullScreen
@@ -4746,6 +5288,7 @@ export default function PrintDocEditor({
                               >
                                 ★
                               </button>
+                              {canManagePresetsDelete && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteStylePreset(preset.id)}
@@ -4762,6 +5305,7 @@ export default function PrintDocEditor({
                               >
                                 <AppIcon name="trash" size={11} />
                               </button>
+                              )}
                             </div>
                           </div>
 
@@ -4911,7 +5455,10 @@ export default function PrintDocEditor({
             {onOpenPrintPreview && (
               <button
                 type="button"
+                data-bsis-no-refocus="true"
                 onClick={() => {
+                  isKeyboardIntendedRef.current = false;
+                  lastKeepKeyboardAtRef.current = 0;
                   commitEditorHtml(false);
                   onOpenPrintPreview(activeDocGroup?.docId);
                 }}
@@ -7150,12 +7697,61 @@ export default function PrintDocEditor({
 
                     <div>
                       <input
+                        ref={headerInputRef}
                         type="text"
                         value={activePage.headerText || ''}
                         onChange={(e) => updateActivePage({ headerText: e.target.value, showHeader: true })}
                         placeholder={postTitle || 'ឧ. សាលាអន្តរជាតិ... (អាចប្រើ {{page}}/{{total}})'}
                         style={{ width: '100%', padding: '0.34rem 0.5rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }}
                       />
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.26rem', marginTop: '0.32rem' }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#475569' }}>
+                          បញ្ចូលស្វ័យប្រវត្តិ:
+                        </span>
+                        {HEADER_FOOTER_TOKEN_DEFS.map((tok) => (
+                          <button
+                            key={tok.token}
+                            type="button"
+                            onClick={() => insertTokenIntoHeaderFooterField('header', tok.token)}
+                            style={{
+                              padding: '0.14rem 0.4rem',
+                              borderRadius: '5px',
+                              border: '1px solid #bfdbfe',
+                              background: '#eff6ff',
+                              color: '#1d4ed8',
+                              fontSize: '0.67rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={`បញ្ចូល ${tok.hint} (${tok.token})`}
+                          >
+                            + {tok.label}
+                          </button>
+                        ))}
+                      </div>
+                      {activePage.headerText ? (
+                        <div
+                          style={{
+                            marginTop: '0.3rem',
+                            padding: '0.25rem 0.45rem',
+                            borderRadius: '5px',
+                            background: '#f8fafc',
+                            border: '1px dashed #cbd5e1',
+                            fontSize: '0.69rem',
+                            color: '#334155',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          <strong style={{ color: '#4f46e5' }}>មើលជាក់ស្តែង:</strong>{' '}
+                          {resolveHeaderFooterTokens(
+                            activePage.headerText,
+                            activePageIdx + 1,
+                            totalPagesCount,
+                            editorTokenContext
+                          )}
+                        </div>
+                      ) : null}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.32rem', flexWrap: 'wrap' }}>
                         {(['left', 'center', 'right'] as HeaderFooterAlign[]).map((al) => (
                           <button
@@ -7344,12 +7940,61 @@ export default function PrintDocEditor({
 
                     <div>
                       <input
+                        ref={footerInputRef}
                         type="text"
                         value={activePage.footerText || ''}
                         onChange={(e) => updateActivePage({ footerText: e.target.value, showFooter: true })}
                         placeholder={postCode ? `លេខកូដមេរៀន #${postCode} — ទំព័រ {{page}}/{{total}}` : 'អត្ថបទជើងទំព័រ...'}
                         style={{ width: '100%', padding: '0.34rem 0.5rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }}
                       />
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.26rem', marginTop: '0.32rem' }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#475569' }}>
+                          បញ្ចូលស្វ័យប្រវត្តិ:
+                        </span>
+                        {HEADER_FOOTER_TOKEN_DEFS.map((tok) => (
+                          <button
+                            key={tok.token}
+                            type="button"
+                            onClick={() => insertTokenIntoHeaderFooterField('footer', tok.token)}
+                            style={{
+                              padding: '0.14rem 0.4rem',
+                              borderRadius: '5px',
+                              border: '1px solid #a7f3d0',
+                              background: '#ecfdf5',
+                              color: '#047857',
+                              fontSize: '0.67rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={`បញ្ចូល ${tok.hint} (${tok.token})`}
+                          >
+                            + {tok.label}
+                          </button>
+                        ))}
+                      </div>
+                      {activePage.footerText ? (
+                        <div
+                          style={{
+                            marginTop: '0.3rem',
+                            padding: '0.25rem 0.45rem',
+                            borderRadius: '5px',
+                            background: '#f8fafc',
+                            border: '1px dashed #cbd5e1',
+                            fontSize: '0.69rem',
+                            color: '#334155',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          <strong style={{ color: '#059669' }}>មើលជាក់ស្តែង:</strong>{' '}
+                          {resolveHeaderFooterTokens(
+                            activePage.footerText,
+                            activePageIdx + 1,
+                            totalPagesCount,
+                            editorTokenContext
+                          )}
+                        </div>
+                      ) : null}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.32rem', flexWrap: 'wrap' }}>
                         {(['left', 'center', 'right'] as HeaderFooterAlign[]).map((al) => (
                           <button
@@ -8058,28 +8703,73 @@ export default function PrintDocEditor({
               {dims.widthCm}×{dims.heightCm}cm · {tilingSpec.perSheet} ផ្ទាំង/A4 ({tilingSpec.cols}×{tilingSpec.rows})
             </span>
 
-            <select
-              aria-label="Zoom"
-              value={zoomMode === 'auto' ? 'auto' : String(zoomMode)}
-              onChange={(e) => setZoomMode(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
-              style={{
-                height: '26px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                padding: '0 0.35rem',
-                cursor: 'pointer',
-              }}
-            >
-              <option value="auto">សមល្មម ({Math.round(effectiveZoom * 100)}%)</option>
-              <option value="0.65">65%</option>
-              <option value="0.8">80%</option>
-              <option value="1">100%</option>
-              <option value="1.2">120%</option>
-              <option value="1.4">140%</option>
-            </select>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+              <button
+                type="button"
+                onClick={() => setZoomMode(stepPrintZoom(effectiveZoom, -1))}
+                disabled={effectiveZoom <= PRINT_ZOOM_MIN + 0.01}
+                style={{
+                  ...btnBase,
+                  height: '26px',
+                  minWidth: '24px',
+                  padding: '0 0.3rem',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  opacity: effectiveZoom <= PRINT_ZOOM_MIN + 0.01 ? 0.4 : 1,
+                }}
+                title="បង្រួម (Zoom Out)"
+              >
+                <AppIcon name="zoom-out" size={12} />
+              </button>
+              <select
+                aria-label="Zoom"
+                value={
+                  zoomMode === 'auto'
+                    ? 'auto'
+                    : PRINT_ZOOM_PRESETS.includes(zoomMode)
+                    ? String(zoomMode)
+                    : String(zoomMode)
+                }
+                onChange={(e) => setZoomMode(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
+                style={{
+                  height: '26px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  padding: '0 0.35rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="auto">សមល្មម ({Math.round(effectiveZoom * 100)}%)</option>
+                {typeof zoomMode === 'number' && !PRINT_ZOOM_PRESETS.includes(zoomMode) ? (
+                  <option value={String(zoomMode)}>{Math.round(zoomMode * 100)}%</option>
+                ) : null}
+                {PRINT_ZOOM_PRESETS.map((z) => (
+                  <option key={z} value={String(z)}>
+                    {Math.round(z * 100)}%
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setZoomMode(stepPrintZoom(effectiveZoom, 1))}
+                disabled={effectiveZoom >= PRINT_ZOOM_MAX - 0.01}
+                style={{
+                  ...btnBase,
+                  height: '26px',
+                  minWidth: '24px',
+                  padding: '0 0.3rem',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  opacity: effectiveZoom >= PRINT_ZOOM_MAX - 0.01 ? 0.4 : 1,
+                }}
+                title="ពង្រីក (Zoom In រហូតដល់ 250%)"
+              >
+                <AppIcon name="zoom-in" size={12} />
+              </button>
+            </div>
           </div>
         </div>
         )}
@@ -8424,7 +9114,7 @@ export default function PrintDocEditor({
       )}
 
       {/* CONTEXTUAL FLOATING ELEMENT BAR (Textbox Fill/Stroke/Thickness, Callout, Draggable Image) */}
-      {selectedFloatingElement && (
+      {selectedFloatingElement && isActivePageEditable && (
         <FloatingElementInspectorBar
           element={selectedFloatingElement}
           onUpdate={(patch) => handleUpdateFloatingElement(selectedFloatingElement.id, patch)}
@@ -8435,6 +9125,7 @@ export default function PrintDocEditor({
           onCut={() => handleCutFloatingElement(selectedFloatingElement)}
           onPaste={() => handlePasteFloatingElement()}
           hasCopiedElement={Boolean(copiedFloatingElement)}
+          onInjectToken={(token) => handleInjectTokenToFloating(selectedFloatingElement.id, token)}
           onDuplicate={() => handleDuplicateFloatingElement(selectedFloatingElement)}
           onDelete={() => handleDeleteFloatingElement(selectedFloatingElement.id)}
           onClose={() => setSelectedFloatingId(null)}
@@ -8835,6 +9526,8 @@ export default function PrintDocEditor({
               const meta = PRINT_TEMPLATE_MAP[group.template] || PRINT_TEMPLATE_MAP.a4;
               const isSidebarDropTarget = crossPageDropTargetId === group.rootPage.id;
               const isRenaming = renamingDocId === group.docId;
+              const canEditGroup = isPageEditable(group.rootPage);
+              const ownerLabel = group.rootPage.createdByName || postAuthorName || '';
 
               return (
                 <div
@@ -8984,38 +9677,65 @@ export default function PrintDocEditor({
                     >
                       {meta.shortLabel} · {group.orientation === 'landscape' ? 'ផ្តេក' : 'បញ្ឈរ'} · {group.pageCount} ទំព័រ
                     </span>
+                    {!canEditGroup && (
+                      <span
+                        style={{
+                          fontSize: '0.63rem',
+                          fontWeight: 700,
+                          padding: '0.1rem 0.32rem',
+                          borderRadius: '4px',
+                          background: '#fef3c7',
+                          color: '#92400e',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '2px',
+                          maxWidth: '120px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={`បង្កើតដោយ ${ownerLabel || 'អ្នកផ្សេង'} (មើល/Print ប៉ុណ្ណោះ)`}
+                      >
+                        <AppIcon name="lock" size={9} />
+                        {ownerLabel || 'មើលប៉ុណ្ណោះ'}
+                      </span>
+                    )}
 
                     <div
                       style={{ display: 'flex', gap: '2px', flexShrink: 0, marginLeft: 'auto' }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenamingDocId(group.docId);
-                          setRenamingDocTitle(group.title);
-                        }}
-                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0 }}
-                        title="ប្តូរឈ្មោះឯកសារ"
-                      >
-                        <AppIcon name="edit" size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAddNestedContinuationPage(group.rootPage)}
-                        style={{
-                          ...btnBase,
-                          height: isCompactViewport ? '28px' : '22px',
-                          padding: isCompactViewport ? '0 6px' : '0 4px',
-                          fontSize: '0.67rem',
-                          color: '#4338ca',
-                          background: '#eef2ff',
-                          border: '1px solid #c7d2fe',
-                        }}
-                        title="បន្ថែមទំព័រតបន្តក្នុងឯកសារនេះ (រាប់ជាឯកសារតែ ១)"
-                      >
-                        +ត
-                      </button>
+                      {canEditGroup && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingDocId(group.docId);
+                            setRenamingDocTitle(group.title);
+                          }}
+                          style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0 }}
+                          title="ប្តូរឈ្មោះឯកសារ"
+                        >
+                          <AppIcon name="edit" size={12} />
+                        </button>
+                      )}
+                      {canEditGroup && (
+                        <button
+                          type="button"
+                          onClick={() => handleAddNestedContinuationPage(group.rootPage)}
+                          style={{
+                            ...btnBase,
+                            height: isCompactViewport ? '28px' : '22px',
+                            padding: isCompactViewport ? '0 6px' : '0 4px',
+                            fontSize: '0.67rem',
+                            color: '#4338ca',
+                            background: '#eef2ff',
+                            border: '1px solid #c7d2fe',
+                          }}
+                          title="បន្ថែមទំព័រតបន្តក្នុងឯកសារនេះ (រាប់ជាឯកសារតែ ១)"
+                        >
+                          +ត
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={docIdx === 0}
@@ -9037,19 +9757,30 @@ export default function PrintDocEditor({
                       <button
                         type="button"
                         onClick={() => handleDuplicateDocumentGroup(group)}
-                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0 }}
-                        title="ចម្លងឯកសារទាំងមូល"
+                        style={{
+                          ...btnBase,
+                          height: isCompactViewport ? '28px' : '22px',
+                          minWidth: isCompactViewport ? '28px' : '22px',
+                          padding: canEditGroup ? 0 : '0 5px',
+                          background: canEditGroup ? undefined : '#eff6ff',
+                          color: canEditGroup ? undefined : '#1d4ed8',
+                          border: canEditGroup ? undefined : '1px solid #93c5fd',
+                          fontSize: '0.66rem',
+                        }}
+                        title={canEditGroup ? 'ចម្លងឯកសារទាំងមូល' : 'ចម្លងជាឯកសារផ្ទាល់ខ្លួនរបស់ខ្ញុំ'}
                       >
                         <AppIcon name="copy" size={12} />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteDocumentGroup(group)}
-                        style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0, color: '#dc2626' }}
-                        title="លុបឯកសារនេះ"
-                      >
-                        <AppIcon name="trash" size={12} />
-                      </button>
+                      {canEditGroup && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDocumentGroup(group)}
+                          style={{ ...btnBase, height: isCompactViewport ? '28px' : '22px', minWidth: isCompactViewport ? '28px' : '22px', padding: 0, color: '#dc2626' }}
+                          title="លុបឯកសារនេះ"
+                        >
+                          <AppIcon name="trash" size={12} />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -9103,7 +9834,7 @@ export default function PrintDocEditor({
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {pIdx === 0 ? `ទំព័រ ${pIdx + 1} (មេ)` : `↳ ទំព័រត ${pIdx + 1}`}
                             </span>
-                            {pg.parentPageId && (
+                            {pg.parentPageId && canEditGroup && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -9192,29 +9923,268 @@ export default function PrintDocEditor({
               </div>
         </ResponsivePopoverPanel>
 
-        {/* CENTER GOOGLE DOCS CONTINUOUS MULTI-PAGE PAPER CANVAS */}
+        {/* CENTER COLUMN: Always-Visible Canvas Zoom & Controls Bar + Scrollable Paper Canvas */}
         <div
-          ref={canvasWrapRef}
-          onPointerDown={handleCanvasPointerDown}
           style={{
             flex: 1,
+            minWidth: 0,
             minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
             background: '#dde3ec',
             borderRadius: isFullScreen
               ? 0
               : showPagesPanel && !isCompactViewport
               ? '0 0 12px 0'
               : '0 0 12px 12px',
-            overflow: 'auto',
-            WebkitOverflowScrolling: 'touch',
-            touchAction: 'pan-x pan-y pinch-zoom',
-            padding: isCompactViewport ? '0.6rem 0.4rem 1.8rem' : '1.15rem 1.25rem 2.4rem',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: isCompactViewport ? '0.85rem' : '1.1rem',
           }}
         >
+          {/* STICKY CANVAS ZOOM & DOCUMENT BAR (Always visible on Mobile & Desktop up to 250%) */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.4rem',
+              flexWrap: 'wrap',
+              padding: isCompactViewport ? '0.35rem 0.5rem' : '0.38rem 0.85rem',
+              background: '#e2e8f0',
+              borderBottom: '1px solid #cbd5e1',
+              flexShrink: 0,
+              fontSize: '0.73rem',
+            }}
+          >
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+              <span
+                style={{
+                  fontWeight: 800,
+                  color: '#1e293b',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: isCompactViewport ? '145px' : '260px',
+                }}
+                title={activeDocGroup?.title || activePage.title}
+              >
+                {activeDocGroup?.title || activePage.title}
+              </span>
+              {!isActivePageEditable && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    padding: '0.1rem 0.42rem',
+                    borderRadius: '999px',
+                    background: '#fef3c7',
+                    color: '#92400e',
+                    fontSize: '0.67rem',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <AppIcon name="lock" size={10} />
+                  មើលប៉ុណ្ណោះ
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => handleAddPage(activePage.template)}
+                style={{
+                  ...btnBase,
+                  height: '25px',
+                  padding: '0 0.48rem',
+                  background: '#eef2ff',
+                  border: '1px solid #818cf8',
+                  color: '#3730a3',
+                  fontSize: '0.7rem',
+                }}
+                title="បង្កើត Print Page ថ្មីជារបស់ខ្ញុំ"
+              >
+                + Print Page ថ្មី
+              </button>
+            </div>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', marginLeft: 'auto' }}>
+              {isCompactViewport && (
+                <span
+                  style={{
+                    fontSize: '0.66rem',
+                    fontWeight: 700,
+                    color: '#475569',
+                    padding: '0.1rem 0.35rem',
+                    borderRadius: '5px',
+                    background: 'rgba(255,255,255,0.65)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Pinch 2 ម្រាម
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setZoomMode(stepPrintZoom(effectiveZoom, -1))}
+                disabled={effectiveZoom <= PRINT_ZOOM_MIN + 0.01}
+                style={{
+                  ...btnBase,
+                  height: '26px',
+                  minWidth: '26px',
+                  padding: '0 0.35rem',
+                  background: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  opacity: effectiveZoom <= PRINT_ZOOM_MIN + 0.01 ? 0.4 : 1,
+                }}
+                title="បង្រួម Canvas (Zoom Out)"
+              >
+                <AppIcon name="zoom-out" size={13} />
+              </button>
+              <select
+                aria-label="Canvas Zoom Preset"
+                value={zoomMode === 'auto' ? 'auto' : String(zoomMode)}
+                onChange={(e) => setZoomMode(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
+                style={{
+                  height: '26px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  color: '#0f172a',
+                  padding: '0 0.35rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="auto">សមល្មម ({Math.round(effectiveZoom * 100)}%)</option>
+                {typeof zoomMode === 'number' && !PRINT_ZOOM_PRESETS.includes(zoomMode) ? (
+                  <option value={String(zoomMode)}>{Math.round(zoomMode * 100)}%</option>
+                ) : null}
+                {PRINT_ZOOM_PRESETS.map((z) => (
+                  <option key={z} value={String(z)}>
+                    {Math.round(z * 100)}%
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setZoomMode(stepPrintZoom(effectiveZoom, 1))}
+                disabled={effectiveZoom >= PRINT_ZOOM_MAX - 0.01}
+                style={{
+                  ...btnBase,
+                  height: '26px',
+                  minWidth: '26px',
+                  padding: '0 0.35rem',
+                  background: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  opacity: effectiveZoom >= PRINT_ZOOM_MAX - 0.01 ? 0.4 : 1,
+                }}
+                title="ពង្រីក Canvas (រហូតដល់ 250%)"
+              >
+                <AppIcon name="zoom-in" size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomMode(zoomMode === 'auto' ? 1 : 'auto')}
+                style={{
+                  ...btnBase,
+                  height: '26px',
+                  padding: '0 0.45rem',
+                  background: zoomMode === 'auto' ? '#eef2ff' : '#ffffff',
+                  border: zoomMode === 'auto' ? '1px solid #6366f1' : '1px solid #cbd5e1',
+                  color: zoomMode === 'auto' ? '#3730a3' : '#334155',
+                  fontSize: '0.7rem',
+                }}
+                title="ប្តូររវាង Auto-Fit និង 100%"
+              >
+                {zoomMode === 'auto' ? 'Auto' : 'សមល្មម'}
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={canvasWrapRef}
+            onPointerDown={handleCanvasPointerDown}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              background: '#dde3ec',
+              overflow: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              touchAction: 'pan-x pan-y',
+              padding: isCompactViewport ? '0.6rem 0.4rem 1.8rem' : '1.15rem 1.25rem 2.4rem',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                minWidth: '100%',
+                width: 'max-content',
+                gap: isCompactViewport ? '0.85rem' : '1.1rem',
+              }}
+            >
+              {!isActivePageEditable && (
+                <div
+                  style={{
+                    width: 'min(760px, 96%)',
+                    padding: '0.55rem 0.85rem',
+                    borderRadius: '10px',
+                    background: '#fffbeb',
+                    border: '1px solid #f59e0b',
+                    color: '#92400e',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    flexWrap: 'wrap',
+                    fontSize: '0.76rem',
+                    boxShadow: '0 2px 8px rgba(15, 23, 42, 0.06)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700 }}>
+                    <AppIcon name="lock" size={14} style={{ color: '#d97706', flexShrink: 0 }} />
+                    <span>
+                      ទំព័រ Print នេះបង្កើតដោយ <strong>{activePage.createdByName || postAuthorName || 'អ្នកផ្សេង'}</strong> — អ្នកអាចមើល/Print ឬចម្លងជាឯកសារខ្លួនឯងបាន ប៉ុន្តែមិនអាចកែឬលុបទំព័ររបស់អ្នកផ្សេងទេ។
+                    </span>
+                  </div>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem', flexShrink: 0 }}>
+                    {activeDocGroup && (
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateDocumentGroup(activeDocGroup)}
+                        style={{
+                          ...btnBase,
+                          height: '28px',
+                          padding: '0 0.65rem',
+                          background: '#ffffff',
+                          border: '1px solid #3b82f6',
+                          color: '#1d4ed8',
+                          fontSize: '0.73rem',
+                        }}
+                      >
+                        <AppIcon name="copy" size={12} />
+                        ចម្លងជាឯកសារខ្ញុំ
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleAddPage(activePage.template)}
+                      style={{
+                        ...btnBase,
+                        height: '28px',
+                        padding: '0 0.65rem',
+                        background: '#4f46e5',
+                        color: '#ffffff',
+                        border: 'none',
+                        fontSize: '0.73rem',
+                      }}
+                    >
+                      + បង្កើត Print Page ថ្មី
+                    </button>
+                  </div>
+                </div>
+              )}
           {(() => {
             const stackPages =
               activeDocPages.length > 0 ? activeDocPages : activePage ? [activePage] : [];
@@ -9476,6 +10446,7 @@ export default function PrintDocEditor({
                           page={activePage}
                           pageNumber={activePageIdx + 1}
                           totalPages={totalPagesCount}
+                          tokenContext={editorTokenContext}
                         />
                         {hasFrame ? (
                           <div
@@ -9506,6 +10477,10 @@ export default function PrintDocEditor({
                           page={activePage}
                           effectiveZoom={effectiveZoom}
                           selectedId={selectedFloatingId}
+                          readOnly={!isActivePageEditable}
+                          pageNumber={activePageIdx + 1}
+                          totalPages={totalPagesCount}
+                          tokenContext={editorTokenContext}
                           onSelect={handleSelectFloatingElement}
                           onUpdateElement={handleUpdateFloatingElement}
                           onCrossPageHover={setCrossPageDropTargetId}
@@ -9531,6 +10506,7 @@ export default function PrintDocEditor({
                             page={pg}
                             pageNumber={stackIdx + 1}
                             totalPages={stackPages.length}
+                            tokenContext={editorTokenContext}
                           />
                         </div>
                         {isDropTarget && (
@@ -9570,9 +10546,12 @@ export default function PrintDocEditor({
               </>
             );
           })()}
+            </div>
+          </div>
         </div>
       </div>
     </div>
+    </PopoverKeyboardContext.Provider>
   );
 
   if (isFullScreen && typeof document !== 'undefined') {

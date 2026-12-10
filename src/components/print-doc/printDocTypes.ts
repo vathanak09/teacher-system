@@ -138,6 +138,9 @@ export interface LessonPrintPage {
   watermarkLayout?: WatermarkLayout;
   /** Freely draggable & resizable floating elements (images, callouts, textboxes) */
   floatingItems?: PrintFloatingElement[];
+  /** Creator metadata so teachers only edit their own print pages on shared posts */
+  createdById?: string;
+  createdByName?: string;
   /** Nested link to the root page ID when this page auto-continues from overflowing content */
   parentPageId?: string;
   /** 2, 3, ... for linked continuation pages */
@@ -922,6 +925,12 @@ export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
     floatingItems: Array.isArray(raw?.floatingItems)
       ? raw.floatingItems.map((fi: any) => normalizeFloatingElement(fi))
       : [],
+    ...(typeof raw?.createdById === 'string' && raw.createdById.trim()
+      ? { createdById: raw.createdById.trim() }
+      : {}),
+    ...(typeof raw?.createdByName === 'string' && raw.createdByName.trim()
+      ? { createdByName: raw.createdByName.trim() }
+      : {}),
     ...(typeof raw?.parentPageId === 'string' && raw.parentPageId
       ? { parentPageId: raw.parentPageId }
       : {}),
@@ -970,17 +979,67 @@ export function formatPrintPageNumber(
   }
 }
 
+export interface HeaderFooterTokenContext {
+  postTitle?: string;
+  postCode?: string;
+  printPageName?: string;
+  docName?: string;
+  authorName?: string;
+  dateText?: string;
+}
+
+export interface HeaderFooterTokenDef {
+  id: string;
+  label: string;
+  token: string;
+  hint: string;
+}
+
+export const HEADER_FOOTER_TOKEN_DEFS: HeaderFooterTokenDef[] = [
+  { id: 'page_total', label: 'ទំព័រ 1/N', token: 'ទំព័រ {{page}}/{{total}}', hint: 'លេខទំព័រ និងចំនួនសរុប' },
+  { id: 'page_only', label: 'លេខទំព័រ', token: '{{page}}', hint: 'លេខទំព័របច្ចុប្បន្ន' },
+  { id: 'page_kh', label: 'ទំព័រខ្មែរ', token: 'ទំព័រ {{page_kh}}/{{total_kh}}', hint: 'លេខទំព័រជាលេខខ្មែរ' },
+  { id: 'post_name', label: 'ឈ្មោះផុស', token: '{{post_name}}', hint: 'ចំណងជើងរបស់ Post' },
+  { id: 'post_code', label: 'កូដផុស', token: '#{{post_code}}', hint: 'លេខកូដ ID របស់ Post' },
+  { id: 'print_page_name', label: 'ឈ្មោះ Print Page', token: '{{print_page_name}}', hint: 'ឈ្មោះទំព័រ Print បច្ចុប្បន្ន' },
+  { id: 'doc_name', label: 'ឈ្មោះឯកសារ', token: '{{doc_name}}', hint: 'ឈ្មោះឯកសារដើមក្នុង Folder Print' },
+  { id: 'date', label: 'កាលបរិច្ឆេទ', token: '{{date}}', hint: 'ថ្ងៃខែឆ្នាំបច្ចុប្បន្ន (DD/MM/YYYY)' },
+];
+
+function formatStableTodayDmy(): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
 export function resolveHeaderFooterTokens(
   text: string,
   pageNumber: number,
-  totalPages: number
+  totalPages: number,
+  context?: HeaderFooterTokenContext
 ): string {
   if (!text) return '';
+  const safePostName = String(context?.postTitle || '').trim();
+  const safePostCode = String(context?.postCode || '').trim().replace(/^#+/, '');
+  const safePrintPageName = String(context?.printPageName || context?.docName || '').trim();
+  const safeDocName = String(context?.docName || context?.printPageName || '').trim();
+  const safeAuthor = String(context?.authorName || '').trim();
+  const safeDate = String(context?.dateText || '').trim() || formatStableTodayDmy();
+
   return text
+    .replace(/\{\{\s*page_number\s*\}\}/gi, `${pageNumber}/${totalPages}`)
     .replace(/\{\{\s*page\s*\}\}/gi, String(pageNumber))
     .replace(/\{\{\s*total\s*\}\}/gi, String(totalPages))
     .replace(/\{\{\s*page_kh\s*\}\}/gi, toKhmerDigits(pageNumber))
-    .replace(/\{\{\s*total_kh\s*\}\}/gi, toKhmerDigits(totalPages));
+    .replace(/\{\{\s*total_kh\s*\}\}/gi, toKhmerDigits(totalPages))
+    .replace(/\{\{\s*(?:post_name|post_title|title)\s*\}\}/gi, safePostName)
+    .replace(/\{\{\s*(?:post_code|code|post_id)\s*\}\}/gi, safePostCode)
+    .replace(/\{\{\s*(?:print_page_name|print_name|page_name|page_title)\s*\}\}/gi, safePrintPageName)
+    .replace(/\{\{\s*(?:doc_name|doc_title)\s*\}\}/gi, safeDocName)
+    .replace(/\{\{\s*(?:date|date_kh)\s*\}\}/gi, safeDate)
+    .replace(/\{\{\s*author\s*\}\}/gi, safeAuthor);
 }
 
 /**
@@ -1060,6 +1119,8 @@ export interface PrintDocStylePreset {
   watermarkLayout: WatermarkLayout;
   /** Floating Images / Textboxes pinned as Header or Footer elements */
   headerFooterFloatingItems?: PrintFloatingElement[];
+  createdById?: string;
+  createdByName?: string;
   updatedAt: number;
 }
 
@@ -1075,6 +1136,8 @@ export function extractStylePresetFromPage(
     isDefault?: boolean;
     includeHeaderFooter?: boolean;
     paragraphSpacingPt?: number;
+    createdById?: string;
+    createdByName?: string;
   }
 ): PrintDocStylePreset {
   const norm = normalizePrintPage(page);
@@ -1154,6 +1217,8 @@ export function extractStylePresetFromPage(
     watermarkRotationDeg: norm.watermarkRotationDeg ?? -32,
     watermarkLayout: norm.watermarkLayout === 'tile' ? 'tile' : 'single',
     headerFooterFloatingItems: pinnedFloating,
+    ...(options?.createdById ? { createdById: options.createdById } : {}),
+    ...(options?.createdByName ? { createdByName: options.createdByName } : {}),
     updatedAt: Date.now(),
   });
 }
@@ -1233,6 +1298,12 @@ export function normalizePrintDocStylePreset(raw: any, index = 0): PrintDocStyle
     watermarkRotationDeg: normPage.watermarkRotationDeg ?? -32,
     watermarkLayout: normPage.watermarkLayout === 'tile' ? 'tile' : 'single',
     headerFooterFloatingItems: pinnedFloating,
+    ...(typeof raw?.createdById === 'string' && raw.createdById.trim()
+      ? { createdById: raw.createdById.trim() }
+      : {}),
+    ...(typeof raw?.createdByName === 'string' && raw.createdByName.trim()
+      ? { createdByName: raw.createdByName.trim() }
+      : {}),
     updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
   });
 }
@@ -1361,11 +1432,15 @@ export function applyStylePresetToPage(
     headerFontSizePt: _oldHF,
     footerFontSizePt: _oldFF,
     pageNumberFontSizePt: _oldPNF,
+    createdById: keepCreatedById,
+    createdByName: keepCreatedByName,
     ...basePage
   } = page;
 
   return {
     ...basePage,
+    ...(keepCreatedById ? { createdById: keepCreatedById } : {}),
+    ...(keepCreatedByName ? { createdByName: keepCreatedByName } : {}),
     html: nextHtml,
     template: preset.template,
     orientation: preset.orientation,
@@ -1469,6 +1544,8 @@ export interface LessonPrintPreset {
   duplexFlipMode: DuplexFlipMode;
   duplexSideFilter: DuplexPrintFilter;
   isDefault?: boolean;
+  createdById?: string;
+  createdByName?: string;
   updatedAt: number;
 }
 
@@ -1519,6 +1596,12 @@ export function normalizePrintPreset(raw: any, index = 0): LessonPrintPreset {
     duplexFlipMode: validFlip.includes(raw?.duplexFlipMode) ? raw.duplexFlipMode : 'long_edge',
     duplexSideFilter: validFilter.includes(raw?.duplexSideFilter) ? raw.duplexSideFilter : 'both',
     ...(raw?.isDefault ? { isDefault: true } : {}),
+    ...(typeof raw?.createdById === 'string' && raw.createdById.trim()
+      ? { createdById: raw.createdById.trim() }
+      : {}),
+    ...(typeof raw?.createdByName === 'string' && raw.createdByName.trim()
+      ? { createdByName: raw.createdByName.trim() }
+      : {}),
     updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
   };
 }

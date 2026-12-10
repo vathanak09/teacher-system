@@ -10,9 +10,13 @@ import {
   CM_TO_PX,
   FloatingRepeatRole,
   FloatingStrokeStyle,
+  HEADER_FOOTER_TOKEN_DEFS,
+  HeaderFooterTokenContext,
   LessonPrintPage,
   PrintFloatingElement,
   getPageDimensions,
+  resolveHeaderFooterTokens,
+  sanitizePrintDocHtml,
 } from './printDocTypes';
 import { getFloatingElementBoxStyle } from './PrintDocPageRenderer';
 import { DOC_FONT_SIZES_PT } from './printDocDomCommands';
@@ -75,6 +79,7 @@ export interface FloatingElementInspectorBarProps {
   onCut?: () => void;
   onPaste?: () => void;
   hasCopiedElement?: boolean;
+  onInjectToken?: (token: string) => void;
   onDelete: () => void;
   onClose: () => void;
 }
@@ -90,6 +95,7 @@ export function FloatingElementInspectorBar({
   onCut,
   onPaste,
   hasCopiedElement,
+  onInjectToken,
   onDelete,
   onClose,
 }: FloatingElementInspectorBarProps) {
@@ -550,6 +556,42 @@ export function FloatingElementInspectorBar({
               កម្ពស់ Auto
             </button>
           ) : null}
+
+          {(element.repeatRole === 'header' || element.repeatRole === 'footer') && onInjectToken ? (
+            <div
+              style={{
+                width: '100%',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '0.28rem',
+                paddingTop: '0.25rem',
+                borderTop: '1px dashed #fcd34d',
+              }}
+            >
+              <span style={{ fontWeight: 700, color: '#1d4ed8', fontSize: '0.7rem' }}>
+                បញ្ចូល ({element.repeatRole === 'header' ? 'Header' : 'Footer'}):
+              </span>
+              {HEADER_FOOTER_TOKEN_DEFS.map((tok) => (
+                <button
+                  key={tok.token}
+                  type="button"
+                  onClick={() => onInjectToken(tok.token)}
+                  style={{
+                    ...pillStyle,
+                    height: '22px',
+                    fontSize: '0.68rem',
+                    borderColor: '#93c5fd',
+                    background: '#eff6ff',
+                    color: '#1e40af',
+                  }}
+                  title={`បញ្ចូល ${tok.hint} (${tok.token})`}
+                >
+                  + {tok.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem', borderTop: '1px solid #fde68a', paddingTop: '0.35rem' }}>
@@ -572,6 +614,42 @@ export function FloatingElementInspectorBar({
             <button type="button" onClick={() => onUpdate({ heightMm: undefined })} style={pillStyle}>
               កម្ពស់ Auto
             </button>
+          ) : null}
+
+          {(element.repeatRole === 'header' || element.repeatRole === 'footer') && onInjectToken ? (
+            <div
+              style={{
+                width: '100%',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '0.28rem',
+                paddingTop: '0.25rem',
+                borderTop: '1px dashed #fcd34d',
+              }}
+            >
+              <span style={{ fontWeight: 700, color: '#1d4ed8', fontSize: '0.7rem' }}>
+                បញ្ចូល ({element.repeatRole === 'header' ? 'Header' : 'Footer'}):
+              </span>
+              {HEADER_FOOTER_TOKEN_DEFS.map((tok) => (
+                <button
+                  key={tok.token}
+                  type="button"
+                  onClick={() => onInjectToken(tok.token)}
+                  style={{
+                    ...pillStyle,
+                    height: '22px',
+                    fontSize: '0.68rem',
+                    borderColor: '#93c5fd',
+                    background: '#eff6ff',
+                    color: '#1e40af',
+                  }}
+                  title={`បញ្ចូល ${tok.hint} (${tok.token})`}
+                >
+                  + {tok.label}
+                </button>
+              ))}
+            </div>
           ) : null}
         </div>
       )}
@@ -622,6 +700,10 @@ export interface PrintDocFloatingLayerProps {
   page: LessonPrintPage;
   effectiveZoom: number;
   selectedId: string | null;
+  readOnly?: boolean;
+  pageNumber?: number;
+  totalPages?: number;
+  tokenContext?: HeaderFooterTokenContext;
   onSelect: (id: string | null) => void;
   onUpdateElement: (id: string, patch: Partial<PrintFloatingElement>) => void;
   onCrossPageHover?: (targetPageId: string | null) => void;
@@ -676,6 +758,10 @@ export default function PrintDocFloatingLayer({
   page,
   effectiveZoom,
   selectedId,
+  readOnly = false,
+  pageNumber = 1,
+  totalPages = 1,
+  tokenContext,
   onSelect,
   onUpdateElement,
   onCrossPageHover,
@@ -686,6 +772,14 @@ export default function PrintDocFloatingLayer({
   const dims = getPageDimensions(page.template, page.orientation);
   const pageWMm = dims.widthCm * 10;
   const pageHMm = dims.heightCm * 10;
+  const startNum = page.pageNumberStart ?? 1;
+  const displayPageNum = startNum + (Math.max(1, pageNumber) - 1);
+  const displayTotal = startNum + (Math.max(1, totalPages) - 1);
+  const mergedTokenContext: HeaderFooterTokenContext = {
+    ...tokenContext,
+    printPageName: tokenContext?.printPageName || page.title,
+    docName: tokenContext?.docName || page.title,
+  };
 
   if (items.length === 0) return null;
 
@@ -694,6 +788,7 @@ export default function PrintDocFloatingLayer({
     el: PrintFloatingElement,
     mode: 'drag' | 'resize'
   ) => {
+    if (readOnly) return;
     e.preventDefault();
     e.stopPropagation();
     onSelect(el.id);
@@ -810,18 +905,34 @@ export default function PrintDocFloatingLayer({
   return (
     <>
       {items.map((el) => {
-        const isSelected = el.id === selectedId;
+        const isSelected = !readOnly && el.id === selectedId;
         const boxStyle = getFloatingElementBoxStyle(el);
+        const showResolvedPreview =
+          el.kind !== 'image' &&
+          (el.repeatRole === 'header' || el.repeatRole === 'footer') &&
+          (!isSelected || readOnly);
+        const resolvedFloatingHtml = showResolvedPreview
+          ? sanitizePrintDocHtml(
+              resolveHeaderFooterTokens(
+                el.html || '<p style="margin:0;"><br /></p>',
+                displayPageNum,
+                displayTotal,
+                mergedTokenContext
+              )
+            )
+          : '';
 
         return (
           <div
             key={el.id}
             data-floating-box="true"
             onClick={(e) => {
+              if (readOnly) return;
               e.stopPropagation();
               onSelect(el.id);
             }}
             onPointerDown={(e) => {
+              if (readOnly) return;
               // Images drag directly anywhere on the image; textboxes/callouts drag via border or handle
               if (el.kind === 'image') {
                 startPointerInteraction(e, el, 'drag');
@@ -834,17 +945,20 @@ export default function PrintDocFloatingLayer({
               overflow: isSelected ? 'visible' : 'hidden',
               outline: isSelected
                 ? '1.5pt solid #4f46e5'
+                : readOnly
+                ? 'none'
                 : el.repeatRole === 'header'
                 ? '0.75pt dashed rgba(37, 99, 235, 0.5)'
                 : el.repeatRole === 'footer'
                 ? '0.75pt dashed rgba(5, 150, 105, 0.5)'
                 : '0.75pt dashed rgba(100, 116, 139, 0.35)',
               outlineOffset: '1px',
-              cursor: el.kind === 'image' ? 'move' : 'default',
-              touchAction: el.kind === 'image' ? 'none' : 'auto',
+              cursor: readOnly ? 'default' : el.kind === 'image' ? 'move' : 'default',
+              touchAction: !readOnly && el.kind === 'image' ? 'none' : 'auto',
             }}
           >
             {/* Top Drag Handle Pill (always visible when selected, or subtle badge when pinned as Header/Footer) */}
+            {!readOnly && (
             <div
               className="bsis-floating-drag-pill"
               onPointerDown={(e) => startPointerInteraction(e, el, 'drag')}
@@ -888,6 +1002,7 @@ export default function PrintDocFloatingLayer({
                   : 'អូសផ្លាស់ទី'}
               </span>
             </div>
+            )}
 
             {/* Inner Content */}
             <div
@@ -920,23 +1035,40 @@ export default function PrintDocFloatingLayer({
                 <>
                   {el.kind === 'callout' && el.calloutTitle ? (
                     <div
-                      onPointerDown={(e) => startPointerInteraction(e, el, 'drag')}
+                      onPointerDown={(e) => !readOnly && startPointerInteraction(e, el, 'drag')}
                       style={{
                         fontWeight: 700,
                         color: el.calloutAccent || el.strokeColor || '#1d4ed8',
                         marginBottom: '1.5mm',
-                        cursor: 'grab',
-                        touchAction: 'none',
+                        cursor: readOnly ? 'default' : 'grab',
+                        touchAction: readOnly ? 'auto' : 'none',
                       }}
-                      title="អូសក្បាលប្រអប់ដើម្បីផ្លាស់ទី"
+                      title={readOnly ? undefined : 'អូសក្បាលប្រអប់ដើម្បីផ្លាស់ទី'}
                     >
                       {el.calloutTitle}
                     </div>
                   ) : null}
-                  <FloatingEditableBody
-                    html={el.html || '<p style="margin:0;"><br /></p>'}
-                    onChangeHtml={(nextHtml) => onUpdateElement(el.id, { html: nextHtml })}
-                  />
+                  {readOnly || showResolvedPreview ? (
+                    <div
+                      className="bsis-print-doc-content"
+                      style={{
+                        outline: 'none',
+                        minHeight: '14px',
+                        cursor: readOnly ? 'default' : 'pointer',
+                      }}
+                      title={readOnly ? undefined : 'ចុចដើម្បីកែប្រែ Textbox / Tokens'}
+                      dangerouslySetInnerHTML={{
+                        __html: showResolvedPreview
+                          ? resolvedFloatingHtml
+                          : sanitizePrintDocHtml(el.html || '<p style="margin:0;"><br /></p>'),
+                      }}
+                    />
+                  ) : (
+                    <FloatingEditableBody
+                      html={el.html || '<p style="margin:0;"><br /></p>'}
+                      onChangeHtml={(nextHtml) => onUpdateElement(el.id, { html: nextHtml })}
+                    />
+                  )}
                 </>
               )}
             </div>

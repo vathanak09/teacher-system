@@ -21,6 +21,10 @@ import {
   hasSavedPrintPages,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import {
+  canAddPrintPageToPost,
+  canEditPostContent,
+} from '@/components/print-doc/printDocPermissions';
 import { useBackClose } from '@/utils/useBackClose';
 import { adaptHtmlForDarkMode } from '@/utils/darkModeHtmlAdapter';
 import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
@@ -38,6 +42,7 @@ export default function FavoritesPage() {
   
   const [userId, setUserId] = useState('');
   const [role, setRole] = useState('');
+  const [authorName, setAuthorName] = useState('');
 
   // Search, Filter, Sort states
   const [searchQuery, setSearchQuery] = useState('');
@@ -85,6 +90,7 @@ export default function FavoritesPage() {
     const currentUserId = localStorage.getItem('userId') || '';
     setUserId(currentUserId);
     setRole(localStorage.getItem('userRole') || '');
+    setAuthorName(localStorage.getItem('authorName') || '');
 
     if (!currentUserId) return;
 
@@ -334,6 +340,46 @@ export default function FavoritesPage() {
                         </span>
                       </button>
                     )}
+                    {canEditPostContent(post, { role, userId, authorName }) ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+                          router.push(`/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${coll}&returnTo=/dashboard/favorites`);
+                        }}
+                        className="btn"
+                        style={{ padding: '0.35rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: 'none' }}
+                        title="កែប្រែ"
+                      >
+                        <AppIcon name="edit" size={15} />
+                      </button>
+                    ) : canAddPrintPageToPost({ role }) ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+                          router.push(`/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${coll}&tab=print&mode=addPrintPage&returnTo=/dashboard/favorites`);
+                        }}
+                        className="btn"
+                        style={{
+                          padding: '0.3rem 0.52rem',
+                          background: 'rgba(16, 185, 129, 0.12)',
+                          color: '#059669',
+                          border: '1px solid rgba(16, 185, 129, 0.3)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.24rem',
+                          fontSize: '0.74rem',
+                          fontWeight: 700,
+                        }}
+                        title="បន្ថែម ឬ កែប្រែ Print Page របស់អ្នកសម្រាប់ផុសនេះ"
+                      >
+                        <AppIcon name="plus" size={13} />
+                        <span>បន្ថែម Print Page</span>
+                      </button>
+                    ) : null}
                     <button onClick={(e) => handleShare(e, post.postCode, post.id)} className="btn" style={{ padding: '0.4rem', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: 'none' }} title="Share">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
                     </button>
@@ -487,6 +533,31 @@ export default function FavoritesPage() {
       pages={printModalPost?.printPages || []}
       presets={printModalPost?.printPresets}
       sourcePost={printModalPost}
+      userRole={role}
+      userId={userId}
+      userName={authorName}
+      editPrintPagesLabel={
+        printModalPost && canEditPostContent(printModalPost, { role, userId, authorName })
+          ? 'កែប្រែ'
+          : '+ បន្ថែម Print Page'
+      }
+      onEditPrintPages={
+        printModalPost &&
+        (canEditPostContent(printModalPost, { role, userId, authorName }) ||
+          canAddPrintPageToPost({ role }))
+          ? () => {
+              const target = printModalPost;
+              const coll = target.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+              const isOwn = canEditPostContent(target, { role, userId, authorName });
+              setPrintModalPost(null);
+              router.push(
+                `/dashboard/lessons/editor?id=${encodeURIComponent(target.id)}&collection=${coll}&tab=print${
+                  isOwn ? '' : '&mode=addPrintPage'
+                }&returnTo=/dashboard/favorites`
+              );
+            }
+          : undefined
+      }
       onSavePresets={
         printModalPost
           ? async (nextPresets) => {

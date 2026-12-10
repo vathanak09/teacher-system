@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   settingsService,
@@ -39,6 +39,12 @@ import {
   serializePrintPresetsForDb,
   stripUndefinedDeep,
 } from '@/components/print-doc/printDocTypes';
+import {
+  buildTeacherSafeMergedPrintPages,
+  canAddPrintPageToPost,
+  canEditPostContent,
+  stampPrintPageOwner,
+} from '@/components/print-doc/printDocPermissions';
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 import { useBackClose } from '@/utils/useBackClose';
 
@@ -61,6 +67,7 @@ function LessonEditorPageInner() {
   const collectionParam = searchParams.get('collection');
   const categoryParam = searchParams.get('category');
   const tabParam = searchParams.get('tab');
+  const modeParam = searchParams.get('mode');
   const importTextParam = searchParams.get('importText');
   const returnTo = getSafeReturnPath(searchParams.get('returnTo'));
 
@@ -101,9 +108,14 @@ function LessonEditorPageInner() {
   const [editingPostAuthorId, setEditingPostAuthorId] = useState<string>('');
   const [editorMode, setEditorMode] = useState<'word' | 'html'>('word');
   const [editorTab, setEditorTab] = useState<AdvancedEditorTab>(
-    tabParam === 'print' || tabParam === 'html' || tabParam === 'word' ? tabParam : 'word'
+    modeParam === 'addPrintPage' || tabParam === 'print' || tabParam === 'html' || tabParam === 'word'
+      ? modeParam === 'addPrintPage'
+        ? 'print'
+        : (tabParam as AdvancedEditorTab)
+      : 'word'
   );
   const [printPages, setPrintPages] = useState<LessonPrintPage[]>([]);
+  const originalPrintPagesRef = useRef<LessonPrintPage[]>([]);
   const [printPresets, setPrintPresets] = useState<LessonPrintPreset[]>([]);
   const [pdfFiles, setPdfFiles] = useState<PostPdfAttachment[]>([]);
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
@@ -211,6 +223,7 @@ function LessonEditorPageInner() {
         setEditingPostAuthor(found.author || '');
         setEditingPostAuthorId(found.authorId || '');
         setEditorMode(savedMode);
+        originalPrintPagesRef.current = normalizedPrint;
         setPrintPages(normalizedPrint);
         setPrintPresets(loadedPrintData.presets);
         const normalizedPdfs = normalizePostPdfFiles(found.pdfFiles);
@@ -226,16 +239,24 @@ function LessonEditorPageInner() {
           const pendingHtml = sessionStorage.getItem('bsis_pending_print_import_html');
           if (pendingHtml && pendingHtml.trim()) {
             sessionStorage.removeItem('bsis_pending_print_import_html');
-            const newPage = createDefaultPrintPage('a4', normalizedPrint.length + 1, pendingHtml);
-            newPage.title = `ខ្លឹមសារពីអត្ថបទ ${normalizedPrint.length + 1}`;
-            setPrintPages([...normalizedPrint, newPage]);
+            const uid = localStorage.getItem('userId') || '';
+            const uname = localStorage.getItem('authorName') || '';
+            const rawNewPage = createDefaultPrintPage('a4', normalizedPrint.length + 1, pendingHtml);
+            rawNewPage.title = `ខ្លឹមសារពីអត្ថបទ ${normalizedPrint.length + 1}`;
+            const stampedNewPage = stampPrintPageOwner(rawNewPage, {
+              userId: uid,
+              authorName: uname,
+            });
+            setPrintPages([...normalizedPrint, stampedNewPage]);
             setEditorTab('print');
             setStatusNotice('បាននាំចូលខ្លឹមសារទាំង Format ចូលក្នុងទំព័រ Print ថ្មីរួចរាល់!');
             window.setTimeout(() => setStatusNotice(null), 3500);
           }
         }
 
-        if (tabParam === 'print' || tabParam === 'html' || tabParam === 'word') {
+        if (modeParam === 'addPrintPage') {
+          setEditorTab('print');
+        } else if (tabParam === 'print' || tabParam === 'html' || tabParam === 'word') {
           setEditorTab(tabParam);
         } else {
           setEditorTab(!strippedContent && normalizedPrint.length > 0 ? 'print' : savedMode);
@@ -410,15 +431,48 @@ function LessonEditorPageInner() {
     }
   };
 
+  const postUserCtx = { role, userId, authorName };
+  const editingPostStub = isEditMode
+    ? { author: editingPostAuthor, authorId: editingPostAuthorId }
+    : null;
+  const canEditPostBodyAndMeta =
+    !role ||
+    role === 'admin' ||
+    (!isEditMode && role === 'teacher') ||
+    (isEditMode && canEditPostContent(editingPostStub, postUserCtx));
+  const isPrintOnlyTeacherMode = Boolean(
+    isEditMode &&
+      role === 'teacher' &&
+      !canEditPostBodyAndMeta &&
+      canAddPrintPageToPost({ role })
+  );
+  const hasEditPermission = canEditPostBodyAndMeta || isPrintOnlyTeacherMode;
+
+  useEffect(() => {
+    if (isPrintOnlyTeacherMode && editorTab !== 'print') {
+      setEditorTab('print');
+    }
+  }, [isPrintOnlyTeacherMode, editorTab]);
+
   const handleQuickSavePrintPages = async (nextPages: LessonPrintPage[], dirtyDocIds?: string[]) => {
     if (!editingIdParam) return;
+    const safePages =
+      role === 'teacher'
+        ? buildTeacherSafeMergedPrintPages(
+            originalPrintPagesRef.current,
+            nextPages,
+            canEditPostBodyAndMeta,
+            postUserCtx
+          )
+        : nextPages;
     const saved = await savePostPrintData(
       editingOriginalCollection,
       editingIdParam,
-      nextPages,
+      safePages,
       printPresets,
       { dirtyDocIds }
     );
+    originalPrintPagesRef.current = saved.pages;
     setPrintPages(saved.pages);
     setPrintPresets(saved.presets);
     setStatusNotice('បានរក្សាទុក Folder ឯកសារ Print ចូល Database រួចរាល់!');
@@ -437,6 +491,34 @@ function LessonEditorPageInner() {
   };
 
   const handleSave = async () => {
+    if (isPrintOnlyTeacherMode) {
+      if (!editingIdParam) return;
+      setIsSaving(true);
+      try {
+        const safePrintPages = buildTeacherSafeMergedPrintPages(
+          originalPrintPagesRef.current,
+          printPages,
+          false,
+          postUserCtx
+        );
+        const saved = await savePostPrintData(
+          editingOriginalCollection,
+          editingIdParam,
+          safePrintPages,
+          printPresets
+        );
+        originalPrintPagesRef.current = saved.pages;
+        setPrintPages(saved.pages);
+        router.push(returnTo);
+      } catch (error) {
+        console.error('Error saving teacher print pages:', error);
+        alert('មានបញ្ហាក្នុងការរក្សាទុក Print Page! សូមសាកល្បងម្តងទៀត។');
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     if (!title.trim()) {
       setFocusMode(false);
       return alert('សូមបំពេញចំណងជើង!');
@@ -507,7 +589,16 @@ function LessonEditorPageInner() {
         return;
       }
 
-      const printGroups = groupPrintPagesIntoDocuments(printPages);
+      const safePrintPagesForSave =
+        role === 'teacher'
+          ? buildTeacherSafeMergedPrintPages(
+              originalPrintPagesRef.current,
+              printPages,
+              canEditPostBodyAndMeta,
+              postUserCtx
+            )
+          : printPages;
+      const printGroups = groupPrintPagesIntoDocuments(safePrintPagesForSave);
       const postData: any = stripUndefinedDeep({
         title: title.trim(),
         content,
@@ -522,7 +613,7 @@ function LessonEditorPageInner() {
         editorMode,
         coverPhoto: coverPhotoField,
         hasPrintPages: printGroups.length > 0,
-        printPageCount: printPages.length,
+        printPageCount: safePrintPagesForSave.length,
         printDocumentCount: printGroups.length,
         pdfFiles: serializePostPdfFilesForDb(pdfFiles),
         googleDocs: serializePostGoogleDocsForDb(finalGoogleDocs),
@@ -531,15 +622,15 @@ function LessonEditorPageInner() {
       if (editingIdParam) {
         if (postCategory === editingOriginalCollection) {
           await getService(postCategory).update(editingIdParam, postData);
-          await savePostPrintData(postCategory, editingIdParam, printPages, printPresets);
+          await savePostPrintData(postCategory, editingIdParam, safePrintPagesForSave, printPresets);
         } else {
           const newId = await getService(postCategory).add({
             ...postData,
             likes: editingPostLikes,
             views: editingPostViews,
           });
-          if (printPages.length > 0 || printPresets.length > 0) {
-            await savePostPrintData(postCategory, newId, printPages, printPresets);
+          if (safePrintPagesForSave.length > 0 || printPresets.length > 0) {
+            await savePostPrintData(postCategory, newId, safePrintPagesForSave, printPresets);
           }
           await deletePostPrintData(editingOriginalCollection, editingIdParam);
           await getService(editingOriginalCollection).delete(editingIdParam);
@@ -547,8 +638,8 @@ function LessonEditorPageInner() {
       } else {
         postData.likes = [];
         const newId = await getService(postCategory).add(postData);
-        if (printPages.length > 0 || printPresets.length > 0) {
-          await savePostPrintData(postCategory, newId, printPages, printPresets);
+        if (safePrintPagesForSave.length > 0 || printPresets.length > 0) {
+          await savePostPrintData(postCategory, newId, safePrintPagesForSave, printPresets);
         }
       }
 
@@ -571,14 +662,6 @@ function LessonEditorPageInner() {
     setShowPdfSection(next);
     setShowTagsSection(next);
   };
-
-  const hasEditPermission =
-    !role ||
-    role === 'admin' ||
-    (!isEditMode && role === 'teacher') ||
-    (isEditMode &&
-      (editingPostAuthor === authorName ||
-        (Boolean(editingPostAuthorId) && editingPostAuthorId === userId)));
 
   if (loadingPost) {
     return (
@@ -699,7 +782,11 @@ function LessonEditorPageInner() {
                 textOverflow: 'ellipsis',
               }}
             >
-              {isEditMode ? 'កែប្រែអត្ថបទ' : 'សរសេរអត្ថបទថ្មី'}
+              {isPrintOnlyTeacherMode
+                ? 'បន្ថែម ឬ កែប្រែ Print Page (របស់ខ្ញុំ)'
+                : isEditMode
+                ? 'កែប្រែអត្ថបទ'
+                : 'សរសេរអត្ថបទថ្មី'}
             </h1>
             {focusMode && title.trim() && (
               <div
@@ -719,6 +806,7 @@ function LessonEditorPageInner() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          {!isPrintOnlyTeacherMode && (
           <button
             type="button"
             onClick={() => setFocusMode((v) => !v)}
@@ -739,6 +827,7 @@ function LessonEditorPageInner() {
             <AppIcon name="maximize" size={14} />
             <span>{focusMode ? 'បង្ហាញព័ត៌មាន' : 'លាក់ព័ត៌មាន'}</span>
           </button>
+          )}
 
           <button
             type="button"
@@ -758,6 +847,8 @@ function LessonEditorPageInner() {
             <span>
               {isSaving
                 ? 'កំពុងរក្សាទុក...'
+                : isPrintOnlyTeacherMode
+                ? 'រក្សាទុក Print Page'
                 : isEditMode
                 ? 'រក្សាទុក (Update)'
                 : 'ផ្សព្វផ្សាយ (Publish)'}
@@ -782,8 +873,33 @@ function LessonEditorPageInner() {
         </div>
       )}
 
-      {/* COLLAPSIBLE METADATA & OPTIONS PANEL (Hidden completely in Focus Mode) */}
-      {!focusMode && (
+      {isPrintOnlyTeacherMode && (
+        <div
+          className="glass-panel"
+          style={{
+            padding: '0.75rem 1rem',
+            background: 'rgba(16, 185, 129, 0.08)',
+            border: '1px solid rgba(16, 185, 129, 0.3)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.6rem',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+            <div style={{ fontWeight: 800, fontSize: '0.96rem', color: 'var(--text-primary)' }}>
+              {title} {postCodeField ? `(#${postCodeField})` : ''}
+            </div>
+            <div style={{ fontSize: '0.79rem', color: 'var(--text-secondary)' }}>
+              ម្ចាស់ផុស៖ <strong>{editingPostAuthor || 'មិនស្គាល់'}</strong> — អ្នកអាចបន្ថែម ឬកែប្រែ <strong>Print Page</strong> របស់អ្នកដោយប្រើឧបករណ៍ទាំងអស់ខាងក្រោម (មិនអាចកែអត្ថបទដើម លុបផុស ឬលុប Preset ឡើយ)។
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* COLLAPSIBLE METADATA & OPTIONS PANEL (Hidden completely in Focus Mode or Print-Only Mode) */}
+      {!focusMode && !isPrintOnlyTeacherMode && (
         <div
           className="glass-panel"
           style={{
@@ -1810,6 +1926,12 @@ function LessonEditorPageInner() {
           postCollection={editingOriginalCollection}
           postTitle={title}
           postCode={postCodeField}
+          allowPostContentEdit={!isPrintOnlyTeacherMode}
+          userRole={role}
+          userId={userId}
+          userName={authorName}
+          isPostOwner={canEditPostBodyAndMeta}
+          postAuthorName={editingPostAuthor}
           onQuickSavePrintPages={editingIdParam ? handleQuickSavePrintPages : undefined}
         />
       </div>

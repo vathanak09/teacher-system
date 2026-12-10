@@ -19,6 +19,10 @@ import {
   normalizePostPdfFiles,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import {
+  canAddPrintPageToPost,
+  canEditPostContent,
+} from '@/components/print-doc/printDocPermissions';
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
 import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
@@ -531,7 +535,11 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
                 </span>
               </button>
             )}
-            {(userRole === 'admin' || (userName && post.author === userName) || (userId && post.authorId === userId)) && (
+            {canEditPostContent(post, {
+              role: userRole || undefined,
+              userId: userId || undefined,
+              authorName: userName || undefined,
+            }) ? (
               <button
                 type="button"
                 onClick={() =>
@@ -557,7 +565,33 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
                 <AppIcon name="edit" size={14} />
                 <span>កែប្រែ</span>
               </button>
-            )}
+            ) : canAddPrintPageToPost({ role: userRole || undefined }) ? (
+              <button
+                type="button"
+                onClick={() =>
+                  router.push(
+                    `/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${encodeURIComponent(post.collectionName || 'lessons')}&tab=print&mode=addPrintPage&returnTo=${encodeURIComponent(`/dashboard/view/${post.postCode || post.id}`)}`
+                  )
+                }
+                className="btn"
+                style={{
+                  padding: '0.35rem 0.7rem',
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  color: isDarkMode ? '#34d399' : '#059669',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  borderRadius: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.32rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <AppIcon name="plus" size={14} />
+                <span>បន្ថែម Print Page</span>
+              </button>
+            ) : null}
           </div>
         </div>      </div>
 
@@ -680,18 +714,26 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
               initialHtml={viewAsTextHtml}
               langTypography={langTypography}
               canSendToPrintPage={Boolean(
-                userRole === 'admin' ||
-                  (userName && post.author === userName) ||
-                  (userId && post.authorId === userId)
+                canAddPrintPageToPost({ role: userRole || undefined }) ||
+                  canEditPostContent(post, {
+                    role: userRole || undefined,
+                    userId: userId || undefined,
+                    authorName: userName || undefined,
+                  })
               )}
               onSendToPrintPage={(currentHtml) => {
                 if (typeof window !== 'undefined') {
                   sessionStorage.setItem('bsis_pending_print_import_html', currentHtml);
                 }
+                const isOwn = canEditPostContent(post, {
+                  role: userRole || undefined,
+                  userId: userId || undefined,
+                  authorName: userName || undefined,
+                });
                 router.push(
                   `/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${encodeURIComponent(
                     post.collectionName || 'lessons'
-                  )}&tab=print&importText=1&returnTo=${encodeURIComponent(
+                  )}&tab=print&importText=1${isOwn ? '' : '&mode=addPrintPage'}&returnTo=${encodeURIComponent(
                     `/dashboard/view/${post.postCode || post.id}`
                   )}`
                 );
@@ -788,6 +830,42 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
           pages={post.printPages || []}
           presets={post.printPresets}
           sourcePost={post}
+          userRole={userRole || undefined}
+          userId={userId || undefined}
+          userName={userName || undefined}
+          editPrintPagesLabel={
+            canEditPostContent(post, {
+              role: userRole || undefined,
+              userId: userId || undefined,
+              authorName: userName || undefined,
+            })
+              ? 'កែប្រែ'
+              : '+ បន្ថែម Print Page'
+          }
+          onEditPrintPages={
+            canEditPostContent(post, {
+              role: userRole || undefined,
+              userId: userId || undefined,
+              authorName: userName || undefined,
+            }) ||
+            canAddPrintPageToPost({ role: userRole || undefined })
+              ? () => {
+                  const isOwn = canEditPostContent(post, {
+                    role: userRole || undefined,
+                    userId: userId || undefined,
+                    authorName: userName || undefined,
+                  });
+                  setIsPrintModalOpen(false);
+                  router.push(
+                    `/dashboard/lessons/editor?id=${encodeURIComponent(post.id)}&collection=${encodeURIComponent(
+                      post.collectionName || 'lessons'
+                    )}&tab=print${isOwn ? '' : '&mode=addPrintPage'}&returnTo=${encodeURIComponent(
+                      `/dashboard/view/${post.postCode || post.id}`
+                    )}`
+                  );
+                }
+              : undefined
+          }
           onSavePresets={async (nextPresets) => {
             const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
             await savePostPrintPresetsOnly(coll, post.id, nextPresets, post.printPages);
