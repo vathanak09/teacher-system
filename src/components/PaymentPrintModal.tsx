@@ -557,6 +557,34 @@ export default function PaymentPrintModal({
     [filteredReceiptItems]
   );
 
+  const handleChangeMailMergeLayout = useCallback((next: MailMergeLayoutConfig) => {
+    setMailMergeLayout(next);
+    saveMailMergeLayout('receipt', next);
+  }, []);
+
+  const handleSelectMailMergeBox = useCallback(
+    (boxId: string) => {
+      setSelectedMailMergeBoxId(boxId);
+      setIsSidebarOpen(true);
+      requestFocus('doc', 'mail-merge-boxes');
+    },
+    [requestFocus]
+  );
+
+  const handleUpdateMailMergeBox = useCallback(
+    (boxId: string, patch: Partial<MailMergeTextBox>) => {
+      setMailMergeLayout((prev) => {
+        const next: MailMergeLayoutConfig = {
+          ...prev,
+          boxes: prev.boxes.map((b) => (b.id === boxId ? { ...b, ...patch } : b)),
+        };
+        saveMailMergeLayout('receipt', next);
+        return next;
+      });
+    },
+    []
+  );
+
   if (!doc || typeof window === 'undefined') return null;
 
   const isReceiptMode = doc.type === 'receipt' || doc.type === 'receipt_batch';
@@ -1110,34 +1138,6 @@ export default function PaymentPrintModal({
     cursor: 'pointer',
     outline: 'none',
   };
-
-  const handleChangeMailMergeLayout = useCallback((next: MailMergeLayoutConfig) => {
-    setMailMergeLayout(next);
-    saveMailMergeLayout('receipt', next);
-  }, []);
-
-  const handleSelectMailMergeBox = useCallback(
-    (boxId: string) => {
-      setSelectedMailMergeBoxId(boxId);
-      setIsSidebarOpen(true);
-      requestFocus('doc', 'mail-merge-boxes');
-    },
-    [requestFocus]
-  );
-
-  const handleUpdateMailMergeBox = useCallback(
-    (boxId: string, patch: Partial<MailMergeTextBox>) => {
-      setMailMergeLayout((prev) => {
-        const next: MailMergeLayoutConfig = {
-          ...prev,
-          boxes: prev.boxes.map((b) => (b.id === boxId ? { ...b, ...patch } : b)),
-        };
-        saveMailMergeLayout('receipt', next);
-        return next;
-      });
-    },
-    []
-  );
 
   const renderReceiptSlotWithMailMerge = (
     cardProps: ReceiptCardSharedProps,
