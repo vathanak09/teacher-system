@@ -41,6 +41,7 @@ import {
   getSavedDefaultTeacherId,
   hydrateRoleSession,
   restoreAdminFromTeacher,
+  SESSION_CHANGED_EVENT,
   SESSION_STORAGE_KEYS,
   switchAdminToTeacher,
   type RoleSessionSnapshot,
@@ -181,7 +182,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       });
     }
 
+    const handleSessionChanged = () => {
+      const nextSnap = hydrateRoleSession(window.localStorage);
+      if (!nextSnap.role) {
+        router.push('/');
+        return;
+      }
+      applySessionSnapshotToState(nextSnap);
+      const nextOwner =
+        nextSnap.actualUserId || nextSnap.userId || nextSnap.actualRole || nextSnap.role || '';
+      if (nextOwner) {
+        const cachedNextLayout = readCachedNavLayout(nextOwner, allKnownNavPaths);
+        setNavLayout(
+          cachedNextLayout || createDefaultNavBookmarkLayout(allKnownNavPaths)
+        );
+      }
+      setIsRoleSwitchModalOpen(false);
+      setMobileMenuOpen(false);
+      setSessionVersion((v) => v + 1);
+    };
+
+    window.addEventListener(SESSION_CHANGED_EVENT, handleSessionChanged);
+
     return () => {
+      window.removeEventListener(SESSION_CHANGED_EVENT, handleSessionChanged);
       unsubGlobalTypo();
       unsubTeachers?.();
     };
@@ -265,13 +289,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       return;
     }
 
+    if (allTeachers.length === 0) return;
+
     const activeUid = typeof window !== 'undefined' ? window.localStorage.getItem('userId') || '' : '';
+    const savedProfileId =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(SESSION_STORAGE_KEYS.teacherProfileId) || ''
+        : '';
     const activeName = userName || '';
-    const foundProfile = allTeachers.find(
-      (data: any) =>
-        (activeUid && data?.linkedUserId === activeUid) ||
-        (activeName && data?.fullName === activeName)
-    );
+    const foundProfile =
+      (savedProfileId && allTeachers.find((data: any) => data?.id === savedProfileId)) ||
+      (activeUid && allTeachers.find((data: any) => data?.linkedUserId === activeUid)) ||
+      (activeName && allTeachers.find((data: any) => data?.fullName === activeName)) ||
+      null;
     if (foundProfile) {
       setUserPhoto(foundProfile.photo || null);
       localStorage.setItem(SESSION_STORAGE_KEYS.teacherProfileId, foundProfile.id);

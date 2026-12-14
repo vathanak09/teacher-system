@@ -17,6 +17,14 @@ export const SESSION_STORAGE_KEYS = {
   switchedTeacherName: 'switchedTeacherName',
 } as const;
 
+export const SESSION_CHANGED_EVENT = 'bsis-session-changed';
+
+export function dispatchSessionChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
+  }
+}
+
 export function getAdminDefaultTeacherStorageKey(adminUserId: string): string {
   return `adminDefaultTeacher_${String(adminUserId || '').trim()}`;
 }
@@ -135,11 +143,12 @@ export function hydrateRoleSession(storage: StorageLike | null | undefined): Rol
  */
 export function initializeLoginSession(
   storage: StorageLike | null | undefined,
-  user: { id: string; name: string; role: string }
+  user: { id: string; name: string; role: string; teacherProfileId?: string }
 ): void {
   const id = String(user.id || '').trim();
   const name = String(user.name || '').trim();
   const role = String(user.role || '').trim();
+  const teacherProfileId = String(user.teacherProfileId || '').trim();
 
   safeSet(storage, SESSION_STORAGE_KEYS.userRole, role);
   safeSet(storage, SESSION_STORAGE_KEYS.userName, name);
@@ -149,7 +158,11 @@ export function initializeLoginSession(
   safeSet(storage, SESSION_STORAGE_KEYS.actualUserName, name);
   safeSet(storage, SESSION_STORAGE_KEYS.actualUserId, id);
 
-  safeRemove(storage, SESSION_STORAGE_KEYS.teacherProfileId);
+  if (teacherProfileId) {
+    safeSet(storage, SESSION_STORAGE_KEYS.teacherProfileId, teacherProfileId);
+  } else {
+    safeRemove(storage, SESSION_STORAGE_KEYS.teacherProfileId);
+  }
   safeRemove(storage, SESSION_STORAGE_KEYS.actualTeacherProfileId);
   safeRemove(storage, SESSION_STORAGE_KEYS.switchedTeacherProfileId);
   safeRemove(storage, SESSION_STORAGE_KEYS.switchedTeacherName);

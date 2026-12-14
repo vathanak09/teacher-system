@@ -12,9 +12,16 @@ import {
   teacherTrackingService,
   teachingRecordService,
 } from '@/services/db';
-import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
 import { useBackClose } from '@/utils/useBackClose';
+import {
+  dispatchSessionChanged,
+  findOwnTeacherProfile,
+  getSavedDefaultTeacherId,
+  hydrateRoleSession,
+  restoreAdminFromTeacher,
+  switchAdminToTeacher,
+} from '@/utils/roleSwitchSession';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
 import {
   ActiveExamNotice,
@@ -47,9 +54,13 @@ export default function DashboardPage() {
   const [userId, setUserId] = useState('');
   const [userName, setUserName] = useState('');
   const [teacherProfileId, setTeacherProfileId] = useState('');
+  const [isRealAdmin, setIsRealAdmin] = useState(false);
+  const [isSwitchedToTeacher, setIsSwitchedToTeacher] = useState(false);
+  const [actualUserId, setActualUserId] = useState('');
+  const [actualUserName, setActualUserName] = useState('');
+  const [switchedTeacherProfileId, setSwitchedTeacherProfileId] = useState('');
 
-  // Admin "View As Teacher" switcher & teacher visibility preferences
-  const [inspectedTeacherId, setInspectedTeacherId] = useState<string | null>(null);
+  // Teacher visibility preferences
   const [hiddenTeacherIds, setHiddenTeacherIds] = useState<string[]>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -75,7 +86,7 @@ export default function DashboardPage() {
   );
 
   // Live Data Streams
-  const [classes, setClasses] = useState<any[]>([]);
+  const [rawClasses, setRawClasses] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
@@ -102,31 +113,25 @@ export default function DashboardPage() {
   const [dismissedSignatureInSession, setDismissedSignatureInSession] = useState<string | null>(null);
 
   useEffect(() => {
-    const currentRole = localStorage.getItem('userRole') || '';
-    const currentUserId = localStorage.getItem('userId') || '';
-    const currentUserName = localStorage.getItem('userName') || '';
-    const savedProfileId = localStorage.getItem('teacherProfileId') || '';
+    const snap = hydrateRoleSession(window.localStorage);
+    const currentRole = snap.role;
+    const currentUserId = snap.userId;
+    const currentUserName = snap.userName;
+    const savedProfileId = snap.teacherProfileId;
 
     setRole(currentRole);
     setUserId(currentUserId);
     setUserName(currentUserName);
     setTeacherProfileId(savedProfileId);
+    setIsRealAdmin(snap.isRealAdmin);
+    setIsSwitchedToTeacher(snap.isSwitchedToTeacher);
+    setActualUserId(snap.actualUserId);
+    setActualUserName(snap.actualUserName);
+    setSwitchedTeacherProfileId(snap.switchedTeacherProfileId);
 
     const unsubs: (() => void)[] = [];
 
-    unsubs.push(
-      classService.subscribeAll((data) => {
-        if (currentRole === 'admin') {
-          setClasses(data);
-        } else {
-          setClasses(
-            data.filter((c: any) =>
-              doesClassBelongToTeacher(c, null, currentUserId, currentUserName, savedProfileId)
-            )
-          );
-        }
-      })
-    );
+    unsubs.push(classService.subscribeAll(setRawClasses));
 
     unsubs.push(studentService.subscribeAll(setStudents));
 
@@ -139,7 +144,7 @@ export default function DashboardPage() {
             { numeric: true }
           )
         );
-        if (currentRole === 'admin') {
+        if (snap.isRealAdmin || currentRole === 'admin') {
           setTeachers(sorted);
         } else {
           setTeachers(
@@ -153,6 +158,22 @@ export default function DashboardPage() {
         }
       })
     );
+
+    if (snap.isRealAdmin || currentRole === 'admin') {
+      unsubs.push(
+        settingsService.subscribeOne('adminDashboardPrefs', (docData) => {
+          if (docData && Array.isArray(docData.hiddenTeacherIds)) {
+            const next = docData.hiddenTeacherIds.map(String);
+            setHiddenTeacherIds(next);
+            try {
+              localStorage.setItem('adminDashboard_hiddenTeacherIds', JSON.stringify(next));
+            } catch {
+              // ignore storage quota error
+            }
+          }
+        })
+      );
+    }
 
     unsubs.push(attendanceService.subscribeAll(setAttendanceDocs));
     unsubs.push(teachingRecordService.subscribeAll(setTeachingRecords));
@@ -176,19 +197,6 @@ export default function DashboardPage() {
             localUpcomingRaw = null;
           }
           setUpcomingDays(resolveUpcomingDaysSetting(docData, localUpcomingRaw));
-        })
-      );
-      unsubs.push(
-        settingsService.subscribeOne('adminDashboardPrefs', (docData) => {
-          if (docData && Array.isArray(docData.hiddenTeacherIds)) {
-            const next = docData.hiddenTeacherIds.map(String);
-            setHiddenTeacherIds(next);
-            try {
-              localStorage.setItem('adminDashboard_hiddenTeacherIds', JSON.stringify(next));
-            } catch {
-              // ignore storage quota error
-            }
-          }
         })
       );
     }
@@ -265,12 +273,40 @@ export default function DashboardPage() {
 
   useBackClose(examPopupOpen, handleDismissExamNoticeTemp, 'dashboard:exam-popup');
 
+  const loggedInTeacherProfile = useMemo(() => {
+    if (role !== 'teacher') return null;
+    const activePid =
+      switchedTeacherProfileId && switchedTeacherProfileId !== '__self__'
+        ? switchedTeacherProfileId
+        : teacherProfileId;
+    if (activePid) {
+      const byId = teachers.find((t) => t.id === activePid);
+      if (byId) return byId;
+    }
+    if (switchedTeacherProfileId === '__self__') {
+      return null;
+    }
+    if (userId) {
+      const byUid = teachers.find((t) => t.linkedUserId === userId);
+      if (byUid) return byUid;
+    }
+    if (userName) {
+      const byName = teachers.find((t) => t.fullName === userName);
+      if (byName) return byName;
+    }
+    return null;
+  }, [role, teachers, switchedTeacherProfileId, teacherProfileId, userId, userName]);
+
+  const classes = useMemo(() => {
+    if (role === 'admin') return rawClasses;
+    return rawClasses.filter((c) =>
+      doesClassBelongToTeacher(c, loggedInTeacherProfile, userId, userName, teacherProfileId)
+    );
+  }, [role, rawClasses, loggedInTeacherProfile, userId, userName, teacherProfileId]);
+
   const effectiveAttendanceDate = useMemo(
-    () =>
-      role === 'admin' && inspectedTeacherId === null
-        ? parseYmdLocal(attendanceDate)
-        : new Date(),
-    [role, inspectedTeacherId, attendanceDate]
+    () => (role === 'admin' ? parseYmdLocal(attendanceDate) : new Date()),
+    [role, attendanceDate]
   );
 
   const enrichedClasses = useMemo(
@@ -318,30 +354,65 @@ export default function DashboardPage() {
 
   const visibleTeachersForPills = useMemo(() => {
     const hiddenSet = new Set(hiddenTeacherIds);
-    return activeTeachersForSwitcher.filter((t) => !hiddenSet.has(t.id));
-  }, [activeTeachersForSwitcher, hiddenTeacherIds]);
+    const visible = activeTeachersForSwitcher.filter((t) => !hiddenSet.has(t.id));
+    if (
+      isSwitchedToTeacher &&
+      loggedInTeacherProfile &&
+      !visible.some((t) => t.id === loggedInTeacherProfile.id)
+    ) {
+      return [loggedInTeacherProfile, ...visible];
+    }
+    return visible;
+  }, [activeTeachersForSwitcher, hiddenTeacherIds, isSwitchedToTeacher, loggedInTeacherProfile]);
 
-  const switcherDropdownOptions = useMemo(
-    () => [
-      { value: '__admin__', label: 'ទិដ្ឋភាពរួមសាលា (Admin Overview)' },
-      ...activeTeachersForSwitcher.map((t) => ({
-        value: t.id,
-        label: t.fullName,
-        sublabel: t.subject || t.teacherId || undefined,
-      })),
-    ],
-    [activeTeachersForSwitcher]
+  const handleClickAdminPill = useCallback(() => {
+    if (!isRealAdmin || !isSwitchedToTeacher) return;
+    const savedDefaultId = getSavedDefaultTeacherId(window.localStorage, actualUserId);
+    const ownProfile = findOwnTeacherProfile(
+      teachers,
+      actualUserId,
+      actualUserName,
+      savedDefaultId
+    );
+    restoreAdminFromTeacher(window.localStorage, ownProfile?.id || null);
+    dispatchSessionChanged();
+  }, [isRealAdmin, isSwitchedToTeacher, teachers, actualUserId, actualUserName]);
+
+  const handleClickTeacherPill = useCallback(
+    (teacher: {
+      id?: string;
+      fullName?: string;
+      linkedUserId?: string;
+      photo?: string;
+    }) => {
+      if (!isRealAdmin || !teacher?.id) return;
+      if (isSwitchedToTeacher && switchedTeacherProfileId === teacher.id) return;
+      switchAdminToTeacher(
+        window.localStorage,
+        {
+          id: String(teacher.id),
+          fullName: String(teacher.fullName || 'គ្រូបង្រៀន'),
+          linkedUserId: teacher.linkedUserId ? String(teacher.linkedUserId) : undefined,
+          photo: teacher.photo ? String(teacher.photo) : undefined,
+        },
+        { rememberAsDefault: false }
+      );
+      dispatchSessionChanged();
+    },
+    [isRealAdmin, isSwitchedToTeacher, switchedTeacherProfileId]
   );
 
   // Build personal TeacherReportRow when logged in as Teacher (including fallback if no Teacher doc linked)
   const currentTeacherReport: TeacherReportRow | null = useMemo(() => {
     if (role === 'admin') {
-      if (!inspectedTeacherId) return null;
-      return teacherReports.find((tr) => tr.teacher.id === inspectedTeacherId) || null;
+      return null;
     }
 
-    if (teacherReports.length > 0) {
-      return teacherReports[0];
+    if (loggedInTeacherProfile) {
+      const matched = teacherReports.find(
+        (tr) => tr.teacher.id === loggedInTeacherProfile.id
+      );
+      if (matched) return matched;
     }
 
     // Fallback synthesis from logged-in teacher's classes
@@ -417,73 +488,73 @@ export default function DashboardPage() {
       pendingTasksCount,
       trackingSummary: null,
     };
-  }, [role, inspectedTeacherId, teacherReports, enrichedClasses, userId, userName]);
+  }, [role, loggedInTeacherProfile, teacherReports, enrichedClasses, userId, userName]);
 
   return (
     <div
       className="page-container animate-fade-in"
       style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', paddingBottom: '2.5rem' }}
     >
-      {/* 1. Admin "View As Teacher" Switcher Bar (Horizontal Avatar Pills + Search Dropdown) */}
-      {role === 'admin' && (
+      {/* 1. Admin Quick Teacher-Account Switcher Bar (Visible ONLY to real Admin) */}
+      {isRealAdmin && (
         <div
           className="glass-panel"
           style={{
             padding: '0.75rem 1rem',
             display: 'flex',
-            flexWrap: 'wrap',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
           }}
         >
-          {/* Horizontal Scrollable Teacher Avatar Pills */}
+          {/* Horizontal Scrollable Admin + Teacher Avatar Pills */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: '0.45rem',
               overflowX: 'auto',
-              flex: 1,
-              minWidth: '240px',
+              width: '100%',
               paddingBottom: '2px',
             }}
           >
             <button
               type="button"
-              onClick={() => setInspectedTeacherId(null)}
+              onClick={handleClickAdminPill}
+              title={!isSwitchedToTeacher ? 'កំពុងប្រើគណនី Admin' : 'ត្រឡប់ទៅគណនី Admin'}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.45rem',
                 padding: '0.44rem 0.9rem',
                 borderRadius: '999px',
-                border: inspectedTeacherId === null ? 'none' : '1px solid var(--border-color)',
-                background:
-                  inspectedTeacherId === null
-                    ? 'linear-gradient(135deg, #2563eb, #0d9488)'
-                    : 'var(--main-bg)',
-                color: inspectedTeacherId === null ? '#ffffff' : 'var(--text-primary)',
+                border: !isSwitchedToTeacher ? 'none' : '1px solid var(--border-color)',
+                background: !isSwitchedToTeacher
+                  ? 'linear-gradient(135deg, #2563eb, #0d9488)'
+                  : 'var(--main-bg)',
+                color: !isSwitchedToTeacher ? '#ffffff' : 'var(--text-primary)',
                 fontWeight: 800,
                 fontSize: '0.8rem',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
                 flexShrink: 0,
-                boxShadow:
-                  inspectedTeacherId === null ? '0 4px 12px rgba(37, 99, 235, 0.25)' : 'none',
+                boxShadow: !isSwitchedToTeacher
+                  ? '0 4px 12px rgba(37, 99, 235, 0.25)'
+                  : 'none',
               }}
             >
-              <AppIcon name="building" size={15} />
-              <span>ទិដ្ឋភាពរួមសាលា</span>
+              <AppIcon name="user-check" size={15} />
+              <span>Admin</span>
             </button>
 
             {visibleTeachersForPills.map((t) => {
-              const isSelected = inspectedTeacherId === t.id;
+              const isSelected =
+                isSwitchedToTeacher &&
+                (switchedTeacherProfileId === t.id ||
+                  (!switchedTeacherProfileId && teacherProfileId === t.id));
               return (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setInspectedTeacherId(t.id)}
+                  onClick={() => handleClickTeacherPill(t)}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -502,7 +573,11 @@ export default function DashboardPage() {
                     flexShrink: 0,
                     boxShadow: isSelected ? '0 4px 12px rgba(124, 58, 237, 0.26)' : 'none',
                   }}
-                  title={`មើល Dashboard របស់គ្រូ ${t.fullName}`}
+                  title={
+                    isSelected
+                      ? `កំពុងប្រើប្រាស់ក្នុងនាមគ្រូ ${t.fullName}`
+                      : `ចូលប្រើប្រាស់ក្នុងនាមគ្រូ ${t.fullName}`
+                  }
                 >
                   <TeacherAvatar teacher={t} size={26} />
                   <span>{t.fullName}</span>
@@ -510,29 +585,11 @@ export default function DashboardPage() {
               );
             })}
           </div>
-
-          {/* Searchable Teacher Selector Dropdown */}
-          <div style={{ width: '245px', maxWidth: '100%', flexShrink: 0 }}>
-            <CustomSelectDropdown
-              options={switcherDropdownOptions}
-              value={inspectedTeacherId || '__admin__'}
-              onChange={(val) => setInspectedTeacherId(val === '__admin__' ? null : val)}
-              searchable={true}
-              searchPlaceholder="ស្វែងរកឈ្មោះគ្រូ..."
-              style={{
-                padding: '0.42rem 0.75rem',
-                fontSize: '0.81rem',
-                fontWeight: 700,
-                borderRadius: '9px',
-                background: 'var(--modal-bg)',
-              }}
-            />
-          </div>
         </div>
       )}
 
-      {/* 2. Render Admin Overview OR Teacher Dashboard */}
-      {role === 'admin' && inspectedTeacherId === null ? (
+      {/* 2. Render Admin Dashboard OR Teacher Dashboard */}
+      {role === 'admin' ? (
         <AdminOverviewView
           students={students}
           teachers={teachers}
@@ -551,8 +608,7 @@ export default function DashboardPage() {
         <TeacherDashboardView
           teacherReport={currentTeacherReport}
           fallbackName={userName}
-          isAdminInspecting={role === 'admin' && inspectedTeacherId !== null}
-          onBackToAdmin={() => setInspectedTeacherId(null)}
+          isAdminInspecting={false}
           scoreMonth={scoreMonth}
           trackingMonth={trackingMonth}
           trackingDoc={trackingDoc}
