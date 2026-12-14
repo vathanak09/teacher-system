@@ -56,6 +56,7 @@ export default function AttendancePage() {
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const stickyNameThRef = useRef<HTMLTableCellElement>(null);
   const dayHeaderRefs = useRef<Record<number, HTMLTableCellElement | null>>({});
+  const pendingDeepClassIdRef = useRef<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -69,19 +70,63 @@ export default function AttendancePage() {
       return;
     }
 
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const deepClassId = params.get('classId') || '';
+      const deepTeacherName = params.get('teacherName') || '';
+      const deepDate = params.get('date') || '';
+
+      if (/^\d{4}-\d{2}-\d{2}$/.test(deepDate)) {
+        const [yy, mm, dd] = deepDate.split('-').map(Number);
+        if (yy && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+          const maxDays = new Date(yy, mm, 0).getDate();
+          const clampedDay = Math.min(maxDays, Math.max(1, dd));
+          setSelectedYear(yy);
+          setSelectedMonth(mm);
+          setUnlockedDay(clampedDay);
+          setUnlockedDayInput(String(clampedDay));
+        }
+      }
+
+      if (deepClassId) {
+        pendingDeepClassIdRef.current = deepClassId;
+      } else if (deepTeacherName) {
+        setClassSearchFilterInput(deepTeacherName);
+        try {
+          window.history.replaceState(window.history.state, '', window.location.pathname);
+        } catch {
+          // ignore history replace error
+        }
+      }
+    } catch {
+      // ignore URL parse error
+    }
+
     const unsubscribeClasses = classService.subscribeAll((data) => {
       const teacherProfileId = localStorage.getItem('teacherProfileId') || '';
-      if (currentRole === 'admin') {
-        setClasses(data);
-      } else {
-        setClasses(
-          data.filter(
-            (c: any) =>
-              c.teacherId === teacherProfileId ||
-              c.teacherId === currentUserId ||
-              c.teacherName === currentUserName
-          )
-        );
+      const scoped =
+        currentRole === 'admin'
+          ? data
+          : data.filter(
+              (c: any) =>
+                c.teacherId === teacherProfileId ||
+                c.teacherId === currentUserId ||
+                c.teacherName === currentUserName
+            );
+      setClasses(scoped);
+
+      if (pendingDeepClassIdRef.current) {
+        const matched = scoped.find((c: any) => c.id === pendingDeepClassIdRef.current);
+        if (matched) {
+          pendingDeepClassIdRef.current = null;
+          setSelectedClassId(matched.id);
+          setScrollNonce((n) => n + 1);
+          try {
+            window.history.replaceState(window.history.state, '', window.location.pathname);
+          } catch {
+            // ignore history replace error
+          }
+        }
       }
     });
 
@@ -126,13 +171,8 @@ export default function AttendancePage() {
       const container = tableScrollRef.current;
       if (!container) return;
 
-      const today = new Date();
       const maxDay = new Date(selectedYear, selectedMonth, 0).getDate();
-      const isCurrentMonthYear =
-        selectedYear === today.getFullYear() && selectedMonth === today.getMonth() + 1;
-      const targetDay = isCurrentMonthYear
-        ? Math.min(maxDay, today.getDate())
-        : Math.min(maxDay, unlockedDay);
+      const targetDay = Math.min(maxDay, Math.max(1, unlockedDay));
 
       const targetTh = dayHeaderRefs.current[targetDay];
       if (!targetTh) return;

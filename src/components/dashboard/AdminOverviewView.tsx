@@ -1,6 +1,8 @@
 "use client";
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Bar,
   BarChart,
@@ -13,6 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { CLASS_COLORS } from '@/constants/classAppearance';
 import { formatRiels, parseLocalDate } from '@/utils/paymentBilling';
 import { AppIcon } from '@/components/AppIcons';
 import SearchClearButton from '@/components/SearchClearButton';
@@ -31,6 +34,7 @@ import {
   formatShortDateKh,
   formatShortMonthKh,
   formatYearMonthKh,
+  getCurrentYearMonth,
   getLocalDateYmd,
   isFemaleGender,
   isStudentActive,
@@ -39,6 +43,14 @@ import {
   shiftYearMonth,
   shiftYmdDays,
 } from './dashboardMetrics';
+
+type ReportDrilldownMode = 'classes' | 'attendance' | 'scores' | 'records';
+
+interface ActiveClassPickerState {
+  mode: ReportDrilldownMode;
+  teacherReport: TeacherReportRow;
+  anchorEl: HTMLElement;
+}
 
 function CompactPeriodStepper({
   prefix,
@@ -201,6 +213,7 @@ export default function AdminOverviewView({
   onAttendanceDateChange,
   scoreMonth,
   onScoreMonthChange,
+  trackingMonth,
   hiddenTeacherIds = [],
   onChangeHiddenTeacherIds,
 }: {
@@ -214,14 +227,22 @@ export default function AdminOverviewView({
   onAttendanceDateChange?: (ymd: string) => void;
   scoreMonth: string;
   onScoreMonthChange: (ym: string) => void;
+  trackingMonth?: string;
   hiddenTeacherIds?: string[];
   onChangeHiddenTeacherIds?: (next: string[]) => void;
 }) {
+  const router = useRouter();
   const [teacherViewMode, setTeacherViewMode] = useState<'table' | 'cards'>('table');
   const [teacherSearch, setTeacherSearch] = useState('');
   const [chartGroupMode, setChartGroupMode] = useState<'shift' | 'level'>('shift');
   const [topicPrintRequests, setTopicPrintRequests] = useState<TopicPrintRequest[]>([]);
   const [adminActorName, setAdminActorName] = useState('Admin');
+  const [activeClassPicker, setActiveClassPicker] = useState<ActiveClassPickerState | null>(null);
+  const [classPickerStyle, setClassPickerStyle] = useState<React.CSSProperties>({});
+  const [classPickerMaxHeight, setClassPickerMaxHeight] = useState<number>(300);
+  const classPickerMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const closeClassPicker = useCallback(() => setActiveClassPicker(null), []);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -237,6 +258,7 @@ export default function AdminOverviewView({
   const today = useMemo(() => new Date(), []);
   const todayYmd = useMemo(() => getLocalDateYmd(today), [today]);
   const activeAttendanceDate = attendanceDate || todayYmd;
+  const activeTrackingMonth = trackingMonth || getCurrentYearMonth(today);
   const isAttendanceToday = activeAttendanceDate === todayYmd;
   const attendanceDateShortKh = useMemo(
     () => formatShortDateKh(activeAttendanceDate),
@@ -245,6 +267,158 @@ export default function AdminOverviewView({
   const todayFullKh = useMemo(() => formatKhmerFullDate(today), [today]);
   const scoreMonthKh = useMemo(() => formatYearMonthKh(scoreMonth), [scoreMonth]);
   const shortScoreMonthKh = useMemo(() => formatShortMonthKh(scoreMonth), [scoreMonth]);
+
+  const computeClassPickerPosition = useCallback((anchorEl: HTMLElement) => {
+    if (typeof window === 'undefined') return;
+    const rect = anchorEl.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vvTop = vv ? vv.offsetTop : 0;
+
+    const menuWidth = Math.min(Math.max(rect.width, 290), Math.max(220, vw - 16));
+    const desiredLeft = rect.left + rect.width / 2 - menuWidth / 2;
+    const maxLeft = Math.max(8, vw - menuWidth - 8);
+    const left = Math.min(Math.max(8, desiredLeft), maxLeft);
+
+    const spaceBelow = Math.max(0, vvTop + vh - rect.bottom - 12);
+    const spaceAbove = Math.max(0, rect.top - vvTop - 12);
+    const openUpward = spaceBelow < 210 && spaceAbove > spaceBelow;
+    const available = openUpward ? spaceAbove : spaceBelow;
+
+    setClassPickerMaxHeight(Math.max(150, Math.min(340, available)));
+    setClassPickerStyle({
+      position: 'fixed',
+      left: `${left}px`,
+      width: `${menuWidth}px`,
+      maxWidth: 'calc(100vw - 16px)',
+      ...(openUpward
+        ? { bottom: `${window.innerHeight - rect.top + 6}px`, top: 'auto' }
+        : { top: `${rect.bottom + 6}px`, bottom: 'auto' }),
+      zIndex: 999990,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!activeClassPicker) return;
+    computeClassPickerPosition(activeClassPicker.anchorEl);
+
+    const handleOutside = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (
+        !activeClassPicker.anchorEl.contains(target) &&
+        (!classPickerMenuRef.current || !classPickerMenuRef.current.contains(target))
+      ) {
+        setActiveClassPicker(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setActiveClassPicker(null);
+    };
+    const handleReposition = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && classPickerMenuRef.current?.contains(target)) {
+        return;
+      }
+      if (!document.body.contains(activeClassPicker.anchorEl)) {
+        setActiveClassPicker(null);
+        return;
+      }
+      computeClassPickerPosition(activeClassPicker.anchorEl);
+    };
+
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    window.visualViewport?.addEventListener('resize', handleReposition);
+    window.visualViewport?.addEventListener('scroll', handleReposition);
+
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+      window.visualViewport?.removeEventListener('resize', handleReposition);
+      window.visualViewport?.removeEventListener('scroll', handleReposition);
+    };
+  }, [activeClassPicker, computeClassPickerPosition]);
+
+  const getClassDestinationHref = useCallback(
+    (mode: ReportDrilldownMode, classId: string) => {
+      const encodedClassId = encodeURIComponent(classId);
+      if (mode === 'classes') {
+        return `/dashboard/classes?classId=${encodedClassId}&tab=students`;
+      }
+      if (mode === 'attendance') {
+        return `/dashboard/attendance?classId=${encodedClassId}&date=${encodeURIComponent(activeAttendanceDate)}`;
+      }
+      if (mode === 'scores') {
+        return `/dashboard/scores?classId=${encodedClassId}&month=${encodeURIComponent(scoreMonth)}`;
+      }
+      return `/dashboard/classes?classId=${encodedClassId}&tab=records`;
+    },
+    [activeAttendanceDate, scoreMonth]
+  );
+
+  const navigateToClassDestination = useCallback(
+    (mode: ReportDrilldownMode, classId: string) => {
+      setActiveClassPicker(null);
+      router.push(getClassDestinationHref(mode, classId));
+    },
+    [router, getClassDestinationHref]
+  );
+
+  const getTeacherAttendanceListHref = useCallback(
+    (tr: TeacherReportRow) => {
+      const teacherName = String(tr.teacher?.fullName || '').trim();
+      return `/dashboard/attendance?teacherName=${encodeURIComponent(teacherName)}&date=${encodeURIComponent(activeAttendanceDate)}`;
+    },
+    [activeAttendanceDate]
+  );
+
+  const navigateToTeacherTrackingProfile = useCallback(
+    (tr: TeacherReportRow) => {
+      setActiveClassPicker(null);
+      const tid = String(tr.teacher?.id || '').trim();
+      if (!tid) {
+        router.push('/dashboard/teacher-tracking');
+        return;
+      }
+      router.push(
+        `/dashboard/teacher-tracking?teacherId=${encodeURIComponent(tid)}&month=${encodeURIComponent(activeTrackingMonth)}&mode=single`
+      );
+    },
+    [router, activeTrackingMonth]
+  );
+
+  const handleReportCellClick = useCallback(
+    (
+      mode: ReportDrilldownMode,
+      tr: TeacherReportRow,
+      e: React.MouseEvent<HTMLElement>
+    ) => {
+      e.stopPropagation();
+      if (tr.classes.length === 0) return;
+      if (tr.classes.length === 1) {
+        navigateToClassDestination(mode, String(tr.classes[0].cls.id));
+        return;
+      }
+      const anchorEl = e.currentTarget;
+      setActiveClassPicker((prev) => {
+        if (
+          prev &&
+          prev.mode === mode &&
+          prev.teacherReport.teacher.id === tr.teacher.id
+        ) {
+          return null;
+        }
+        return { mode, teacherReport: tr, anchorEl };
+      });
+    },
+    [navigateToClassDestination]
+  );
 
   // 1. School-wide Student Counts
   const studentMetrics = useMemo(() => {
@@ -957,20 +1131,75 @@ export default function AdminOverviewView({
                           </div>
                         </td>
 
-                        <td style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
-                          <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>
-                            {tr.classCount} ថ្នាក់ • {tr.activeStudentsCount} សិស្ស
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                            ស្រី {tr.girlsCount} • ប្រុស {tr.boysCount}
-                          </div>
+                        <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
+                          {tr.classCount === 0 ? (
+                            <div>
+                              <div style={{ fontWeight: 800, color: 'var(--text-secondary)' }}>
+                                0 ថ្នាក់ • 0 សិស្ស
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => handleReportCellClick('classes', tr, e)}
+                              className={`admin-report-cell-btn${
+                                activeClassPicker?.mode === 'classes' &&
+                                activeClassPicker.teacherReport.teacher.id === tr.teacher.id
+                                  ? ' is-open'
+                                  : ''
+                              }`}
+                              title={
+                                tr.classes.length > 1
+                                  ? `ជ្រើសរើសថ្នាក់របស់គ្រូ ${tr.teacher.fullName}`
+                                  : `បើកថ្នាក់ ${tr.classes[0]?.cls?.className || ''}`
+                              }
+                            >
+                              <div
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.28rem',
+                                  fontWeight: 800,
+                                  color: 'var(--text-primary)',
+                                }}
+                              >
+                                <span>
+                                  {tr.classCount} ថ្នាក់ • {tr.activeStudentsCount} សិស្ស
+                                </span>
+                                {tr.classes.length > 1 && (
+                                  <AppIcon
+                                    name="chevron-down"
+                                    size={13}
+                                    style={{ color: 'var(--primary-color, #2563eb)' }}
+                                  />
+                                )}
+                              </div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                                ស្រី {tr.girlsCount} • ប្រុស {tr.boysCount}
+                              </div>
+                            </button>
+                          )}
                         </td>
 
-                        <td style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
+                        <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                           {tr.classCount === 0 ? (
                             <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>គ្មានថ្នាក់</span>
                           ) : (
-                            <div>
+                            <button
+                              type="button"
+                              onClick={(e) => handleReportCellClick('attendance', tr, e)}
+                              className={`admin-report-cell-btn${
+                                activeClassPicker?.mode === 'attendance' &&
+                                activeClassPicker.teacherReport.teacher.id === tr.teacher.id
+                                  ? ' is-open'
+                                  : ''
+                              }`}
+                              title={
+                                tr.classes.length > 1
+                                  ? `ជ្រើសរើសថ្នាក់មើលវត្តមានរបស់គ្រូ ${tr.teacher.fullName}`
+                                  : `បើកវត្តមានថ្នាក់ ${tr.classes[0]?.cls?.className || ''}`
+                              }
+                            >
                               <span
                                 style={{
                                   display: 'inline-flex',
@@ -999,6 +1228,7 @@ export default function AdminOverviewView({
                                 <span>
                                   {allAttDone ? 'ស្រង់រួច' : 'បាន'} {tr.attendanceClassesTaken}/{tr.classCount}
                                 </span>
+                                {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
                               </span>
                               {(tr.absentTodayCount > 0 || tr.permissionTodayCount > 0) && (
                                 <div
@@ -1009,7 +1239,7 @@ export default function AdminOverviewView({
                                     gap: '1px',
                                     fontSize: '0.69rem',
                                     fontWeight: 700,
-                                    marginTop: '3px',
+                                    marginTop: '2px',
                                   }}
                                 >
                                   {tr.absentTodayCount > 0 && (
@@ -1024,15 +1254,29 @@ export default function AdminOverviewView({
                                   )}
                                 </div>
                               )}
-                            </div>
+                            </button>
                           )}
                         </td>
 
-                        <td style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
+                        <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
                           {tr.classCount === 0 ? (
                             <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>គ្មានថ្នាក់</span>
                           ) : (
-                            <div>
+                            <button
+                              type="button"
+                              onClick={(e) => handleReportCellClick('scores', tr, e)}
+                              className={`admin-report-cell-btn${
+                                activeClassPicker?.mode === 'scores' &&
+                                activeClassPicker.teacherReport.teacher.id === tr.teacher.id
+                                  ? ' is-open'
+                                  : ''
+                              }`}
+                              title={
+                                tr.classes.length > 1
+                                  ? `ជ្រើសរើសថ្នាក់បញ្ចូលពិន្ទុ (${scoreMonthKh})`
+                                  : `បើកទំព័របញ្ចូលពិន្ទុថ្នាក់ ${tr.classes[0]?.cls?.className || ''} (${scoreMonthKh})`
+                              }
+                            >
                               <span
                                 style={{
                                   display: 'inline-flex',
@@ -1071,61 +1315,99 @@ export default function AdminOverviewView({
                                       ? `បានខ្លះ (${tr.scoreClassesComplete}/${tr.classCount})`
                                       : `មិនទាន់ (0/${tr.classCount})`}
                                 </span>
+                                {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
                               </span>
-                              <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                              <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)', marginTop: '1px' }}>
                                 {tr.totalScoredStudents}/{tr.totalExpectedScoreStudents} សិស្ស
                               </div>
-                            </div>
+                            </button>
                           )}
                         </td>
 
-                        <td style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
-                          <div style={{ display: 'inline-flex', flexDirection: 'column', gap: '3px', alignItems: 'center' }}>
-                            <span style={{ fontWeight: 800, fontSize: '0.78rem', color: '#2563eb' }}>
-                              {tr.avgBookProgressPct}%
-                            </span>
-                            <div
-                              style={{
-                                width: '74px',
-                                height: '6px',
-                                borderRadius: '999px',
-                                background: 'var(--border-color)',
-                                overflow: 'hidden',
-                              }}
+                        <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center' }}>
+                          {tr.classCount === 0 ? (
+                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.74rem' }}>—</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => handleReportCellClick('records', tr, e)}
+                              className={`admin-report-cell-btn${
+                                activeClassPicker?.mode === 'records' &&
+                                activeClassPicker.teacherReport.teacher.id === tr.teacher.id
+                                  ? ' is-open'
+                                  : ''
+                              }`}
+                              title={
+                                tr.classes.length > 1
+                                  ? `ជ្រើសរើសថ្នាក់មើលកំណត់ត្រាបង្រៀន`
+                                  : `បើកកំណត់ត្រាបង្រៀនថ្នាក់ ${tr.classes[0]?.cls?.className || ''}`
+                              }
                             >
                               <div
                                 style={{
-                                  width: `${tr.avgBookProgressPct}%`,
-                                  height: '100%',
-                                  background: '#3b82f6',
-                                }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-
-                        <td style={{ padding: '0.68rem 0.75rem', textAlign: 'center' }}>
-                          {tr.trackingSummary ? (
-                            <div style={{ fontSize: '0.74rem', fontWeight: 700 }}>
-                              <span
-                                style={{
-                                  color:
-                                    trackPct === 100
-                                      ? '#059669'
-                                      : trackPct >= 60
-                                        ? '#d97706'
-                                        : 'var(--text-secondary)',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.22rem',
+                                  fontWeight: 800,
+                                  fontSize: '0.78rem',
+                                  color: '#2563eb',
                                 }}
                               >
-                                សម្រេច {trackPct}%
-                              </span>
-                              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
-                                Topic {tr.trackingSummary.totalTopics} • HW {tr.trackingSummary.totalHomeworkCount} • វីដេអូ {tr.trackingSummary.totalVideoCount}
+                                <span>{tr.avgBookProgressPct}%</span>
+                                {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
                               </div>
-                            </div>
-                          ) : (
-                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.74rem' }}>—</span>
+                              <div
+                                style={{
+                                  width: '74px',
+                                  height: '6px',
+                                  borderRadius: '999px',
+                                  background: 'var(--border-color)',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${tr.avgBookProgressPct}%`,
+                                    height: '100%',
+                                    background: '#3b82f6',
+                                  }}
+                                />
+                              </div>
+                            </button>
                           )}
+                        </td>
+
+                        <td style={{ padding: '0.52rem 0.55rem', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => navigateToTeacherTrackingProfile(tr)}
+                            className="admin-report-cell-btn"
+                            title={`បើកទំព័រតាមដានការងារគ្រូ ${tr.teacher.fullName}`}
+                          >
+                            {tr.trackingSummary ? (
+                              <div style={{ fontSize: '0.74rem', fontWeight: 700 }}>
+                                <span
+                                  style={{
+                                    color:
+                                      trackPct === 100
+                                        ? '#059669'
+                                        : trackPct >= 60
+                                          ? '#d97706'
+                                          : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  សម្រេច {trackPct}%
+                                </span>
+                                <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                                  Topic {tr.trackingSummary.totalTopics} • HW {tr.trackingSummary.totalHomeworkCount} • វីដេអូ {tr.trackingSummary.totalVideoCount}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-secondary)', fontSize: '0.74rem', fontWeight: 700 }}>
+                                —
+                              </span>
+                            )}
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1218,24 +1500,58 @@ export default function AdminOverviewView({
                           >
                             {tr.teacher.fullName}
                           </div>
-                          <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
-                            {tr.teacher.subject || 'គ្រូបង្រៀន'} • {tr.classCount} ថ្នាក់ ({tr.activeStudentsCount} សិស្ស)
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                            <span>{tr.teacher.subject || 'គ្រូបង្រៀន'}</span>
+                            <span>•</span>
+                            {tr.classCount > 0 ? (
+                              <button
+                                type="button"
+                                onClick={(e) => handleReportCellClick('classes', tr, e)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.2rem',
+                                  padding: '0.08rem 0.42rem',
+                                  borderRadius: '6px',
+                                  border: '1px solid var(--border-color)',
+                                  background: 'var(--main-bg)',
+                                  color: 'var(--primary-color, #2563eb)',
+                                  fontWeight: 700,
+                                  fontSize: '0.72rem',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <span>
+                                  {tr.classCount} ថ្នាក់ ({tr.activeStudentsCount} សិស្ស)
+                                </span>
+                                {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
+                              </button>
+                            ) : (
+                              <span>0 ថ្នាក់ (0 សិស្ស)</span>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       {/* 2-Column Side-by-Side Status Tiles */}
                       <div className="dashboard-status-pair">
-                        <div
+                        <button
+                          type="button"
+                          disabled={tr.classCount === 0}
+                          onClick={(e) => handleReportCellClick('attendance', tr, e)}
+                          className={tr.classCount > 0 ? 'admin-report-card-btn' : undefined}
                           style={{
                             padding: '0.45rem 0.55rem',
                             borderRadius: '9px',
                             background: 'var(--main-bg)',
                             border: '1px solid var(--border-color)',
+                            textAlign: 'left',
+                            opacity: tr.classCount === 0 ? 0.65 : 1,
                           }}
                         >
-                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
-                            {isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : `វត្តមាន (${attendanceDateShortKh})`}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
+                            <span>{isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : `វត្តមាន (${attendanceDateShortKh})`}</span>
+                            {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
                           </div>
                           <div
                             style={{
@@ -1279,18 +1595,25 @@ export default function AdminOverviewView({
                               )}
                             </div>
                           )}
-                        </div>
+                        </button>
 
-                        <div
+                        <button
+                          type="button"
+                          disabled={tr.classCount === 0}
+                          onClick={(e) => handleReportCellClick('scores', tr, e)}
+                          className={tr.classCount > 0 ? 'admin-report-card-btn' : undefined}
                           style={{
                             padding: '0.45rem 0.55rem',
                             borderRadius: '9px',
                             background: 'var(--main-bg)',
                             border: '1px solid var(--border-color)',
+                            textAlign: 'left',
+                            opacity: tr.classCount === 0 ? 0.65 : 1,
                           }}
                         >
-                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
-                            ពិន្ទុ ({shortScoreMonthKh})
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.69rem', fontWeight: 600 }}>
+                            <span>ពិន្ទុ ({shortScoreMonthKh})</span>
+                            {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
                           </div>
                           <div
                             style={{
@@ -1313,21 +1636,56 @@ export default function AdminOverviewView({
                               {tr.scoreClassesComplete}/{tr.classCount} ថ្នាក់
                             </span>
                           </div>
-                        </div>
+                        </button>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                          សៀវភៅ៖ <strong style={{ color: '#2563eb' }}>{tr.avgBookProgressPct}%</strong>
-                          {tr.trackingSummary ? (
-                            <>
-                              {' • '}ការងារ៖{' '}
-                              <strong style={{ color: '#0d9488' }}>
-                                {tr.trackingSummary.completionPct}%
-                              </strong>
-                            </>
-                          ) : null}
-                        </span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          disabled={tr.classCount === 0}
+                          onClick={(e) => handleReportCellClick('records', tr, e)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            padding: '0.22rem 0.55rem',
+                            borderRadius: '7px',
+                            border: '1px solid var(--border-color)',
+                            background: 'var(--main-bg)',
+                            fontSize: '0.73rem',
+                            color: 'var(--text-secondary)',
+                            fontWeight: 600,
+                            cursor: tr.classCount > 0 ? 'pointer' : 'default',
+                          }}
+                        >
+                          <span>សៀវភៅ៖</span>
+                          <strong style={{ color: '#2563eb' }}>{tr.avgBookProgressPct}%</strong>
+                          {tr.classes.length > 1 && <AppIcon name="chevron-down" size={11} />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => navigateToTeacherTrackingProfile(tr)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            padding: '0.22rem 0.55rem',
+                            borderRadius: '7px',
+                            border: '1px solid var(--border-color)',
+                            background: 'var(--main-bg)',
+                            fontSize: '0.73rem',
+                            color: 'var(--text-secondary)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <span>ការងារ៖</span>
+                          <strong style={{ color: '#0d9488' }}>
+                            {tr.trackingSummary ? `${tr.trackingSummary.completionPct}%` : '—'}
+                          </strong>
+                          <AppIcon name="chevron-right" size={11} />
+                        </button>
                       </div>
                     </div>
                   );
@@ -1727,6 +2085,228 @@ export default function AdminOverviewView({
         </div>
       </div>
       </DashboardSection>
+      {/* Multi-Class Drilldown Floating Dropdown Portal */}
+      {activeClassPicker &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={classPickerMenuRef}
+            className="glass-panel animate-fade-in"
+            role="menu"
+            style={{
+              ...classPickerStyle,
+              padding: '0.55rem',
+              borderRadius: '14px',
+              background: 'var(--modal-bg, var(--card-bg))',
+              border: '1px solid var(--border-color)',
+              boxShadow: '0 18px 40px rgba(15, 23, 42, 0.24)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.35rem',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.5rem',
+                padding: '0.28rem 0.45rem 0.45rem 0.45rem',
+                borderBottom: '1px solid var(--border-color)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
+                <TeacherAvatar teacher={activeClassPicker.teacherReport.teacher} size={26} />
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: '0.8rem',
+                      fontWeight: 800,
+                      color: 'var(--text-primary)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {activeClassPicker.teacherReport.teacher.fullName}
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                    {activeClassPicker.mode === 'classes'
+                      ? 'ជ្រើសរើសថ្នាក់ដើម្បីចូលមើល'
+                      : activeClassPicker.mode === 'attendance'
+                        ? `វត្តមាន (${isAttendanceToday ? 'ថ្ងៃនេះ' : attendanceDateShortKh})`
+                        : activeClassPicker.mode === 'scores'
+                          ? `បញ្ចូលពិន្ទុ (${scoreMonthKh})`
+                          : 'កំណត់ត្រាបង្រៀនប្រចាំថ្ងៃ'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeClassPicker}
+                aria-label="បិទ"
+                style={{
+                  width: '24px',
+                  height: '24px',
+                  borderRadius: '7px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--main-bg)',
+                  color: 'var(--text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <AppIcon name="x" size={13} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.22rem',
+                maxHeight: `${Math.max(120, classPickerMaxHeight - 76)}px`,
+                overflowY: 'auto',
+              }}
+            >
+              {activeClassPicker.teacherReport.classes.map((ec) => {
+                const colorHex =
+                  CLASS_COLORS.find((co) => co.id === ec.cls.color)?.value ||
+                  CLASS_COLORS[0].value;
+                const href = getClassDestinationHref(activeClassPicker.mode, String(ec.cls.id));
+                return (
+                  <Link
+                    key={ec.cls.id}
+                    href={href}
+                    role="menuitem"
+                    className="admin-report-dropdown-item"
+                    onClick={closeClassPicker}
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                      <span
+                        style={{
+                          width: '9px',
+                          height: '9px',
+                          borderRadius: '50%',
+                          background: colorHex,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '0.8rem',
+                            fontWeight: 800,
+                            color: 'var(--text-primary)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {ec.cls.className || ec.cls.classCode || 'ថ្នាក់រៀន'}
+                        </div>
+                        <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)' }}>
+                          {ec.cls.shift || 'មិនកំណត់វេន'}
+                          {ec.cls.time ? ` • ${ec.cls.time}` : ''} • {ec.activeStudents.length} សិស្ស
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+                      {activeClassPicker.mode === 'attendance' && (
+                        <span
+                          style={{
+                            padding: '0.12rem 0.45rem',
+                            borderRadius: '999px',
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            background: ec.attendanceToday.isTaken
+                              ? 'rgba(16, 185, 129, 0.14)'
+                              : 'rgba(245, 158, 11, 0.15)',
+                            color: ec.attendanceToday.isTaken ? '#059669' : '#d97706',
+                          }}
+                        >
+                          {ec.attendanceToday.isTaken
+                            ? `រួច${ec.attendanceToday.absentCount > 0 ? ` • អវត្តមាន ${ec.attendanceToday.absentCount}` : ''}`
+                            : 'មិនទាន់'}
+                        </span>
+                      )}
+                      {activeClassPicker.mode === 'scores' && (
+                        <span
+                          style={{
+                            padding: '0.12rem 0.45rem',
+                            borderRadius: '999px',
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            background:
+                              ec.scoreStatus.state === 'complete'
+                                ? 'rgba(16, 185, 129, 0.14)'
+                                : ec.scoreStatus.state === 'partial'
+                                  ? 'rgba(245, 158, 11, 0.15)'
+                                  : 'rgba(239, 68, 68, 0.13)',
+                            color:
+                              ec.scoreStatus.state === 'complete'
+                                ? '#059669'
+                                : ec.scoreStatus.state === 'partial'
+                                  ? '#d97706'
+                                  : '#dc2626',
+                          }}
+                        >
+                          {ec.scoreStatus.scoredCount}/{ec.scoreStatus.expectedCount}
+                        </span>
+                      )}
+                      {activeClassPicker.mode === 'records' && (
+                        <span
+                          style={{
+                            padding: '0.12rem 0.45rem',
+                            borderRadius: '999px',
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            background: 'rgba(37, 99, 235, 0.12)',
+                            color: '#2563eb',
+                          }}
+                        >
+                          {ec.bookProgress.hasBooks ? `${ec.bookProgress.percent}%` : '—'}
+                        </span>
+                      )}
+                      <AppIcon
+                        name="chevron-right"
+                        size={13}
+                        style={{ color: 'var(--text-secondary)' }}
+                      />
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+
+            {activeClassPicker.mode === 'attendance' && (
+              <div style={{ paddingTop: '0.3rem', borderTop: '1px solid var(--border-color)' }}>
+                <Link
+                  href={getTeacherAttendanceListHref(activeClassPicker.teacherReport)}
+                  onClick={closeClassPicker}
+                  className="admin-report-dropdown-item"
+                  style={{
+                    justifyContent: 'center',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    color: 'var(--primary-color, #2563eb)',
+                    padding: '0.42rem 0.6rem',
+                    textDecoration: 'none',
+                  }}
+                >
+                  <AppIcon name="clipboard-check" size={13} />
+                  <span>មើលថ្នាក់ទាំងអស់របស់គ្រូនេះ</span>
+                </Link>
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -601,6 +601,7 @@ export default function DashboardPage() {
           onAttendanceDateChange={setAttendanceDate}
           scoreMonth={scoreMonth}
           onScoreMonthChange={setScoreMonth}
+          trackingMonth={trackingMonth}
           hiddenTeacherIds={hiddenTeacherIds}
           onChangeHiddenTeacherIds={handleChangeHiddenTeacherIds}
         />

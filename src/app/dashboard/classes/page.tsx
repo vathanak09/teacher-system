@@ -155,6 +155,7 @@ export default function ClassesPage() {
   const classColumnDropdownRef = useRef<HTMLDivElement>(null);
   const classStripRef = useRef<HTMLDivElement>(null);
   const classCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingDeepLinkRef = useRef<{ classId: string; tab: string } | null>(null);
 
   useBackClose(Boolean(viewingClass), () => setViewingClass(null), 'classes:detail');
   useBackClose(isClassModalOpen, () => setIsClassModalOpen(false), 'classes:class-modal');
@@ -299,6 +300,19 @@ export default function ClassesPage() {
       return;
     }
 
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const deepClassId = params.get('classId') || '';
+      const rawTab = params.get('tab') || '';
+      const deepTab =
+        rawTab === 'records' || rawTab === 'tasks' || rawTab === 'students' ? rawTab : 'students';
+      if (deepClassId) {
+        pendingDeepLinkRef.current = { classId: deepClassId, tab: deepTab };
+      }
+    } catch {
+      // ignore URL parse error
+    }
+
     // Load options from settings
     const loadSettings = async () => {
       const d = await settingsService.getById('global');
@@ -323,6 +337,23 @@ export default function ClassesPage() {
       const teacherProfileId = localStorage.getItem('teacherProfileId') || '';
       const filtered = classesData.filter((data: any) => currentRole === 'admin' || data.teacherId === teacherProfileId || data.teacherId === currentUserId || data.teacherName === currentUserName);
       setClasses(filtered);
+      if (pendingDeepLinkRef.current) {
+        const targetClass = filtered.find(
+          (c: any) => c.id === pendingDeepLinkRef.current?.classId
+        );
+        if (targetClass) {
+          const targetTab = pendingDeepLinkRef.current.tab || 'students';
+          pendingDeepLinkRef.current = null;
+          setViewingClass(targetClass);
+          setActiveTab(targetTab);
+          try {
+            window.history.replaceState(window.history.state, '', window.location.pathname);
+          } catch {
+            // ignore history replace error
+          }
+          return;
+        }
+      }
       setViewingClass((prev: any) => {
         if (!prev) return prev;
         const updated = filtered.find(c => c.id === prev.id);

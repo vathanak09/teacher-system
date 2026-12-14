@@ -170,6 +170,7 @@ export default function TeacherTrackingPage() {
   const [isExportingShotPng, setIsExportingShotPng] = useState(false);
   const [entryLayoutMode, setEntryLayoutMode] = useState<'table' | 'single'>('table');
   const [selectedMobileTeacherId, setSelectedMobileTeacherId] = useState<string>('');
+  const [deepLinkedTeacherId, setDeepLinkedTeacherId] = useState<string>('');
   const inlineScreenshotWrapRef = useRef<HTMLDivElement | null>(null);
   const fullscreenScreenshotWrapRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreenShot, setIsFullscreenShot] = useState(false);
@@ -274,6 +275,37 @@ export default function TeacherTrackingPage() {
     if (currentRole !== 'admin') {
       router.push('/dashboard');
       return;
+    }
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const deepTid = params.get('teacherId') || '';
+      const deepMonth = params.get('month') || '';
+      const deepMode = params.get('mode') || '';
+
+      if (/^\d{4}-\d{2}$/.test(deepMonth)) {
+        const [yy, mm] = deepMonth.split('-').map(Number);
+        if (yy && mm >= 1 && mm <= 12) {
+          setSelectedYear(yy);
+          setSelectedMonthNum(mm);
+        }
+      }
+      if (deepTid) {
+        setEntryLayoutMode('single');
+        setSelectedMobileTeacherId(deepTid);
+        setDeepLinkedTeacherId(deepTid);
+      } else if (deepMode === 'single') {
+        setEntryLayoutMode('single');
+      }
+      if (deepTid || deepMonth || deepMode) {
+        try {
+          window.history.replaceState(window.history.state, '', window.location.pathname);
+        } catch {
+          // ignore history replace error
+        }
+      }
+    } catch {
+      // ignore URL parse error
     }
 
     const unsubTeachers = teacherService.subscribeAll((data) => {
@@ -661,7 +693,7 @@ export default function TeacherTrackingPage() {
   const visibleTeachers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const hiddenSet = new Set(hiddenTeacherIds);
-    return eligibleTeachers.filter((t) => {
+    const list = eligibleTeachers.filter((t) => {
       if (hiddenSet.has(t.id)) return false;
       if (!q) return true;
       return (
@@ -671,7 +703,12 @@ export default function TeacherTrackingPage() {
         String(t.teacherId || '').toLowerCase().includes(q)
       );
     });
-  }, [eligibleTeachers, hiddenTeacherIds, searchQuery]);
+    if (deepLinkedTeacherId && !q && !list.some((t) => t.id === deepLinkedTeacherId)) {
+      const focused = allTeachers.find((t) => t.id === deepLinkedTeacherId);
+      if (focused) return [focused, ...list];
+    }
+    return list;
+  }, [eligibleTeachers, allTeachers, hiddenTeacherIds, searchQuery, deepLinkedTeacherId]);
 
   const updateTeacherWeek = useCallback(
     (

@@ -245,6 +245,7 @@ export default function ScoresPage() {
   }, [selectedClassIdsFilter]);
   
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
+  const pendingDeepClassIdRef = useRef<string | null>(null);
   const [scoreSortRules, setScoreSortRules] = usePersistedSortRules(
     'bsis_sort_rules_scores_v1',
     ['studentIdCode', 'fullName', 'gender', 'effectiveLevel', 'totalScore', 'average', 'rank'],
@@ -267,6 +268,12 @@ export default function ScoresPage() {
   
   const [monthlyMonthDraft, setMonthlyMonthDraft] = useState(() => {
     if (typeof window !== 'undefined') {
+      try {
+        const urlMonth = new URLSearchParams(window.location.search).get('month') || '';
+        if (/^\d{4}-\d{2}$/.test(urlMonth)) return urlMonth;
+      } catch {
+        // ignore URL parse error
+      }
       const saved = localStorage.getItem('selectedScoreMonth');
       if (saved && /^\d{4}-\d{2}$/.test(saved)) return saved;
     }
@@ -277,6 +284,12 @@ export default function ScoresPage() {
 
   const [selectedMonth, setSelectedMonth] = useState(() => {
     if (typeof window !== 'undefined') {
+      try {
+        const urlMonth = new URLSearchParams(window.location.search).get('month') || '';
+        if (/^\d{4}-\d{2}$/.test(urlMonth)) return urlMonth;
+      } catch {
+        // ignore URL parse error
+      }
       const saved = localStorage.getItem('selectedScoreMonth');
       if (saved && /^\d{4}-\d{2}$/.test(saved)) return saved;
     }
@@ -1106,6 +1119,22 @@ export default function ScoresPage() {
     setUserId(localStorage.getItem('userId') || '');
     setUserName(localStorage.getItem('userName') || '');
     setTeacherProfileId(localStorage.getItem('teacherProfileId') || '');
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const deepClassId = params.get('classId') || '';
+      const deepMonth = params.get('month') || '';
+      if (/^\d{4}-\d{2}$/.test(deepMonth)) {
+        setExamMode('monthly');
+        setSelectedMonth(deepMonth);
+        setMonthlyMonthDraft(deepMonth);
+      }
+      if (deepClassId) {
+        pendingDeepClassIdRef.current = deepClassId;
+      }
+    } catch {
+      // ignore URL parse error
+    }
     
     // Fetch Settings
     const unsubSettings = settingsService.subscribeOne('scoreSettings', (data) => {
@@ -1117,6 +1146,18 @@ export default function ScoresPage() {
     const unsubClasses = classService.subscribeAll((data: any[]) => {
       const activeClasses = data.filter((c: any) => c.status !== 'បានបញ្ចប់');
       setClasses(activeClasses);
+      if (pendingDeepClassIdRef.current) {
+        const matched = activeClasses.find((c: any) => c.id === pendingDeepClassIdRef.current);
+        if (matched) {
+          pendingDeepClassIdRef.current = null;
+          setSelectedClassId(matched.id);
+          try {
+            window.history.replaceState(window.history.state, '', window.location.pathname);
+          } catch {
+            // ignore history replace error
+          }
+        }
+      }
     });
 
     const unsubTeachers = teacherService.subscribeAll((data: any[]) => { setAllTeachers(data); });
