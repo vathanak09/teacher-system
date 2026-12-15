@@ -18,7 +18,6 @@ import {
 import { CLASS_COLORS } from '@/constants/classAppearance';
 import { formatRiels, parseLocalDate } from '@/utils/paymentBilling';
 import { AppIcon } from '@/components/AppIcons';
-import SearchClearButton from '@/components/SearchClearButton';
 import KhmerMonthPicker from '@/components/KhmerMonthPicker';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
@@ -233,7 +232,6 @@ export default function AdminOverviewView({
 }) {
   const router = useRouter();
   const [teacherViewMode, setTeacherViewMode] = useState<'table' | 'cards'>('table');
-  const [teacherSearch, setTeacherSearch] = useState('');
   const [chartGroupMode, setChartGroupMode] = useState<'shift' | 'level'>('shift');
   const [topicPrintRequests, setTopicPrintRequests] = useState<TopicPrintRequest[]>([]);
   const [adminActorName, setAdminActorName] = useState('Admin');
@@ -539,17 +537,8 @@ export default function AdminOverviewView({
       : `បង្ហាញគ្រូ៖ ${selectedVisibleTeacherIds.length}/${eligibleTeacherReports.length} នាក់`;
 
   const filteredTeacherReports = useMemo(() => {
-    const q = teacherSearch.trim().toLowerCase();
-    return eligibleTeacherReports.filter((tr) => {
-      if (hiddenTeacherSet.has(tr.teacher.id)) return false;
-      if (!q) return true;
-      return (
-        String(tr.teacher.fullName || '').toLowerCase().includes(q) ||
-        String(tr.teacher.englishName || '').toLowerCase().includes(q) ||
-        String(tr.teacher.subject || '').toLowerCase().includes(q)
-      );
-    });
-  }, [eligibleTeacherReports, hiddenTeacherSet, teacherSearch]);
+    return eligibleTeacherReports.filter((tr) => !hiddenTeacherSet.has(tr.teacher.id));
+  }, [eligibleTeacherReports, hiddenTeacherSet]);
 
   // 5. Payment Status Donut Data
   const paymentDonutData = useMemo(
@@ -602,7 +591,7 @@ export default function AdminOverviewView({
   const emptyTeachersNotice = (
     <>
       <div>
-        {hiddenEligibleCount > 0 && !teacherSearch.trim()
+        {hiddenEligibleCount > 0
           ? 'គ្រូបង្រៀនត្រូវបានលាក់ទាំងអស់។ ចុចប៊ូតុងខាងក្រោមដើម្បីបង្ហាញវិញ។'
           : 'មិនមានឈ្មោះគ្រូបង្រៀនទេ'}
       </div>
@@ -970,31 +959,28 @@ export default function AdminOverviewView({
               />
             )}
 
-            <div style={{ position: 'relative', minWidth: '155px', flex: '1 1 155px' }}>
-              <input
-                type="text"
-                value={teacherSearch}
-                onChange={(e) => setTeacherSearch(e.target.value)}
-                placeholder="ស្វែងរកឈ្មោះគ្រូ..."
-                style={{
-                  width: '100%',
-                  padding: '0.38rem 1.85rem 0.38rem 0.7rem',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--modal-bg)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.79rem',
-                  outline: 'none',
-                }}
-              />
-              <SearchClearButton
-                visible={Boolean(teacherSearch)}
-                onClear={() => setTeacherSearch('')}
-                size={18}
-                rightOffset="0.35rem"
-                title="សម្អាតការស្វែងរក"
-              />
-            </div>
+            <Link
+              href={`/dashboard/attendance/report?date=${encodeURIComponent(activeAttendanceDate)}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.42rem 0.82rem',
+                borderRadius: '9px',
+                border: 'none',
+                background: 'linear-gradient(135deg, #0d9488, #0284c7)',
+                color: '#ffffff',
+                fontWeight: 700,
+                fontSize: '0.79rem',
+                textDecoration: 'none',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 4px 10px rgba(13, 148, 136, 0.22)',
+              }}
+              title="បើកទំព័ររបាយការណ៍វត្តមាន និងសិស្សអវត្តមាន (ប្រចាំថ្ងៃ / សប្តាហ៍ / ខែ)"
+            >
+              <AppIcon name="clipboard-check" size={15} />
+              <span>របាយការណ៍វត្តមានសិស្ស</span>
+            </Link>
 
             <div
               style={{

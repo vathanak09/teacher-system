@@ -1922,6 +1922,19 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   border-color: color-mix(in srgb, var(--primary-color, #2563eb) 28%, var(--border-color));
 }
 
+.attendance-report-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .attendance-report-two-col.is-auto {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 640px) {
   .dashboard-stack {
     gap: 0.95rem;
