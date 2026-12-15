@@ -126,6 +126,8 @@ export function getR2Client(): { client: S3Client; config: R2Config } {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
       },
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
     });
     cachedClientSignature = signature;
   }

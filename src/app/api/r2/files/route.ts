@@ -171,11 +171,23 @@ export async function POST(req: NextRequest) {
       publicUrl,
     });
   } catch (error: unknown) {
-    const err = error as { message?: string };
+    const err = error as {
+      Code?: string;
+      name?: string;
+      message?: string;
+      $metadata?: { httpStatusCode?: number };
+    };
+    const code = err?.$metadata?.httpStatusCode;
+    const isAccessDenied =
+      code === 403 || err?.Code === 'AccessDenied' || err?.name === 'AccessDenied';
     console.error('[api/r2/files POST]', error);
     return NextResponse.json(
-      { error: err?.message || 'Upload ទៅ Cloudflare R2 បរាជ័យ' },
-      { status: 500 }
+      {
+        error: isAccessDenied
+          ? 'គ្មានសិទ្ធិ Upload ទៅ R2 ទេ (Access Denied 403)! API Token នេះប្រហែលមានតែសិទ្ធិអាន (Object Read only) — សូមកែ ឬបង្កើត R2 API Token ថ្មីដោយជ្រើសសិទ្ធិ "Object Read & Write" ក្នុង Cloudflare Dashboard រួចប្តូរ Keys ក្នុង .env.local។'
+          : err?.message || 'Upload ទៅ Cloudflare R2 បរាជ័យ',
+      },
+      { status: isAccessDenied ? 403 : 500 }
     );
   }
 }
@@ -213,11 +225,23 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ ok: true, key });
   } catch (error: unknown) {
-    const err = error as { message?: string };
+    const err = error as {
+      Code?: string;
+      name?: string;
+      message?: string;
+      $metadata?: { httpStatusCode?: number };
+    };
+    const code = err?.$metadata?.httpStatusCode;
+    const isAccessDenied =
+      code === 403 || err?.Code === 'AccessDenied' || err?.name === 'AccessDenied';
     console.error('[api/r2/files DELETE]', error);
     return NextResponse.json(
-      { error: err?.message || 'លុបឯកសារពី R2 បរាជ័យ' },
-      { status: 500 }
+      {
+        error: isAccessDenied
+          ? 'គ្មានសិទ្ធិលុបឯកសារក្នុង R2 ទេ (Access Denied 403)! សូមពិនិត្យថា R2 API Token មានសិទ្ធិ "Object Read & Write"។'
+          : err?.message || 'លុបឯកសារពី R2 បរាជ័យ',
+      },
+      { status: isAccessDenied ? 403 : 500 }
     );
   }
 }
