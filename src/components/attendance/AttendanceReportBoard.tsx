@@ -398,6 +398,17 @@ export default function AttendanceReportBoard({
         ? 'តែសិស្សមានច្បាប់'
         : 'អវត្តមាន និង មានច្បាប់';
 
+  const totalMissedPeriodLabel =
+    settings.period === 'daily'
+      ? 'អវត្តមានសរុបថ្ងៃនេះ'
+      : settings.period === 'weekly'
+        ? 'អវត្តមានសរុបសប្តាហ៍នេះ'
+        : settings.period === 'monthly'
+          ? 'អវត្តមានសរុបខែនេះ'
+          : isDaily
+            ? 'អវត្តមានសរុបថ្ងៃនេះ'
+            : 'អវត្តមានសរុប';
+
   // Decide whether to render multi-group 2-column layout or split a single long table into 2 halves
   const useTwoColGroups =
     report.groups.length >= 2 &&
@@ -965,11 +976,11 @@ export default function AttendanceReportBoard({
             </h2>
             <div
               style={{
-                marginTop: '0.26rem',
+                marginTop: '0.36rem',
                 display: 'flex',
                 flexWrap: 'wrap',
                 alignItems: 'center',
-                gap: '0.4rem',
+                gap: '0.45rem',
                 fontSize: '0.75rem',
                 fontWeight: 600,
               }}
@@ -978,21 +989,29 @@ export default function AttendanceReportBoard({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.28rem',
-                  padding: '0.14rem 0.52rem',
+                  gap: '0.36rem',
+                  padding: '0.26rem 0.78rem',
                   borderRadius: '999px',
-                  background: 'rgba(255, 255, 255, 0.18)',
+                  background: 'linear-gradient(135deg, #ffffff 0%, #fef9c3 100%)',
+                  color: '#0f172a',
+                  borderWidth: '1.5px',
+                  borderStyle: 'solid',
+                  borderColor: 'rgba(253, 224, 71, 0.9)',
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.22)',
+                  fontSize: '0.88rem',
+                  fontWeight: 800,
+                  letterSpacing: '0.01em',
                 }}
               >
-                <AppIcon name="calendar" size={12} />
+                <AppIcon name="calendar" size={14} style={{ color: '#b45309' }} />
                 <span>{dateRange.periodLabelKh}</span>
               </span>
               <span
                 style={{
-                  padding: '0.14rem 0.5rem',
+                  padding: '0.18rem 0.56rem',
                   borderRadius: '999px',
                   background: 'rgba(255, 255, 255, 0.14)',
-                  fontSize: '0.71rem',
+                  fontSize: '0.72rem',
                 }}
               >
                 {statusScopeLabel}
@@ -1000,10 +1019,10 @@ export default function AttendanceReportBoard({
               {!isDaily && settings.minMissedDays > 1 && (
                 <span
                   style={{
-                    padding: '0.14rem 0.5rem',
+                    padding: '0.18rem 0.56rem',
                     borderRadius: '999px',
                     background: 'rgba(251, 191, 36, 0.28)',
-                    fontSize: '0.71rem',
+                    fontSize: '0.72rem',
                   }}
                 >
                   ចាប់ពី {settings.minMissedDays} ថ្ងៃឡើងទៅ
@@ -1029,14 +1048,17 @@ export default function AttendanceReportBoard({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
           <div
             style={{
-              background: 'rgba(255, 255, 255, 0.18)',
-              padding: '0.3rem 0.7rem',
+              background: 'rgba(255, 255, 255, 0.2)',
+              borderWidth: '1px',
+              borderStyle: 'solid',
+              borderColor: 'rgba(255, 255, 255, 0.32)',
+              padding: '0.3rem 0.75rem',
               borderRadius: '999px',
-              fontSize: '0.75rem',
+              fontSize: '0.76rem',
               fontWeight: 800,
             }}
           >
-            សិស្សសរុប៖ {report.summary.uniqueStudentsMissed} នាក់
+            {totalMissedPeriodLabel}៖ {report.summary.uniqueStudentsMissed} នាក់
           </div>
           {settings.statusScope !== 'permission' && (
             <div
@@ -1099,7 +1121,7 @@ export default function AttendanceReportBoard({
             }}
           >
             <div style={{ fontSize: `${Math.max(10, h3Style.fontSizePx - 1)}px`, fontWeight: h3Style.fontWeight, color: h3Style.color || textSub }}>
-              សិស្សអវត្តមានសរុប
+              {totalMissedPeriodLabel}
             </div>
             <div style={{ fontSize: '1.12rem', fontWeight: 800, color: textMain, marginTop: '2px' }}>
               {report.summary.uniqueStudentsMissed}{' '}
