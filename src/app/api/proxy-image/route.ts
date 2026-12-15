@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getR2PublicHostname } from '@/lib/r2Client';
 
 const ALLOWED_HOSTS = new Set([
   'drive.google.com',
@@ -29,7 +30,10 @@ function isAllowedHost(urlStr: string): boolean {
   try {
     const parsed = new URL(urlStr);
     if (parsed.protocol !== 'https:') return false;
-    return ALLOWED_HOSTS.has(parsed.hostname.toLowerCase());
+    const host = parsed.hostname.toLowerCase();
+    if (ALLOWED_HOSTS.has(host)) return true;
+    const r2Host = getR2PublicHostname();
+    return Boolean(r2Host && host === r2Host);
   } catch {
     return false;
   }

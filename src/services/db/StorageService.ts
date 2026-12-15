@@ -64,3 +64,139 @@ export const uploadPostPdfFile = async (
     sizeBytes: Number(data.sizeBytes) || file.size || 0,
   };
 };
+
+// ---------------------------------------------------------------------------
+// Cloudflare R2 Storage Helpers (for general files & future expansion)
+// ---------------------------------------------------------------------------
+
+export interface R2StatusResponse {
+  configured: boolean;
+  connected?: boolean;
+  missingKeys: string[];
+  bucketName: string;
+  accountIdMasked: string;
+  accessKeyMasked: string;
+  endpointHost: string;
+  hasPublicUrl: boolean;
+  publicUrl: string;
+  latencyMs?: number;
+  checkedAt?: string;
+  error?: string;
+}
+
+export interface R2StoredFileItem {
+  key: string;
+  fileName: string;
+  sizeBytes: number;
+  lastModified: string | null;
+  etag?: string;
+  proxyUrl: string;
+  downloadUrl: string;
+  publicUrl: string | null;
+}
+
+export interface R2ListResponse {
+  bucketName: string;
+  prefix: string;
+  folders: string[];
+  files: R2StoredFileItem[];
+  isTruncated: boolean;
+  nextContinuationToken: string | null;
+}
+
+export interface R2UploadResult {
+  ok: boolean;
+  key: string;
+  bucketName: string;
+  fileName: string;
+  sizeBytes: number;
+  contentType: string;
+  url: string;
+  proxyUrl: string;
+  downloadUrl: string;
+  publicUrl: string | null;
+}
+
+export const getR2ConnectionStatus = async (
+  testConnection = false
+): Promise<R2StatusResponse> => {
+  const res = await fetch(`/api/r2/status${testConnection ? '?test=1' : ''}`, {
+    cache: 'no-store',
+  });
+  const data = (await res.json()) as R2StatusResponse;
+  return data;
+};
+
+export const listR2Files = async (options?: {
+  prefix?: string;
+  flat?: boolean;
+  limit?: number;
+  continuationToken?: string;
+}): Promise<R2ListResponse> => {
+  const params = new URLSearchParams();
+  if (options?.prefix) params.set('prefix', options.prefix);
+  if (options?.flat) params.set('flat', '1');
+  if (options?.limit) params.set('limit', String(options.limit));
+  if (options?.continuationToken) params.set('continuationToken', options.continuationToken);
+
+  const qs = params.toString();
+  const res = await fetch(`/api/r2/files${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'មិនអាចទាញបញ្ជីឯកសារ R2 បានទេ');
+  return data as R2ListResponse;
+};
+
+export const uploadFileToR2 = async (
+  file: Blob | File,
+  options?: { folder?: string; fileName?: string; key?: string }
+): Promise<R2UploadResult> => {
+  const formData = new FormData();
+  const fallbackName = file instanceof File && file.name ? file.name : 'file';
+  formData.append('file', file, fallbackName);
+  formData.append('folder', options?.folder || 'general_files');
+  if (options?.fileName) formData.append('fileName', options.fileName);
+  if (options?.key) formData.append('key', options.key);
+
+  const res = await fetch('/api/r2/files', {
+    method: 'POST',
+    body: formData,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Upload ទៅ Cloudflare R2 បរាជ័យ');
+  return data as R2UploadResult;
+};
+
+export const deleteR2File = async (key: string): Promise<void> => {
+  const res = await fetch(`/api/r2/files?key=${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'លុបឯកសារពី Cloudflare R2 បរាជ័យ');
+};
+
+export const getR2PresignedUrl = async (params: {
+  action: 'put' | 'get';
+  key?: string;
+  folder?: string;
+  fileName?: string;
+  contentType?: string;
+  expiresIn?: number;
+  downloadFileName?: string;
+}): Promise<{
+  ok: boolean;
+  key: string;
+  url?: string;
+  uploadUrl?: string;
+  proxyUrl?: string;
+  publicUrl?: string | null;
+  expiresInSeconds: number;
+}> => {
+  const res = await fetch('/api/r2/presign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'បង្កើត Presigned URL បរាជ័យ');
+  return data;
+};

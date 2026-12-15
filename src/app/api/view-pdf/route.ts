@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { getR2PublicHostname } from '@/lib/r2Client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,7 +18,10 @@ function normalizeSourcePdfUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    if (!ALLOWED_PDF_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    const host = parsed.hostname.toLowerCase();
+    const r2Host = getR2PublicHostname();
+    const isAllowed = ALLOWED_PDF_HOSTS.has(host) || Boolean(r2Host && host === r2Host);
+    if (!isAllowed) return null;
 
     // Convert standard Google Drive file viewer link into direct download stream URL
     if (parsed.hostname.toLowerCase() === 'drive.google.com') {
