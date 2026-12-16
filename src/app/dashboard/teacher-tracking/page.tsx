@@ -82,6 +82,13 @@ import {
   mergeRequestIntoTopicTitle,
 } from '@/components/teacher-tracking/topicPrintModel';
 import ExamNoticeModal from '@/components/teacher-tracking/ExamNoticeModal';
+import CommentThreadButton from '@/components/communication/CommentThreadPopover';
+import {
+  ADMIN_PARTICIPANT_ID,
+  CommentThreadsMap,
+  buildTrackingTaskThreadKey,
+  subscribeAllCommentThreads,
+} from '@/services/db/communicationService';
 import { useBackClose } from '@/utils/useBackClose';
 import {
   EXPORT_QUALITY_OPTIONS,
@@ -230,6 +237,7 @@ export default function TeacherTrackingPage() {
   };
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [commentThreads, setCommentThreads] = useState<CommentThreadsMap>({});
   const [printModalTarget, setPrintModalTarget] = useState<{
     teacherId: string;
     teacherName: string;
@@ -349,6 +357,10 @@ export default function TeacherTrackingPage() {
       setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
     });
 
+    const unsubComments = subscribeAllCommentThreads((map) => {
+      setCommentThreads(map);
+    });
+
     const unsubTemplate = teacherTrackingService.subscribeOne('_template', (tplDoc: any) => {
       if (!tplDoc) return;
       const tpl: TrackingColumnTemplate = {
@@ -376,6 +388,7 @@ export default function TeacherTrackingPage() {
       unsubTeachers();
       unsubSettings();
       unsubPrintRequests();
+      unsubComments();
       unsubTemplate();
     };
   }, [router]);
@@ -2914,6 +2927,9 @@ export default function TeacherTrackingPage() {
                                 )}
                                 canToggleStatus={true}
                                 actorName={adminName || 'Admin'}
+                                actorId={ADMIN_PARTICIPANT_ID}
+                                actorRole="admin"
+                                commentsMap={commentThreads}
                                 compact={true}
                                 onEdit={(req) =>
                                   setPrintModalTarget({
@@ -2925,36 +2941,56 @@ export default function TeacherTrackingPage() {
                                 }
                               />
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPrintModalTarget({
-                                    teacherId: teacher.id,
-                                    teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
-                                    weekKey: currentWeekKey,
-                                    editingRequest: null,
-                                  })
-                                }
-                                style={{
-                                  height: '24px',
-                                  padding: '0 0.48rem',
-                                  borderRadius: '6px',
-                                  border: '1px dashed rgba(59, 130, 246, 0.45)',
-                                  background: 'rgba(59, 130, 246, 0.08)',
-                                  color: '#2563eb',
-                                  fontSize: '0.7rem',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: '0.24rem',
-                                }}
-                                title="បន្ថែមសំណើ Print Topic & ភ្ជាប់ Post ID"
-                              >
-                                <AppIcon name="printer" size={11} />
-                                <span>+ ស្នើ Print</span>
-                              </button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPrintModalTarget({
+                                      teacherId: teacher.id,
+                                      teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                                      weekKey: currentWeekKey,
+                                      editingRequest: null,
+                                    })
+                                  }
+                                  style={{
+                                    height: '24px',
+                                    padding: '0 0.48rem',
+                                    borderRadius: '6px',
+                                    borderWidth: '1px',
+                                    borderStyle: 'dashed',
+                                    borderColor: 'rgba(59, 130, 246, 0.45)',
+                                    background: 'rgba(59, 130, 246, 0.08)',
+                                    color: '#2563eb',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '0.24rem',
+                                  }}
+                                  title="បន្ថែមសំណើ Print Topic & ភ្ជាប់ Post ID"
+                                >
+                                  <AppIcon name="printer" size={11} />
+                                  <span>+ ស្នើ Print</span>
+                                </button>
+                                <CommentThreadButton
+                                  threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'topic')}
+                                  title={`មតិលើ រៀន Topic (${currentWeekKey.toUpperCase()})`}
+                                  subtitle={`${teacher.fullName || teacher.name || 'គ្រូបង្រៀន'} • ${monthKey}`}
+                                  actorId={ADMIN_PARTICIPANT_ID}
+                                  actorName={adminName || 'Admin'}
+                                  actorRole="admin"
+                                  notifyRecipientId={teacher.id}
+                                  notifyHref="/dashboard"
+                                  prefetchedComments={
+                                    commentThreads[
+                                      buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'topic')
+                                    ] || []
+                                  }
+                                  compact
+                                />
+                              </div>
                             </div>
                           </td>
                           )}
@@ -2993,6 +3029,24 @@ export default function TeacherTrackingPage() {
                                 )
                               }
                             />
+                            <div style={{ marginTop: '0.32rem' }}>
+                              <CommentThreadButton
+                                threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'homework')}
+                                title={`មតិលើ កិច្ចការផ្ទះ (${currentWeekKey.toUpperCase()})`}
+                                subtitle={`${teacher.fullName || teacher.name || 'គ្រូបង្រៀន'} • ${monthKey}`}
+                                actorId={ADMIN_PARTICIPANT_ID}
+                                actorName={adminName || 'Admin'}
+                                actorRole="admin"
+                                notifyRecipientId={teacher.id}
+                                notifyHref="/dashboard"
+                                prefetchedComments={
+                                  commentThreads[
+                                    buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'homework')
+                                  ] || []
+                                }
+                                compact
+                              />
+                            </div>
                           </td>
                           )}
 
@@ -3055,6 +3109,24 @@ export default function TeacherTrackingPage() {
                                 )
                               }
                             />
+                            <div style={{ marginTop: '0.32rem' }}>
+                              <CommentThreadButton
+                                threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'video')}
+                                title={`មតិលើ ថតវីដេអូ (${currentWeekKey.toUpperCase()})`}
+                                subtitle={`${teacher.fullName || teacher.name || 'គ្រូបង្រៀន'} • ${monthKey}`}
+                                actorId={ADMIN_PARTICIPANT_ID}
+                                actorName={adminName || 'Admin'}
+                                actorRole="admin"
+                                notifyRecipientId={teacher.id}
+                                notifyHref="/dashboard"
+                                prefetchedComments={
+                                  commentThreads[
+                                    buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'video')
+                                  ] || []
+                                }
+                                compact
+                              />
+                            </div>
                           </td>
                           )}
 
@@ -3087,6 +3159,24 @@ export default function TeacherTrackingPage() {
                                   )
                                 }
                               />
+                              <div style={{ marginTop: '0.32rem' }}>
+                                <CommentThreadButton
+                                  threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'exam')}
+                                  title={`មតិលើ វិញ្ញាសាប្រឡង (${currentWeekKey.toUpperCase()})`}
+                                  subtitle={`${teacher.fullName || teacher.name || 'គ្រូបង្រៀន'} • ${monthKey}`}
+                                  actorId={ADMIN_PARTICIPANT_ID}
+                                  actorName={adminName || 'Admin'}
+                                  actorRole="admin"
+                                  notifyRecipientId={teacher.id}
+                                  notifyHref="/dashboard"
+                                  prefetchedComments={
+                                    commentThreads[
+                                      buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'exam')
+                                    ] || []
+                                  }
+                                  compact
+                                />
+                              </div>
                             </td>
                           )}
 
@@ -3130,6 +3220,24 @@ export default function TeacherTrackingPage() {
                                 )
                               }
                             />
+                            <div style={{ marginTop: '0.32rem' }}>
+                              <CommentThreadButton
+                                threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'task')}
+                                title={`មតិលើ កិច្ចការពិសេស (${currentWeekKey.toUpperCase()})`}
+                                subtitle={`${teacher.fullName || teacher.name || 'គ្រូបង្រៀន'} • ${monthKey}`}
+                                actorId={ADMIN_PARTICIPANT_ID}
+                                actorName={adminName || 'Admin'}
+                                actorRole="admin"
+                                notifyRecipientId={teacher.id}
+                                notifyHref="/dashboard"
+                                prefetchedComments={
+                                  commentThreads[
+                                    buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'task')
+                                  ] || []
+                                }
+                                compact
+                              />
+                            </div>
                           </td>
                           )}
 
@@ -3316,29 +3424,49 @@ export default function TeacherTrackingPage() {
                           {/* ចំណាំរួម */}
                           {showCol('note') && (
                           <td style={{ padding: '0.65rem 0.55rem', verticalAlign: 'middle' }}>
-                            <input
-                              type="text"
-                              value={entry.note}
-                              onChange={(e) =>
-                                updateTeacherWeek(
-                                  teacher.id,
-                                  currentWeekKey,
-                                  (prev) => ({ ...prev, note: e.target.value }),
-                                  false
-                                )
-                              }
-                              placeholder="ចំណាំផ្សេងៗ..."
-                              style={{
-                                width: '100%',
-                                padding: '0.38rem 0.5rem',
-                                borderRadius: '7px',
-                                border: '1px solid var(--border-color)',
-                                background: 'var(--main-bg)',
-                                color: 'var(--text-primary)',
-                                fontSize: '0.76rem',
-                                outline: 'none',
-                              }}
-                            />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+                              <input
+                                type="text"
+                                value={entry.note}
+                                onChange={(e) =>
+                                  updateTeacherWeek(
+                                    teacher.id,
+                                    currentWeekKey,
+                                    (prev) => ({ ...prev, note: e.target.value }),
+                                    false
+                                  )
+                                }
+                                placeholder="ចំណាំផ្សេងៗ..."
+                                style={{
+                                  width: '100%',
+                                  padding: '0.38rem 0.5rem',
+                                  borderRadius: '7px',
+                                  borderWidth: '1px',
+                                  borderStyle: 'solid',
+                                  borderColor: 'var(--border-color)',
+                                  background: 'var(--main-bg)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.76rem',
+                                  outline: 'none',
+                                }}
+                              />
+                              <CommentThreadButton
+                                threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'general')}
+                                title={`មតិរួមប្រចាំសប្តាហ៍ (${currentWeekKey.toUpperCase()})`}
+                                subtitle={`${teacher.fullName || teacher.name || 'គ្រូបង្រៀន'} • ${monthKey}`}
+                                actorId={ADMIN_PARTICIPANT_ID}
+                                actorName={adminName || 'Admin'}
+                                actorRole="admin"
+                                notifyRecipientId={teacher.id}
+                                notifyHref="/dashboard"
+                                prefetchedComments={
+                                  commentThreads[
+                                    buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'general')
+                                  ] || []
+                                }
+                                compact
+                              />
+                            </div>
                           </td>
                           )}
 

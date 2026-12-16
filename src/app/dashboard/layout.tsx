@@ -19,6 +19,14 @@ import AdminRoleSwitchModal from '@/components/AdminRoleSwitchModal';
 import DesktopHeaderNavBar from '@/components/DesktopHeaderNavBar';
 import NavBookmarkCustomizeModal from '@/components/NavBookmarkCustomizeModal';
 import TopicPrintBellMenu from '@/components/TopicPrintBellMenu';
+import AppMessengerWidget, {
+  MessengerHeaderButton,
+  type MessengerTeacherContact,
+} from '@/components/communication/AppMessengerWidget';
+import {
+  ADMIN_PARTICIPANT_ID,
+  type CommRole,
+} from '@/services/db/communicationService';
 import { useBackClose } from '@/utils/useBackClose';
 import {
   createDefaultNavBookmarkLayout,
@@ -75,6 +83,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [isSwitchedToTeacher, setIsSwitchedToTeacher] = useState(false);
   const [actualUserId, setActualUserId] = useState('');
   const [actualUserName, setActualUserName] = useState('');
+  const [activeUserId, setActiveUserId] = useState('');
+  const [activeTeacherProfileId, setActiveTeacherProfileId] = useState('');
   const [switchedTeacherProfileId, setSwitchedTeacherProfileId] = useState('');
   const [switchedTeacherName, setSwitchedTeacherName] = useState('');
   const [savedDefaultTeacherId, setSavedDefaultTeacherId] = useState('');
@@ -110,6 +120,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     setIsSwitchedToTeacher(snap.isSwitchedToTeacher);
     setActualUserId(snap.actualUserId);
     setActualUserName(snap.actualUserName);
+    setActiveUserId(snap.userId);
+    setActiveTeacherProfileId(snap.teacherProfileId);
     setSwitchedTeacherProfileId(snap.switchedTeacherProfileId);
     setSwitchedTeacherName(snap.switchedTeacherName);
     if (snap.actualUserId && typeof window !== 'undefined') {
@@ -448,6 +460,48 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   if (!role) return null;
 
+  const commTeachers = useMemo<MessengerTeacherContact[]>(() => {
+    return (allTeachers || [])
+      .filter((t) => t && t.id)
+      .map((t) => ({
+        id: String(t.id),
+        fullName: String(t.fullName || t.name || 'គ្រូបង្រៀន'),
+        photo: t.photo ? String(t.photo) : undefined,
+        subject: t.subject ? String(t.subject) : undefined,
+      }));
+  }, [allTeachers]);
+
+  const commVisible = role === 'admin' || role === 'teacher';
+  const commRole: CommRole = role === 'admin' ? 'admin' : 'teacher';
+
+  const commParticipantId = useMemo(() => {
+    if (commRole === 'admin') return ADMIN_PARTICIPANT_ID;
+    if (isSwitchedToTeacher && switchedTeacherProfileId) {
+      return switchedTeacherProfileId;
+    }
+    if (activeTeacherProfileId) return activeTeacherProfileId;
+    const matched = (allTeachers || []).find(
+      (t) =>
+        (activeUserId && t.linkedUserId && String(t.linkedUserId) === String(activeUserId)) ||
+        (userName && t.fullName && String(t.fullName).trim() === String(userName).trim())
+    );
+    if (matched?.id) return String(matched.id);
+    return activeUserId || userName || '';
+  }, [
+    commRole,
+    isSwitchedToTeacher,
+    switchedTeacherProfileId,
+    activeTeacherProfileId,
+    allTeachers,
+    activeUserId,
+    userName,
+  ]);
+
+  const commActorName =
+    commRole === 'admin'
+      ? actualUserName || userName || 'Admin'
+      : switchedTeacherName || userName || 'គ្រូបង្រៀន';
+
   const roleKhmer = role === 'admin' ? 'អ្នកគ្រប់គ្រង' : role === 'teacher' ? 'គ្រូបង្រៀន' : 'សិស្ស';
   const allowedLinks = NAV_LINKS.filter((link) => link.roles.includes(role));
   const currentNavItem = allowedLinks.find((item) => isNavPathActive(pathname, item.path));
@@ -508,9 +562,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <span>{isSwitchedToTeacher ? 'Admin' : 'គ្រូ'}</span>
               </button>
             )}
+            <MessengerHeaderButton
+              visible={commVisible}
+              role={commRole}
+              participantId={commParticipantId}
+              teachers={commTeachers}
+              variant="mobile-header"
+            />
             <TopicPrintBellMenu
-              visible={isRealAdmin || role === 'admin'}
-              actorName={actualUserName || userName || 'Admin'}
+              visible={commVisible}
+              role={commRole}
+              participantId={commParticipantId}
+              actorName={commActorName}
+              isActingAsTeacher={isRealAdmin && isSwitchedToTeacher}
               variant="mobile-header"
             />
             <button
@@ -776,6 +840,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   isSwitchedToTeacher ? handleRestoreAdmin : handleQuickSwitchToTeacher
                 }
                 onOpenRoleSwitchModal={() => setIsRoleSwitchModalOpen(true)}
+                commVisible={commVisible}
+                commRole={commRole}
+                commParticipantId={commParticipantId}
+                commActorName={commActorName}
+                commTeachers={commTeachers}
                 onSwitchToSidebar={() =>
                   updateNavLayout((prev) => setDesktopNavMode(prev, 'sidebar'))
                 }
@@ -899,9 +968,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   style={{ width: 'auto', minWidth: '115px', padding: '0.4rem 0.75rem', background: 'var(--card-bg)' }}
                   options={THEME_COLOR_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
                 />
+                <MessengerHeaderButton
+                  visible={commVisible}
+                  role={commRole}
+                  participantId={commParticipantId}
+                  teachers={commTeachers}
+                  variant="top-header"
+                />
                 <TopicPrintBellMenu
-                  visible={isRealAdmin || role === 'admin'}
-                  actorName={actualUserName || userName || 'Admin'}
+                  visible={commVisible}
+                  role={commRole}
+                  participantId={commParticipantId}
+                  actorName={commActorName}
+                  isActingAsTeacher={isRealAdmin && isSwitchedToTeacher}
                   variant="top-header"
                 />
                 <button onClick={toggleTheme} className="theme-toggle-btn" title="ប្តូរពន្លឺ (Theme)">
@@ -1051,6 +1130,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           onResetDefault={() =>
             updateNavLayout(createDefaultNavBookmarkLayout(allKnownNavPaths))
           }
+        />
+        <AppMessengerWidget
+          visible={commVisible}
+          role={commRole}
+          participantId={commParticipantId}
+          actorName={commActorName}
+          isActingAsTeacher={isRealAdmin && isSwitchedToTeacher}
+          teachers={commTeachers}
         />
       </div>
     </ConfirmProvider>

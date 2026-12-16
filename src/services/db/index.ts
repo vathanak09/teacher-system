@@ -80,3 +80,4 @@ export async function patchTeacherTrackingMonth(
 
 export * from './printDataService';
 export * from './auditLogService';
+export * from './communicationService';

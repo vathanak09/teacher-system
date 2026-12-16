@@ -13,6 +13,14 @@ import {
   settingsService,
   topicPrintRequestService,
 } from '@/services/db';
+import {
+  ADMIN_PARTICIPANT_ID,
+  CommentThreadsMap,
+  CommRole,
+  buildPrintRequestThreadKey,
+  sendAppNotification,
+} from '@/services/db/communicationService';
+import CommentThreadButton from '@/components/communication/CommentThreadPopover';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { useBackClose } from '@/utils/useBackClose';
 import type { WeekKey } from './trackingModel';
@@ -1585,6 +1593,9 @@ export interface TopicPrintCellListProps {
   requests: TopicPrintRequest[];
   canToggleStatus: boolean;
   actorName?: string;
+  actorId?: string;
+  actorRole?: CommRole;
+  commentsMap?: CommentThreadsMap;
   onEdit?: (req: TopicPrintRequest) => void;
   onDelete?: (req: TopicPrintRequest) => void;
   compact?: boolean;
@@ -1594,6 +1605,9 @@ export function TopicPrintCellList({
   requests,
   canToggleStatus,
   actorName = 'Admin',
+  actorId,
+  actorRole,
+  commentsMap,
   onEdit,
   onDelete,
   compact = false,
@@ -1612,10 +1626,25 @@ export function TopicPrintCellList({
     if (!canToggleStatus || busyId === req.id) return;
     setBusyId(req.id);
     try {
+      const nextStatus = req.status === 'printed' ? 'pending' : 'printed';
       await topicPrintRequestService.update(
         req.id,
         buildTogglePrintStatusPatch(req.status, actorName)
       );
+      if (req.teacherId) {
+        await sendAppNotification({
+          recipientId: req.teacherId,
+          type: 'print_status',
+          title:
+            nextStatus === 'printed'
+              ? `សំណើ Print ត្រូវបាន Print រួច`
+              : `សំណើ Print ត្រូវបានប្តូរមក រង់ចាំ វិញ`,
+          body: `${req.topicTitle}${req.copies ? ` (${req.copies} ច្បាប់)` : ''}`,
+          senderName: actorName,
+          senderRole: 'admin',
+          href: '/dashboard',
+        });
+      }
     } catch (err) {
       console.error('Failed to toggle topic print status:', err);
     } finally {
@@ -1779,7 +1808,34 @@ export function TopicPrintCellList({
                 {req.printNote && <span>• {req.printNote}</span>}
               </div>
 
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', flexWrap: 'wrap' }}>
+                <CommentThreadButton
+                  threadKey={buildPrintRequestThreadKey(req.id)}
+                  title={`មតិលើសំណើ Print៖ ${req.topicTitle}`}
+                  subtitle={`${req.teacherName || 'គ្រូបង្រៀន'} • ${req.copies} ច្បាប់${req.className ? ` • ${req.className}` : ''}`}
+                  actorId={
+                    actorId ||
+                    (actorRole === 'teacher' || !canToggleStatus
+                      ? req.teacherId
+                      : ADMIN_PARTICIPANT_ID)
+                  }
+                  actorName={actorName}
+                  actorRole={actorRole || (canToggleStatus ? 'admin' : 'teacher')}
+                  notifyRecipientId={
+                    (actorRole || (canToggleStatus ? 'admin' : 'teacher')) === 'admin'
+                      ? req.teacherId
+                      : ADMIN_PARTICIPANT_ID
+                  }
+                  notifyHref={
+                    (actorRole || (canToggleStatus ? 'admin' : 'teacher')) === 'admin'
+                      ? '/dashboard'
+                      : `/dashboard/teacher-tracking?month=${req.monthKey}`
+                  }
+                  prefetchedComments={
+                    commentsMap ? commentsMap[buildPrintRequestThreadKey(req.id)] || [] : undefined
+                  }
+                  compact
+                />
                 {canToggleStatus ? (
                   <button
                     type="button"

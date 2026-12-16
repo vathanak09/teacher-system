@@ -6,6 +6,11 @@ import Link from 'next/link';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
 import TopicPrintBellMenu from '@/components/TopicPrintBellMenu';
+import {
+  MessengerHeaderButton,
+  type MessengerTeacherContact,
+} from '@/components/communication/AppMessengerWidget';
+import type { CommRole } from '@/services/db/communicationService';
 import { convertDriveImageLink } from '@/utils/driveLink';
 import {
   STYLE_THEME_OPTIONS,
@@ -43,6 +48,12 @@ export interface DesktopHeaderNavBarProps {
   isSwitchedToTeacher: boolean;
   onQuickSwitchRole: () => void;
   onOpenRoleSwitchModal: () => void;
+  // Communication (Notification Bell + Messenger)
+  commVisible?: boolean;
+  commRole?: CommRole;
+  commParticipantId?: string;
+  commActorName?: string;
+  commTeachers?: MessengerTeacherContact[];
   // Bookmark Bar actions
   onSwitchToSidebar: () => void;
   onOpenCustomize: () => void;
@@ -88,6 +99,11 @@ export default function DesktopHeaderNavBar({
   isSwitchedToTeacher,
   onQuickSwitchRole,
   onOpenRoleSwitchModal,
+  commVisible = false,
+  commRole = 'admin',
+  commParticipantId = 'admin',
+  commActorName,
+  commTeachers = [],
   onSwitchToSidebar,
   onOpenCustomize,
   onMoveBarNode,
@@ -610,9 +626,20 @@ export default function DesktopHeaderNavBar({
             options={THEME_COLOR_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
           />
 
+          <MessengerHeaderButton
+            visible={commVisible}
+            role={commRole}
+            participantId={commParticipantId}
+            teachers={commTeachers}
+            variant="desktop-bar"
+          />
+
           <TopicPrintBellMenu
-            visible={isRealAdmin || role === 'admin'}
-            actorName={userName || 'Admin'}
+            visible={commVisible}
+            role={commRole}
+            participantId={commParticipantId}
+            actorName={commActorName || userName || 'Admin'}
+            isActingAsTeacher={isRealAdmin && isSwitchedToTeacher}
             variant="desktop-bar"
           />
 

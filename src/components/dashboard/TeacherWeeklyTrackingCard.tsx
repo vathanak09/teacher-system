@@ -24,6 +24,13 @@ import {
   resolveCurrentWeekForMonth,
 } from '@/components/teacher-tracking/trackingModel';
 import { updateTeacherTrackingWeekEntry, topicPrintRequestService } from '@/services/db';
+import {
+  ADMIN_PARTICIPANT_ID,
+  CommentThreadsMap,
+  buildTrackingTaskThreadKey,
+  subscribeAllCommentThreads,
+} from '@/services/db/communicationService';
+import CommentThreadButton from '@/components/communication/CommentThreadPopover';
 import type { EnrichedClassSummary } from './dashboardMetrics';
 import { TopicPrintCellList, TopicPrintRequestModal } from '@/components/teacher-tracking/TopicPrintRequestModal';
 import {
@@ -89,6 +96,7 @@ export default function TeacherWeeklyTrackingCard({
   isAdminInspecting = false,
 }: TeacherWeeklyTrackingCardProps) {
   const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [commentThreads, setCommentThreads] = useState<CommentThreadsMap>({});
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [editingPrintRequest, setEditingPrintRequest] = useState<TopicPrintRequest | null>(null);
 
@@ -96,7 +104,13 @@ export default function TeacherWeeklyTrackingCard({
     const unsub = topicPrintRequestService.subscribeAll((list) => {
       setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
     });
-    return () => unsub();
+    const unsubComments = subscribeAllCommentThreads((map) => {
+      setCommentThreads(map);
+    });
+    return () => {
+      unsub();
+      unsubComments();
+    };
   }, []);
 
   const classOptions = useMemo<TeacherClassCopyOption[]>(() => {
@@ -878,11 +892,38 @@ export default function TeacherWeeklyTrackingCard({
             requests={weekPrintRequests}
             canToggleStatus={Boolean(isAdminInspecting)}
             actorName={isAdminInspecting ? 'Admin' : teacherName}
+            actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+            actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+            commentsMap={commentThreads}
             onEdit={(req) => {
               setEditingPrintRequest(req);
               setIsPrintModalOpen(true);
             }}
           />
+
+          <div style={{ marginTop: '0.15rem' }}>
+            <CommentThreadButton
+              threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'topic')}
+              title={`មតិលើ រៀន Topic (${currentWeekMeta?.label || selectedWeek})`}
+              subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
+              actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+              actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
+              actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+              notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
+              notifyHref={
+                isAdminInspecting
+                  ? '/dashboard'
+                  : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
+              }
+              prefetchedComments={
+                commentThreads[
+                  buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'topic')
+                ] || []
+              }
+              compact
+              showLatestPreview
+            />
+          </div>
         </div>
 
         {/* 2. Homework */}
@@ -897,19 +938,41 @@ export default function TeacherWeeklyTrackingCard({
             gap: '0.5rem',
           }}
         >
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontSize: '0.83rem',
-              fontWeight: 800,
-              color: 'var(--text-primary)',
-            }}
-          >
-            <AppIcon name="file-text" size={15} style={{ color: '#4f46e5' }} />
-            កិច្ចការផ្ទះ (Homework)
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.83rem',
+                fontWeight: 800,
+                color: 'var(--text-primary)',
+              }}
+            >
+              <AppIcon name="file-text" size={15} style={{ color: '#4f46e5' }} />
+              កិច្ចការផ្ទះ (Homework)
+            </span>
+            <CommentThreadButton
+              threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'homework')}
+              title={`មតិលើ កិច្ចការផ្ទះ (${currentWeekMeta?.label || selectedWeek})`}
+              subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
+              actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+              actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
+              actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+              notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
+              notifyHref={
+                isAdminInspecting
+                  ? '/dashboard'
+                  : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
+              }
+              prefetchedComments={
+                commentThreads[
+                  buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'homework')
+                ] || []
+              }
+              compact
+            />
+          </div>
 
           <StatusCountNoteCell
             status={draftEntry.homeworkStatus}
@@ -944,19 +1007,41 @@ export default function TeacherWeeklyTrackingCard({
             gap: '0.5rem',
           }}
         >
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontSize: '0.83rem',
-              fontWeight: 800,
-              color: 'var(--text-primary)',
-            }}
-          >
-            <AppIcon name="camera" size={15} style={{ color: '#0284c7' }} />
-            ថតវីដេអូមេរៀន (Video)
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.83rem',
+                fontWeight: 800,
+                color: 'var(--text-primary)',
+              }}
+            >
+              <AppIcon name="camera" size={15} style={{ color: '#0284c7' }} />
+              ថតវីដេអូមេរៀន (Video)
+            </span>
+            <CommentThreadButton
+              threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'video')}
+              title={`មតិលើ ថតវីដេអូ (${currentWeekMeta?.label || selectedWeek})`}
+              subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
+              actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+              actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
+              actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+              notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
+              notifyHref={
+                isAdminInspecting
+                  ? '/dashboard'
+                  : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
+              }
+              prefetchedComments={
+                commentThreads[
+                  buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'video')
+                ] || []
+              }
+              compact
+            />
+          </div>
 
           <StatusCountNoteCell
             status={draftEntry.videoStatus}
@@ -1005,19 +1090,41 @@ export default function TeacherWeeklyTrackingCard({
             gap: '0.5rem',
           }}
         >
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontSize: '0.83rem',
-              fontWeight: 800,
-              color: 'var(--text-primary)',
-            }}
-          >
-            <AppIcon name="star" size={15} style={{ color: '#d97706' }} />
-            កិច្ចការពិសេស / ថ្នាក់ពិសេស (Task)
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.83rem',
+                fontWeight: 800,
+                color: 'var(--text-primary)',
+              }}
+            >
+              <AppIcon name="star" size={15} style={{ color: '#d97706' }} />
+              កិច្ចការពិសេស / ថ្នាក់ពិសេស (Task)
+            </span>
+            <CommentThreadButton
+              threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'task')}
+              title={`មតិលើ កិច្ចការពិសេស (${currentWeekMeta?.label || selectedWeek})`}
+              subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
+              actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+              actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
+              actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+              notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
+              notifyHref={
+                isAdminInspecting
+                  ? '/dashboard'
+                  : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
+              }
+              prefetchedComments={
+                commentThreads[
+                  buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'task')
+                ] || []
+              }
+              compact
+            />
+          </div>
 
           <SpecialTaskCell
             entry={draftEntry}
@@ -1044,25 +1151,63 @@ export default function TeacherWeeklyTrackingCard({
         </div>
       </div>
 
-      {/* Admin Note banner for current week if Admin added any note */}
-      {draftEntry.note.trim() && (
-        <div
-          style={{
-            padding: '0.6rem 0.8rem',
-            borderRadius: '10px',
-            background: 'rgba(245, 158, 11, 0.08)',
-            border: '1px solid rgba(245, 158, 11, 0.25)',
-            fontSize: '0.77rem',
-            color: 'var(--text-primary)',
-            lineHeight: 1.5,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-          }}
-        >
-          <strong style={{ color: '#b45309' }}>កំណត់សម្គាល់ពី Admin ({currentWeekMeta?.label}): </strong>
-          {draftEntry.note}
-        </div>
-      )}
+      {/* Admin Note & General Weekly Comment Thread */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.45rem',
+        }}
+      >
+        {draftEntry.note.trim() && (
+          <div
+            style={{
+              padding: '0.6rem 0.8rem',
+              borderRadius: '10px',
+              background: 'rgba(245, 158, 11, 0.08)',
+              borderWidth: '1px',
+              borderStyle: 'solid',
+              borderColor: 'rgba(245, 158, 11, 0.25)',
+              fontSize: '0.77rem',
+              color: 'var(--text-primary)',
+              lineHeight: 1.5,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            }}
+          >
+            <strong style={{ color: '#b45309' }}>កំណត់សម្គាល់ពី Admin ({currentWeekMeta?.label}): </strong>
+            {draftEntry.note}
+          </div>
+        )}
+
+        <CommentThreadButton
+          threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'general')}
+          title={`មតិរួមប្រចាំសប្តាហ៍ (${currentWeekMeta?.label || selectedWeek})`}
+          subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
+          actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+          actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
+          actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+          notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
+          notifyHref={
+            isAdminInspecting
+              ? '/dashboard'
+              : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
+          }
+          prefetchedComments={
+            commentThreads[
+              buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'general')
+            ] || []
+          }
+          label={`មតិ/Comment ប្រចាំ${currentWeekMeta?.label || selectedWeek} (${
+            (
+              commentThreads[
+                buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'general')
+              ] || []
+            ).length
+          })`}
+          showLatestPreview
+        />
+      </div>
 
       {/* Monthly Total Summary Strip */}
       <div

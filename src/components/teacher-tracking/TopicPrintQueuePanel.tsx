@@ -4,6 +4,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { AppIcon } from '@/components/AppIcons';
 import { settingsService, topicPrintRequestService } from '@/services/db';
+import {
+  ADMIN_PARTICIPANT_ID,
+  CommentThreadsMap,
+  buildPrintRequestThreadKey,
+  sendAppNotification,
+  subscribeAllCommentThreads,
+} from '@/services/db/communicationService';
+import CommentThreadButton from '@/components/communication/CommentThreadPopover';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { WEEK_META } from './trackingModel';
 import {
@@ -52,6 +60,7 @@ export default function TopicPrintQueuePanel({
   const [tab, setTab] = useState<QueueFilterTab>('pending');
   const [expanded, setExpanded] = useState(pendingList.length > 0);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [commentThreads, setCommentThreads] = useState<CommentThreadsMap>({});
   const [driveConfig, setDriveConfig] = useState<TopicPrintDriveConfig | null>(null);
   const [showDriveSetup, setShowDriveSetup] = useState(false);
   const [viewerState, setViewerState] = useState<{
@@ -74,7 +83,13 @@ export default function TopicPrintQueuePanel({
         setDriveConfig(null);
       }
     });
-    return () => unsub();
+    const unsubComments = subscribeAllCommentThreads((map) => {
+      setCommentThreads(map);
+    });
+    return () => {
+      unsub();
+      unsubComments();
+    };
   }, []);
 
   // Auto-open when new pending print requests arrive
@@ -100,10 +115,25 @@ export default function TopicPrintQueuePanel({
     if (busyId === req.id) return;
     setBusyId(req.id);
     try {
+      const nextStatus = req.status === 'printed' ? 'pending' : 'printed';
       await topicPrintRequestService.update(
         req.id,
         buildTogglePrintStatusPatch(req.status, actorName)
       );
+      if (req.teacherId) {
+        await sendAppNotification({
+          recipientId: req.teacherId,
+          type: 'print_status',
+          title:
+            nextStatus === 'printed'
+              ? `សំណើ Print ត្រូវបាន Print រួច`
+              : `សំណើ Print ត្រូវបានប្តូរមក រង់ចាំ វិញ`,
+          body: `${req.topicTitle}${req.copies ? ` (${req.copies} ច្បាប់)` : ''}${req.className ? ` • ${req.className}` : ''}`,
+          senderName: actorName,
+          senderRole: 'admin',
+          href: '/dashboard',
+        });
+      }
     } catch (err) {
       console.error('Failed to update print request status:', err);
     } finally {
@@ -525,35 +555,88 @@ export default function TopicPrintQueuePanel({
                         {req.printNote && <span>• {req.printNote}</span>}
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={busyId === req.id}
-                        onClick={() => handleToggleStatus(req)}
-                        style={{
-                          height: '26px',
-                          padding: '0 0.62rem',
-                          borderRadius: '999px',
-                          border: isPrinted
-                            ? '1px solid #10b981'
-                            : '1px solid rgba(217, 119, 6, 0.5)',
-                          background: isPrinted ? '#10b981' : 'rgba(245, 158, 11, 0.18)',
-                          color: isPrinted ? '#ffffff' : '#b45309',
-                          fontSize: '0.72rem',
-                          fontWeight: 800,
-                          cursor: busyId === req.id ? 'wait' : 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.24rem',
-                          whiteSpace: 'nowrap',
-                        }}
-                        title={
-                          isPrinted ? 'ចុចដើម្បីប្តូរមក រង់ចាំ វិញ' : 'ចុចប្តូរស្ថានភាពទៅ Print រួច'
-                        }
-                      >
-                        {isPrinted && <AppIcon name="check" size={12} strokeWidth={2.8} />}
-                        <span>{isPrinted ? 'Print រួច' : 'រង់ចាំ → Print រួច'}</span>
-                      </button>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <CommentThreadButton
+                          threadKey={buildPrintRequestThreadKey(req.id)}
+                          title={`មតិលើសំណើ Print៖ ${req.topicTitle}`}
+                          subtitle={`${req.teacherName || 'គ្រូបង្រៀន'} • ${req.copies} ច្បាប់${req.className ? ` • ${req.className}` : ''}`}
+                          actorId={ADMIN_PARTICIPANT_ID}
+                          actorName={actorName}
+                          actorRole="admin"
+                          notifyRecipientId={req.teacherId}
+                          notifyTitle={`Admin បាន Comment លើសំណើ Print៖ ${req.topicTitle}`}
+                          notifyHref="/dashboard"
+                          prefetchedComments={commentThreads[buildPrintRequestThreadKey(req.id)] || []}
+                          compact
+                        />
+
+                        <button
+                          type="button"
+                          disabled={busyId === req.id}
+                          onClick={() => handleToggleStatus(req)}
+                          style={{
+                            height: '26px',
+                            padding: '0 0.62rem',
+                            borderRadius: '999px',
+                            border: isPrinted
+                              ? '1px solid #10b981'
+                              : '1px solid rgba(217, 119, 6, 0.5)',
+                            background: isPrinted ? '#10b981' : 'rgba(245, 158, 11, 0.18)',
+                            color: isPrinted ? '#ffffff' : '#b45309',
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            cursor: busyId === req.id ? 'wait' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.24rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={
+                            isPrinted ? 'ចុចដើម្បីប្តូរមក រង់ចាំ វិញ' : 'ចុចប្តូរស្ថានភាពទៅ Print រួច'
+                          }
+                        >
+                          {isPrinted && <AppIcon name="check" size={12} strokeWidth={2.8} />}
+                          <span>{isPrinted ? 'Print រួច' : 'រង់ចាំ → Print រួច'}</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {(() => {
+                      const reqComments = commentThreads[buildPrintRequestThreadKey(req.id)] || [];
+                      const lastC = reqComments.length > 0 ? reqComments[reqComments.length - 1] : null;
+                      if (!lastC) return null;
+                      return (
+                        <div
+                          style={{
+                            fontSize: '0.72rem',
+                            lineHeight: 1.4,
+                            padding: '0.28rem 0.5rem',
+                            borderRadius: '7px',
+                            background:
+                              lastC.authorRole === 'admin'
+                                ? 'rgba(99, 102, 241, 0.08)'
+                                : 'rgba(14, 165, 233, 0.08)',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor:
+                              lastC.authorRole === 'admin'
+                                ? 'rgba(99, 102, 241, 0.22)'
+                                : 'rgba(14, 165, 233, 0.22)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <strong
+                            style={{
+                              color: lastC.authorRole === 'admin' ? '#4f46e5' : '#0284c7',
+                              marginRight: '0.28rem',
+                            }}
+                          >
+                            {lastC.authorRole === 'admin' ? 'Admin' : lastC.authorName}៖
+                          </strong>
+                          <span>{lastC.text}</span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
