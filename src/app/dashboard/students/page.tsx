@@ -1908,7 +1908,7 @@ export default function StudentsPage() {
                         <div style={{ gridColumn: '1 / -1', background: 'rgba(59, 130, 246, 0.04)', borderRadius: '16px', padding: '1.25rem', border: '1px solid rgba(59, 130, 246, 0.1)' }}>
                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.9rem' }}>
                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>អាសយដ្ឋាន៖</span> <span style={{ lineHeight: 1.5 }}>{renderPopupVal(student.address)}</span></div>
-                             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>បណ្តាញសង្គម៖</span> 
+                             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>បណ្តាញសង្គម (Facebook, Telegram, TikTok)៖</span> 
                                {!isBlankStudentValue(student.contact) ? (String(student.contact).startsWith('http') ? <a href={student.contact} target="_blank" style={{ color: '#3b82f6', fontWeight: 600, textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>ចុចទីនេះ <AppIcon name="external-link" size={13} /></a> : <strong style={{ color: 'var(--text-primary)' }}>{student.contact}</strong>) : <strong style={{ color: MISSING_INFO_COLOR, fontWeight: 700 }}>{MISSING_INFO_TEXT}</strong>}
                              </div>
                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>ទីតាំងផ្ទះ៖</span> 
@@ -2320,8 +2320,8 @@ export default function StudentsPage() {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 500 }}>អ្នកទំនាក់ទំនង (Social Media Link)</label>
-                  <input type="text" className="input-field" value={studentContactField} onChange={e => setStudentContactField(e.target.value)} placeholder="https://t.me/username ឬ Link ផ្សេងៗ" />
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 500 }}>បណ្តាញសង្គម (Facebook, Telegram, TikTok)</label>
+                  <input type="text" className="input-field" value={studentContactField} onChange={e => setStudentContactField(e.target.value)} placeholder="Facebook, Telegram, TikTok ឬ Link ផ្សេងៗ" />
                 </div>
                 
                 <div>

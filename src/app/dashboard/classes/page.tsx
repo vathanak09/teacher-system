@@ -27,6 +27,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
+import StudentInfoVerifyPrintModal from '@/components/classes/StudentInfoVerifyPrintModal';
 import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
 import ClassTodoListPanel from '@/components/classes/ClassTodoListPanel';
 import { useBackClose } from '@/utils/useBackClose';
@@ -89,6 +90,8 @@ export default function ClassesPage() {
   const [allTeachers, setAllTeachers] = useState<any[]>([]);
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
   const [isPhotoPrintOpen, setIsPhotoPrintOpen] = useState(false);
+  const [isInfoVerifyPrintOpen, setIsInfoVerifyPrintOpen] = useState(false);
+  const [infoVerifyInitialStudentId, setInfoVerifyInitialStudentId] = useState<string | null>(null);
   const [isStudentTaskTrackerOpen, setIsStudentTaskTrackerOpen] = useState(false);
   const [classEditId, setClassEditId] = useState<string | null>(null);
 
@@ -203,6 +206,14 @@ export default function ClassesPage() {
   useBackClose(Boolean(viewingClass), () => setViewingClass(null), 'classes:detail');
   useBackClose(isClassModalOpen, () => setIsClassModalOpen(false), 'classes:class-modal');
   useBackClose(isPhotoPrintOpen, () => setIsPhotoPrintOpen(false), 'classes:photo-print');
+  useBackClose(
+    isInfoVerifyPrintOpen,
+    () => {
+      setIsInfoVerifyPrintOpen(false);
+      setInfoVerifyInitialStudentId(null);
+    },
+    'classes:info-verify-print'
+  );
   useBackClose(isStudentTaskTrackerOpen, () => setIsStudentTaskTrackerOpen(false), 'classes:student-task-tracker');
   useBackClose(
     isEditStudentModalOpen,
@@ -833,6 +844,36 @@ export default function ClassesPage() {
 
               <button
                 type="button"
+                onClick={() => {
+                  setInfoVerifyInitialStudentId(null);
+                  setIsInfoVerifyPrintOpen(true);
+                }}
+                disabled={classes.length === 0}
+                style={{
+                  padding: '0.48rem 0.9rem',
+                  background: 'rgba(139, 92, 246, 0.12)',
+                  color: '#7c3aed',
+                  borderWidth: '1px',
+                  borderStyle: 'solid',
+                  borderColor: 'rgba(139, 92, 246, 0.35)',
+                  borderRadius: '10px',
+                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  whiteSpace: 'nowrap',
+                  opacity: classes.length === 0 ? 0.5 : 1,
+                }}
+                title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 (4/ទំព័រ A4) មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ"
+              >
+                <AppIcon name="file-text" size={16} />
+                <span>ព្រីនផ្ទៀងផ្ទាត់ (A6)</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsStudentTaskTrackerOpen(true)}
                 disabled={classes.length === 0}
                 style={{
@@ -1234,6 +1275,32 @@ export default function ClassesPage() {
                   >
                     <AppIcon name="printer" size={15} />
                     <span>ព្រីនរូបថត A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoVerifyInitialStudentId(null);
+                      setIsInfoVerifyPrintOpen(true);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      padding: '0.48rem 0.85rem',
+                      background: 'rgba(139, 92, 246, 0.14)',
+                      color: '#7c3aed',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(139, 92, 246, 0.38)',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                    }}
+                    title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 លើក្រដាស A4 (មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ)"
+                  >
+                    <AppIcon name="file-text" size={15} />
+                    <span>ព្រីនផ្ទៀងផ្ទាត់ A6</span>
                   </button>
                   <button
                     type="button"
@@ -1953,7 +2020,7 @@ export default function ClassesPage() {
                               <div style={{ gridColumn: '1 / -1', background: 'rgba(59, 130, 246, 0.04)', borderRadius: '16px', padding: '1.25rem', border: '1px solid rgba(59, 130, 246, 0.1)' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.9rem' }}>
                                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>អាសយដ្ឋាន៖</span> <span style={{ lineHeight: 1.5 }}>{renderProfileVal(activeProfileStudent.address)}</span></div>
-                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>បណ្តាញសង្គម៖</span> 
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>បណ្តាញសង្គម (Facebook, Telegram, TikTok)៖</span> 
                                     {!isBlankStudentValue(activeProfileStudent.contact) ? (String(activeProfileStudent.contact).startsWith('http') ? <a href={activeProfileStudent.contact} target="_blank" style={{ color: '#3b82f6', fontWeight: 600, textDecoration: 'underline' }}>ចុចទីនេះ</a> : <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.contact}</strong>) : <strong style={{ color: MISSING_INFO_COLOR, fontWeight: 700 }}>{MISSING_INFO_TEXT}</strong>}
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>ទីតាំងផ្ទះ៖</span> 
@@ -1963,12 +2030,43 @@ export default function ClassesPage() {
                               </div>
                             </div>
                             
-                            {(role === 'admin' || viewingClass?.allowTeacherEditStudent) && (
-                            <button onClick={() => { setHoveredStudent(null); setEditStudentData(activeProfileStudent); setIsEditStudentModalOpen(true); }} className="btn btn-primary" style={{ width: '100%', padding: '0.85rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.75rem', borderRadius: '14px', border: 'none', fontSize: '1.05rem', fontWeight: 700, marginTop: '0.5rem', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)' }}>
-                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                              កែប្រែព័ត៌មានសិស្ស
-                            </button>
-                            )}
+                            <div style={{ display: 'flex', gap: '0.65rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const sid = activeProfileStudent.id;
+                                  setHoveredStudent(null);
+                                  setInfoVerifyInitialStudentId(sid);
+                                  setIsInfoVerifyPrintOpen(true);
+                                }}
+                                style={{
+                                  flex: '1 1 180px',
+                                  padding: '0.8rem 1rem',
+                                  display: 'flex',
+                                  justifyContent: 'center',
+                                  alignItems: 'center',
+                                  gap: '0.55rem',
+                                  borderRadius: '14px',
+                                  borderWidth: '1px',
+                                  borderStyle: 'solid',
+                                  borderColor: 'rgba(139, 92, 246, 0.38)',
+                                  background: 'rgba(139, 92, 246, 0.12)',
+                                  color: '#7c3aed',
+                                  fontSize: '0.96rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <AppIcon name="printer" size={17} />
+                                <span>ព្រីនផ្ទៀងផ្ទាត់ (A6)</span>
+                              </button>
+                              {(role === 'admin' || viewingClass?.allowTeacherEditStudent) && (
+                              <button onClick={() => { setHoveredStudent(null); setEditStudentData(activeProfileStudent); setIsEditStudentModalOpen(true); }} className="btn btn-primary" style={{ flex: '1 1 180px', padding: '0.8rem 1rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.6rem', borderRadius: '14px', border: 'none', fontSize: '0.98rem', fontWeight: 700, boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)', cursor: 'pointer' }}>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                កែប្រែព័ត៌មានសិស្ស
+                              </button>
+                              )}
+                            </div>
                           </div>
                         </div>,
                         document.body
@@ -2783,8 +2881,8 @@ export default function ClassesPage() {
                       />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', gridColumn: 'span 2' }}>
-                      <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>អ្នកទំនាក់ទំនង (Social Media Link)</label>
-                      <input type="text" placeholder="https://t.me/username ឬ Link ផ្សេងៗ" value={editStudentData.contact || ''} onChange={e => setEditStudentData({...editStudentData, contact: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--main-bg)', color: 'var(--text-primary)' }} />
+                      <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>បណ្តាញសង្គម (Facebook, Telegram, TikTok)</label>
+                      <input type="text" placeholder="Facebook, Telegram, TikTok ឬ Link ផ្សេងៗ" value={editStudentData.contact || ''} onChange={e => setEditStudentData({...editStudentData, contact: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--main-bg)', color: 'var(--text-primary)' }} />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: '1 1 200px' }}>
                       <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>ឈ្មោះឪពុក (Father Name)</label>
@@ -2819,6 +2917,18 @@ export default function ClassesPage() {
         classes={classes}
         allStudents={allStudents}
         initialClassId={viewingClass?.id || null}
+      />
+
+      <StudentInfoVerifyPrintModal
+        isOpen={isInfoVerifyPrintOpen}
+        onClose={() => {
+          setIsInfoVerifyPrintOpen(false);
+          setInfoVerifyInitialStudentId(null);
+        }}
+        classes={classes}
+        allStudents={allStudents}
+        initialClassId={viewingClass?.id || null}
+        initialStudentId={infoVerifyInitialStudentId}
       />
 
       <StudentTaskTrackerModal

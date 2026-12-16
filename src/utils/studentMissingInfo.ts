@@ -27,7 +27,7 @@ export const STUDENT_REQUIRED_INFO_FIELDS: readonly StudentMissingFieldDef[] = [
   { key: 'phoneNum', label: 'លេខទូរស័ព្ទ' },
   { key: 'transport', label: 'មធ្យោបាយ' },
   { key: 'address', label: 'អាសយដ្ឋាន' },
-  { key: 'contact', label: 'បណ្តាញសង្គម' },
+  { key: 'contact', label: 'បណ្តាញសង្គម (Facebook, Telegram, TikTok)' },
 ];
 
 export function isBlankStudentValue(raw: unknown): boolean {

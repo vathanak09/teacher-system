@@ -725,14 +725,14 @@ export default function StudentQuickEditModal({
 
               <div>
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 500 }}>
-                  អ្នកទំនាក់ទំនង (Social Media Link)
+                  បណ្តាញសង្គម (Facebook, Telegram, TikTok)
                 </label>
                 <input
                   type="text"
                   className="input-field"
                   value={studentContactField}
                   onChange={(e) => setStudentContactField(e.target.value)}
-                  placeholder="https://t.me/username ឬ Link ផ្សេងៗ"
+                  placeholder="Facebook, Telegram, TikTok ឬ Link ផ្សេងៗ"
                 />
               </div>
 
