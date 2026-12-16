@@ -4,6 +4,13 @@ import { createPortal } from 'react-dom';
 import { classService, studentService, scoreService, scoreCoefficientService, settingsService, teacherService } from '@/services/db';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import { useBackClose } from '@/utils/useBackClose';
 import SearchClearButton from '@/components/SearchClearButton';
 import { usePortalMenuPosition } from '@/utils/usePortalMenuPosition';
@@ -248,7 +255,7 @@ export default function ScoresPage() {
   const pendingDeepClassIdRef = useRef<string | null>(null);
   const [scoreSortRules, setScoreSortRules] = usePersistedSortRules(
     'bsis_sort_rules_scores_v1',
-    ['studentIdCode', 'fullName', 'gender', 'effectiveLevel', 'totalScore', 'average', 'rank'],
+    ['studentIdCode', 'fullName', 'gender', 'effectiveLevel', 'totalScore', 'average', 'grade', 'rank'],
     [{ field: 'fullName', order: 'asc' }],
     () => {
       if (typeof window === 'undefined') return null;
@@ -266,6 +273,8 @@ export default function ScoresPage() {
     }
   );
   
+  const [scoreColFilters, setScoreColFilters] = useState<ColumnFiltersMap>({});
+
   const [monthlyMonthDraft, setMonthlyMonthDraft] = useState(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -4663,9 +4672,22 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       </div>
 
       {(() => {
-        const sortGroupRows = (groupRows: any[]) =>
-          sortListByRules(
-            groupRows,
+        const scoreColExtractors: Record<string, (row: any) => unknown> = {
+          studentIdCode: (row) => row.displayStudentCode ?? row.studentIdCode ?? '',
+          fullName: (row) => row.displayFullName ?? row.fullName ?? '',
+          gender: (row) => row.displayGender ?? row.gender ?? '',
+          effectiveLevel: (row) => row.effectiveLevel ?? '',
+          grade: (row) => row.dynGrade ?? row.grade ?? '',
+          rank: (row) => {
+            const r = row.dynRank ?? row.rank;
+            return r !== '' && r !== undefined && r !== null ? String(r) : '';
+          },
+        };
+
+        const sortGroupRows = (groupRows: any[]) => {
+          const colFiltered = applyColumnFilters(groupRows, scoreColFilters, scoreColExtractors);
+          return sortListByRules(
+            colFiltered,
             scoreSortRules,
             (row: any, key: string) => {
               if (key === 'totalScore') {
@@ -4682,6 +4704,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 const n = Number(v);
                 return v !== '' && v !== undefined && !isNaN(n) ? n : '';
               }
+              if (key === 'grade') return row.dynGrade ?? row.grade ?? '';
               if (key === 'fullName') return row.displayFullName ?? row.fullName ?? '';
               if (key === 'gender') return row.displayGender ?? row.gender ?? '';
               if (key === 'studentIdCode') return row.displayStudentCode ?? row.studentIdCode ?? '';
@@ -4695,6 +4718,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
               return (a.displayFullName || '').localeCompare(b.displayFullName || '', 'km');
             }
           );
+        };
 
         const renderScoreTable = (group: {
           levelKey: string;
@@ -4881,14 +4905,31 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                 </div>
               )}
 
-              <div
-                className="scores-table-scroll-wrap"
-                style={{
-                  overflowX: 'auto',
-                  position: 'relative',
-                  paddingBottom: '12px',
-                }}
-              >
+                <div style={{ padding: '0 0.75rem' }}>
+                  <ActiveColumnFiltersBar
+                    filters={scoreColFilters}
+                    labels={{
+                      studentIdCode: 'អត្តលេខ',
+                      fullName: 'ឈ្មោះសិស្ស',
+                      gender: 'ភេទ',
+                      effectiveLevel: 'វគ្គ',
+                      grade: 'និទ្ទេស',
+                      rank: 'ចំណាត់ថ្នាក់',
+                    }}
+                    onRemoveKey={(key) =>
+                      setScoreColFilters((prev) => setColumnFilterValues(prev, key, []))
+                    }
+                    onClearAll={() => setScoreColFilters({})}
+                  />
+                </div>
+                <div
+                  className="scores-table-scroll-wrap"
+                  style={{
+                    overflowX: 'auto',
+                    position: 'relative',
+                    paddingBottom: '12px',
+                  }}
+                >
                 <table
                   className={`scores-entry-table${isDraggingCells ? ' is-dragging-cells' : ''}${touchSelectMode ? ' is-touch-select-mode' : ''}`}
                   onClickCapture={(e) => {
@@ -4902,10 +4943,52 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                   <thead>
                     <tr style={{ background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
                       <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>ល.រ</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>អត្តលេខ</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', left: 0, zIndex: 25, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: '2px 0 5px rgba(0,0,0,0.08)' }}>ឈ្មោះសិស្ស</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>ភេទ</th>
-                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', minWidth: '72px', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>វគ្គ</th>
+                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
+                        <ColumnHeaderControl
+                          label="អត្តលេខ"
+                          sortField="studentIdCode"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          filterOptions={extractCascadingColumnOptions(group.rows, scoreColFilters, 'studentIdCode', scoreColExtractors)}
+                          selectedValues={scoreColFilters.studentIdCode || []}
+                          onFilterChange={(vals) => setScoreColFilters((prev) => setColumnFilterValues(prev, 'studentIdCode', vals))}
+                        />
+                      </th>
+                      <th style={{ padding: '0.5rem', textAlign: 'left', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', position: 'sticky', left: 0, zIndex: 25, background: 'var(--modal-bg, var(--main-bg, #ffffff))', boxShadow: '2px 0 5px rgba(0,0,0,0.08)' }}>
+                        <ColumnHeaderControl
+                          label="ឈ្មោះសិស្ស"
+                          sortField="fullName"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          filterOptions={extractCascadingColumnOptions(group.rows, scoreColFilters, 'fullName', scoreColExtractors)}
+                          selectedValues={scoreColFilters.fullName || []}
+                          onFilterChange={(vals) => setScoreColFilters((prev) => setColumnFilterValues(prev, 'fullName', vals))}
+                        />
+                      </th>
+                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
+                        <ColumnHeaderControl
+                          label="ភេទ"
+                          align="center"
+                          sortField="gender"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          filterOptions={extractCascadingColumnOptions(group.rows, scoreColFilters, 'gender', scoreColExtractors)}
+                          selectedValues={scoreColFilters.gender || []}
+                          onFilterChange={(vals) => setScoreColFilters((prev) => setColumnFilterValues(prev, 'gender', vals))}
+                        />
+                      </th>
+                      <th style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', minWidth: '72px', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
+                        <ColumnHeaderControl
+                          label="វគ្គ"
+                          align="center"
+                          sortField="effectiveLevel"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          filterOptions={extractCascadingColumnOptions(group.rows, scoreColFilters, 'effectiveLevel', scoreColExtractors)}
+                          selectedValues={scoreColFilters.effectiveLevel || []}
+                          onFilterChange={(vals) => setScoreColFilters((prev) => setColumnFilterValues(prev, 'effectiveLevel', vals))}
+                        />
+                      </th>
 
                       {/* 3 Monthly Trait Evaluation Columns (Vertical upward Khmer-only header, same width as numeric score columns) */}
                       {TRAIT_EVALUATION_COLUMNS.map((trait) => (
@@ -5014,16 +5097,53 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                       })}
 
                       <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '50px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
-                        <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto', fontWeight: 'bold' }}>ពិន្ទុសរុប</div>
+                        <ColumnHeaderControl
+                          label={<span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontWeight: 'bold' }}>ពិន្ទុសរុប</span>}
+                          align="center"
+                          sortField="totalScore"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          sortType="number"
+                          preferAlignRight
+                        />
                       </th>
                       <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '50px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
-                        <div style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", margin: "0 auto" }}>មធ្យមភាគ</div>
+                        <ColumnHeaderControl
+                          label={<span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>មធ្យមភាគ</span>}
+                          align="center"
+                          sortField="average"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          sortType="number"
+                          preferAlignRight
+                        />
                       </th>
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '45px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
-                        <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto' }}>និទ្ទេស</div>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '48px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
+                        <ColumnHeaderControl
+                          label={<span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>និទ្ទេស</span>}
+                          align="center"
+                          sortField="grade"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          filterOptions={extractCascadingColumnOptions(group.rows, scoreColFilters, 'grade', scoreColExtractors)}
+                          selectedValues={scoreColFilters.grade || []}
+                          onFilterChange={(vals) => setScoreColFilters((prev) => setColumnFilterValues(prev, 'grade', vals))}
+                          preferAlignRight
+                        />
                       </th>
-                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '45px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
-                        <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto' }}>ចំណាត់ថ្នាក់</div>
+                      <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '48px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
+                        <ColumnHeaderControl
+                          label={<span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>ចំណាត់ថ្នាក់</span>}
+                          align="center"
+                          sortField="rank"
+                          sortRules={scoreSortRules}
+                          onSortRulesChange={setScoreSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(group.rows, scoreColFilters, 'rank', scoreColExtractors)}
+                          selectedValues={scoreColFilters.rank || []}
+                          onFilterChange={(vals) => setScoreColFilters((prev) => setColumnFilterValues(prev, 'rank', vals))}
+                          preferAlignRight
+                        />
                       </th>
                       <th style={{ padding: '0.2rem', textAlign: 'center', color: 'var(--text-secondary)', verticalAlign: 'bottom', height: '100px', minWidth: '80px', border: '1px solid var(--border-color)', background: 'var(--modal-bg, var(--main-bg, #ffffff))' }}>
                         <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto' }}>មូលវិចារណ៍</div>

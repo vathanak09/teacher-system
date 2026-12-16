@@ -16,6 +16,13 @@ import {
 import ImageUploadBox from '@/components/ImageUploadBox';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import {
   usePersistedSortRules,
   sortListByRules,
@@ -410,6 +417,7 @@ export default function StudentsPage() {
   const [studentLevelFilter, setStudentLevelFilter] = useState<string[]>([]);
   const [studentShiftFilter, setStudentShiftFilter] = useState<string[]>([]);
   const [studentStatusFilter, setStudentStatusFilter] = useState<string[]>(['កំពុងសិក្សា']);
+  const [studentColFilters, setStudentColFilters] = useState<ColumnFiltersMap>({});
   const [studentSortRules, setStudentSortRules] = usePersistedSortRules(
     'bsis_sort_rules_students_v1',
     [
@@ -425,6 +433,13 @@ export default function StudentsPage() {
       'className',
       'teacherName',
       'dob',
+      'address',
+      'location',
+      'transport',
+      'contact',
+      'father',
+      'mother',
+      'phoneNum',
       'updatedAt',
     ],
     [{ field: 'studentId', order: 'asc' }]
@@ -1154,7 +1169,7 @@ export default function StudentsPage() {
   };
 
   // Filter & Sort Logic
-  const filteredStudentsOnly = augmentedStudents
+  const filteredStudentsBase = augmentedStudents
     .filter(s => {
       const matchesSearch = 
         s.fullName.toLowerCase().includes(studentSearch.toLowerCase()) || 
@@ -1167,6 +1182,34 @@ export default function StudentsPage() {
       const matchesStatus = studentStatusFilter.length === 0 || studentStatusFilter.includes(s.status);
       return matchesSearch && matchesClass && matchesLevel && matchesShift && matchesStatus;
     });
+
+  const studentColExtractors: Record<string, (s: any) => unknown> = {};
+  for (const col of AVAILABLE_COLUMNS) {
+    if (col.id === 'photo') continue;
+    studentColExtractors[col.id] = (s: any) => {
+      if (col.id === 'enrollDate' || col.id === 'dob') {
+        return s[col.id] ? formatDateToDMY(s[col.id]) : '';
+      }
+      if (col.id === 'className') {
+        const list = String(s.className || '')
+          .split(',')
+          .map((c: string) => c.trim())
+          .filter(Boolean);
+        return list.length > 0 ? list : '';
+      }
+      return s[col.id] ?? '';
+    };
+  }
+  const studentColLabels: Record<string, string> = {};
+  for (const col of AVAILABLE_COLUMNS) {
+    studentColLabels[col.id] = col.label;
+  }
+
+  const filteredStudentsOnly = applyColumnFilters(
+    filteredStudentsBase,
+    studentColFilters,
+    studentColExtractors
+  );
 
   const filteredAndSortedStudents = sortListByRules(
     filteredStudentsOnly,
@@ -1560,6 +1603,13 @@ export default function StudentsPage() {
         </div>
       )}
 
+      <ActiveColumnFiltersBar
+        filters={studentColFilters}
+        labels={studentColLabels}
+        onRemoveKey={(key) => setStudentColFilters((prev) => setColumnFilterValues(prev, key, []))}
+        onClearAll={() => setStudentColFilters({})}
+      />
+
       {/* Table Container (Horizontal Scrollable) */}
       <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)' }}>
         <div className="table-responsive" style={{ overflowX: 'auto' }}>
@@ -1582,6 +1632,12 @@ export default function StudentsPage() {
                   const isSticky = isPhotoCol || isFullNameCol;
                   const isLastSticky = isFullNameCol || (isPhotoCol && !visibleColumns.includes('fullName'));
                   const stickyLeft = isPhotoCol ? '0px' : (visibleColumns.includes('photo') ? 'var(--student-photo-col-w)' : '0px');
+                  const sortType: 'text' | 'number' | 'date' =
+                    col.id === 'fee'
+                      ? 'number'
+                      : col.id === 'enrollDate' || col.id === 'dob' || col.id === 'updatedAt'
+                        ? 'date'
+                        : 'text';
                   return (
                     <th
                       key={col.id}
@@ -1599,7 +1655,27 @@ export default function StudentsPage() {
                         } : {})
                       }}
                     >
-                      {col.label}
+                      {isPhotoCol ? (
+                        col.label
+                      ) : (
+                        <ColumnHeaderControl
+                          label={col.label}
+                          sortField={col.id}
+                          sortRules={studentSortRules}
+                          onSortRulesChange={setStudentSortRules}
+                          sortType={sortType}
+                          filterOptions={extractCascadingColumnOptions(
+                            filteredStudentsBase,
+                            studentColFilters,
+                            col.id,
+                            studentColExtractors
+                          )}
+                          selectedValues={studentColFilters[col.id] || []}
+                          onFilterChange={(vals) =>
+                            setStudentColFilters((prev) => setColumnFilterValues(prev, col.id, vals))
+                          }
+                        />
+                      )}
                     </th>
                   );
                 })}

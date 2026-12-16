@@ -11,6 +11,15 @@ import SchoolInfoSettingsPanel, {
 } from '@/components/settings/SchoolInfoSettingsPanel';
 import AppTypographySettingsPanel from '@/components/settings/AppTypographySettingsPanel';
 import CloudflareR2SettingsPanel from '@/components/settings/CloudflareR2SettingsPanel';
+import type { SortRule } from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  sortRowsByRules,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import {
   AppTypographyConfig,
   DEFAULT_APP_TYPOGRAPHY,
@@ -151,6 +160,8 @@ export default function SettingsPage() {
   const [users, setUsers] = useState<any[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<string>('all');
+  const [userSortRules, setUserSortRules] = useState<SortRule[]>([]);
+  const [userColFilters, setUserColFilters] = useState<ColumnFiltersMap>({});
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [userEditId, setUserEditId] = useState<string | null>(null);
@@ -582,13 +593,24 @@ export default function SettingsPage() {
   });
 
   // Derived data for Users
-  const filteredUsers = users.filter(u => {
+  const userColExtractors: Record<string, (u: any) => unknown> = {
+    name: (u) => u.name || '',
+    username: (u) => u.username || '',
+    role: (u) =>
+      u.role === 'admin' ? 'អ្នកគ្រប់គ្រង (Admin)' : u.role === 'teacher' ? 'គ្រូបង្រៀន (Teacher)' : 'សិស្ស (Student)',
+  };
+  const baseFilteredUsers = users.filter(u => {
     const q = userSearch.toLowerCase();
     const matchesSearch =
       (u.name || '').toLowerCase().includes(q) || (u.username || '').toLowerCase().includes(q);
     const matchesRole = userRoleFilter === 'all' || u.role === userRoleFilter;
     return matchesSearch && matchesRole;
   });
+  const filteredUsers = sortRowsByRules(
+    applyColumnFilters(baseFilteredUsers, userColFilters, userColExtractors),
+    userSortRules,
+    (u, field) => (field === 'role' ? userColExtractors.role(u) : u[field] || '')
+  );
 
   // Derived data for Student Options
   const currentCategoryMeta = OPTION_CATEGORIES.find(c => c.key === activeOptionCategory)!;
@@ -1027,15 +1049,58 @@ export default function SettingsPage() {
             </button>
           </div>
 
+          <ActiveColumnFiltersBar
+            filters={userColFilters}
+            labels={{
+              name: 'ឈ្មោះ',
+              username: 'ឈ្មោះគណនី',
+              role: 'តួនាទី',
+            }}
+            onRemoveKey={(key) =>
+              setUserColFilters((prev) => setColumnFilterValues(prev, key, []))
+            }
+            onClearAll={() => setUserColFilters({})}
+          />
+
           <div className="glass-panel" style={{ overflow: 'hidden', overflowX: 'auto' }}>
             <div className="table-responsive">
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.02)' }}>
-                    <th style={{ padding: '1rem 1.25rem' }}>ឈ្មោះ</th>
-                    <th style={{ padding: '1rem 1.25rem' }}>ឈ្មោះគណនី</th>
+                    <th style={{ padding: '1rem 1.25rem' }}>
+                      <ColumnHeaderControl
+                        label="ឈ្មោះ"
+                        sortField="name"
+                        sortRules={userSortRules}
+                        onSortRulesChange={setUserSortRules}
+                        filterOptions={extractCascadingColumnOptions(baseFilteredUsers, userColFilters, 'name', userColExtractors)}
+                        selectedValues={userColFilters.name || []}
+                        onFilterChange={(vals) => setUserColFilters((prev) => setColumnFilterValues(prev, 'name', vals))}
+                      />
+                    </th>
+                    <th style={{ padding: '1rem 1.25rem' }}>
+                      <ColumnHeaderControl
+                        label="ឈ្មោះគណនី"
+                        sortField="username"
+                        sortRules={userSortRules}
+                        onSortRulesChange={setUserSortRules}
+                        filterOptions={extractCascadingColumnOptions(baseFilteredUsers, userColFilters, 'username', userColExtractors)}
+                        selectedValues={userColFilters.username || []}
+                        onFilterChange={(vals) => setUserColFilters((prev) => setColumnFilterValues(prev, 'username', vals))}
+                      />
+                    </th>
                     <th style={{ padding: '1rem 1.25rem' }}>លេខសម្ងាត់</th>
-                    <th style={{ padding: '1rem 1.25rem' }}>តួនាទី</th>
+                    <th style={{ padding: '1rem 1.25rem' }}>
+                      <ColumnHeaderControl
+                        label="តួនាទី"
+                        sortField="role"
+                        sortRules={userSortRules}
+                        onSortRulesChange={setUserSortRules}
+                        filterOptions={extractCascadingColumnOptions(baseFilteredUsers, userColFilters, 'role', userColExtractors)}
+                        selectedValues={userColFilters.role || []}
+                        onFilterChange={(vals) => setUserColFilters((prev) => setColumnFilterValues(prev, 'role', vals))}
+                      />
+                    </th>
                     <th style={{ padding: '1rem 1.25rem', textAlign: 'right' }}>សកម្មភាព</th>
                   </tr>
                 </thead>

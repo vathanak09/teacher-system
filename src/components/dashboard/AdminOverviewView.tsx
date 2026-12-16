@@ -20,6 +20,15 @@ import { formatRiels, parseLocalDate } from '@/utils/paymentBilling';
 import { AppIcon } from '@/components/AppIcons';
 import KhmerMonthPicker from '@/components/KhmerMonthPicker';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
+import type { SortRule } from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  sortRowsByRules,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
 import TopicPrintQueuePanel from '@/components/teacher-tracking/TopicPrintQueuePanel';
 import { filterTopicPrintRequests, TopicPrintRequest } from '@/components/teacher-tracking/topicPrintModel';
@@ -536,9 +545,69 @@ export default function AdminOverviewView({
       ? `បង្ហាញគ្រូ៖ ទាំងអស់ (${eligibleTeacherReports.length})`
       : `បង្ហាញគ្រូ៖ ${selectedVisibleTeacherIds.length}/${eligibleTeacherReports.length} នាក់`;
 
-  const filteredTeacherReports = useMemo(() => {
+  const [teacherReportSortRules, setTeacherReportSortRules] = useState<SortRule[]>([]);
+  const [teacherReportColFilters, setTeacherReportColFilters] = useState<ColumnFiltersMap>({});
+
+  const teacherReportColExtractors = useMemo(
+    (): Record<string, (tr: TeacherReportRow) => unknown> => ({
+      teacher: (tr) => tr.teacher.fullName || '',
+      classes: (tr) => `${tr.classCount} ថ្នាក់`,
+      attendance: (tr) =>
+        tr.classCount === 0
+          ? 'គ្មានថ្នាក់'
+          : tr.attendanceClassesTaken >= tr.classCount
+            ? 'ស្រង់រួច'
+            : tr.attendanceClassesTaken > 0
+              ? 'ស្រង់ខ្លះ'
+              : 'មិនទាន់ស្រង់',
+      scores: (tr) =>
+        tr.classCount === 0
+          ? 'គ្មានថ្នាក់'
+          : tr.scoreClassesComplete >= tr.classCount
+            ? 'រួចរាល់'
+            : tr.scoreClassesComplete > 0 || tr.scoreClassesPartial > 0
+              ? 'បានខ្លះ'
+              : 'មិនទាន់បញ្ចូល',
+      bookPct: (tr) => `${Math.round(tr.avgBookProgressPct || 0)}%`,
+      trackingPct: (tr) => `${Math.round(tr.trackingSummary?.completionPct ?? 0)}%`,
+    }),
+    []
+  );
+
+  const baseTeacherReports = useMemo(() => {
     return eligibleTeacherReports.filter((tr) => !hiddenTeacherSet.has(tr.teacher.id));
   }, [eligibleTeacherReports, hiddenTeacherSet]);
+
+  const filteredTeacherReports = useMemo(() => {
+    const colFiltered = applyColumnFilters(
+      baseTeacherReports,
+      teacherReportColFilters,
+      teacherReportColExtractors
+    );
+    return sortRowsByRules(colFiltered, teacherReportSortRules, (tr, field) => {
+      switch (field) {
+        case 'teacher':
+          return tr.teacher.fullName || '';
+        case 'classes':
+          return tr.activeStudentsCount || 0;
+        case 'attendance':
+          return tr.classCount > 0 ? tr.attendanceClassesTaken / tr.classCount : -1;
+        case 'scores':
+          return tr.classCount > 0 ? tr.scoreClassesComplete / tr.classCount : -1;
+        case 'bookPct':
+          return tr.avgBookProgressPct || 0;
+        case 'trackingPct':
+          return tr.trackingSummary?.completionPct ?? 0;
+        default:
+          return tr.teacher.fullName || '';
+      }
+    });
+  }, [
+    baseTeacherReports,
+    teacherReportColFilters,
+    teacherReportColExtractors,
+    teacherReportSortRules,
+  ]);
 
   // 5. Payment Status Donut Data
   const paymentDonutData = useMemo(
@@ -1029,54 +1098,137 @@ export default function AdminOverviewView({
       >
 
         {teacherViewMode === 'table' ? (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: '840px' }}>
-              <thead>
-                <tr
-                  style={{
-                    background: 'var(--main-bg)',
-                    borderBottom: '2px solid var(--border-color)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <th style={{ padding: '0.68rem 0.75rem', textAlign: 'left' }}>គ្រូបង្រៀន</th>
-                  <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>ថ្នាក់ & សិស្ស</th>
-                  <th style={{ padding: '0.58rem 0.55rem', textAlign: 'center' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.28rem' }}>
-                      <span>{isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : 'វត្តមាន'}</span>
-                      <CompactPeriodStepper
-                        label={attendanceDateShortKh}
-                        dateInputValue={activeAttendanceDate}
-                        onDateInputChange={(ymd) => onAttendanceDateChange?.(ymd)}
-                        onPrev={() =>
-                          onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, -1))
-                        }
-                        onNext={() =>
-                          onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, 1))
-                        }
-                        prevTitle="ថ្ងៃមុន"
-                        nextTitle="ថ្ងៃបន្ទាប់"
-                        resetLabel={!isAttendanceToday ? 'ថ្ងៃនេះ' : undefined}
-                        onReset={() => onAttendanceDateChange?.(todayYmd)}
+          <div>
+            <ActiveColumnFiltersBar
+              filters={teacherReportColFilters}
+              labels={{
+                teacher: 'គ្រូបង្រៀន',
+                classes: 'ថ្នាក់ & សិស្ស',
+                attendance: 'វត្តមាន',
+                scores: 'ការបញ្ចូលពិន្ទុ',
+                bookPct: 'សៀវភៅមធ្យម',
+                trackingPct: 'ការងារគ្រូខែនេះ',
+              }}
+              onRemoveKey={(key) =>
+                setTeacherReportColFilters((prev) => setColumnFilterValues(prev, key, []))
+              }
+              onClearAll={() => setTeacherReportColFilters({})}
+            />
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: '840px' }}>
+                <thead>
+                  <tr
+                    style={{
+                      background: 'var(--main-bg)',
+                      borderBottom: '2px solid var(--border-color)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <th style={{ padding: '0.68rem 0.75rem', textAlign: 'left' }}>
+                      <ColumnHeaderControl
+                        label="គ្រូបង្រៀន"
+                        sortField="teacher"
+                        sortRules={teacherReportSortRules}
+                        onSortRulesChange={setTeacherReportSortRules}
+                        filterOptions={extractCascadingColumnOptions(baseTeacherReports, teacherReportColFilters, 'teacher', teacherReportColExtractors)}
+                        selectedValues={teacherReportColFilters.teacher || []}
+                        onFilterChange={(vals) => setTeacherReportColFilters((prev) => setColumnFilterValues(prev, 'teacher', vals))}
                       />
-                    </div>
-                  </th>
-                  <th style={{ padding: '0.58rem 0.55rem', textAlign: 'center' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.28rem' }}>
-                      <span>ការបញ្ចូលពិន្ទុ</span>
-                      <CompactPeriodStepper
-                        label={scoreMonthKh}
-                        onPrev={() => onScoreMonthChange(shiftYearMonth(scoreMonth, -1))}
-                        onNext={() => onScoreMonthChange(shiftYearMonth(scoreMonth, 1))}
-                        prevTitle="ខែមុន"
-                        nextTitle="ខែបន្ទាប់"
+                    </th>
+                    <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
+                      <ColumnHeaderControl
+                        label="ថ្នាក់ & សិស្ស"
+                        align="center"
+                        sortField="classes"
+                        sortRules={teacherReportSortRules}
+                        onSortRulesChange={setTeacherReportSortRules}
+                        sortType="number"
+                        filterOptions={extractCascadingColumnOptions(baseTeacherReports, teacherReportColFilters, 'classes', teacherReportColExtractors)}
+                        selectedValues={teacherReportColFilters.classes || []}
+                        onFilterChange={(vals) => setTeacherReportColFilters((prev) => setColumnFilterValues(prev, 'classes', vals))}
                       />
-                    </div>
-                  </th>
-                  <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>សៀវភៅមធ្យម</th>
-                  <th style={{ padding: '0.68rem 0.75rem', textAlign: 'center' }}>ការងារគ្រូខែនេះ</th>
-                </tr>
-              </thead>
+                    </th>
+                    <th style={{ padding: '0.58rem 0.55rem', textAlign: 'center' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.28rem' }}>
+                        <ColumnHeaderControl
+                          label={isAttendanceToday ? 'វត្តមានថ្ងៃនេះ' : 'វត្តមាន'}
+                          align="center"
+                          sortField="attendance"
+                          sortRules={teacherReportSortRules}
+                          onSortRulesChange={setTeacherReportSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseTeacherReports, teacherReportColFilters, 'attendance', teacherReportColExtractors)}
+                          selectedValues={teacherReportColFilters.attendance || []}
+                          onFilterChange={(vals) => setTeacherReportColFilters((prev) => setColumnFilterValues(prev, 'attendance', vals))}
+                        />
+                        <CompactPeriodStepper
+                          label={attendanceDateShortKh}
+                          dateInputValue={activeAttendanceDate}
+                          onDateInputChange={(ymd) => onAttendanceDateChange?.(ymd)}
+                          onPrev={() =>
+                            onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, -1))
+                          }
+                          onNext={() =>
+                            onAttendanceDateChange?.(shiftYmdDays(activeAttendanceDate, 1))
+                          }
+                          prevTitle="ថ្ងៃមុន"
+                          nextTitle="ថ្ងៃបន្ទាប់"
+                          resetLabel={!isAttendanceToday ? 'ថ្ងៃនេះ' : undefined}
+                          onReset={() => onAttendanceDateChange?.(todayYmd)}
+                        />
+                      </div>
+                    </th>
+                    <th style={{ padding: '0.58rem 0.55rem', textAlign: 'center' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.28rem' }}>
+                        <ColumnHeaderControl
+                          label="ការបញ្ចូលពិន្ទុ"
+                          align="center"
+                          sortField="scores"
+                          sortRules={teacherReportSortRules}
+                          onSortRulesChange={setTeacherReportSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseTeacherReports, teacherReportColFilters, 'scores', teacherReportColExtractors)}
+                          selectedValues={teacherReportColFilters.scores || []}
+                          onFilterChange={(vals) => setTeacherReportColFilters((prev) => setColumnFilterValues(prev, 'scores', vals))}
+                        />
+                        <CompactPeriodStepper
+                          label={scoreMonthKh}
+                          onPrev={() => onScoreMonthChange(shiftYearMonth(scoreMonth, -1))}
+                          onNext={() => onScoreMonthChange(shiftYearMonth(scoreMonth, 1))}
+                          prevTitle="ខែមុន"
+                          nextTitle="ខែបន្ទាប់"
+                        />
+                      </div>
+                    </th>
+                    <th style={{ padding: '0.68rem 0.55rem', textAlign: 'center' }}>
+                      <ColumnHeaderControl
+                        label="សៀវភៅមធ្យម"
+                        align="center"
+                        sortField="bookPct"
+                        sortRules={teacherReportSortRules}
+                        onSortRulesChange={setTeacherReportSortRules}
+                        sortType="number"
+                        filterOptions={extractCascadingColumnOptions(baseTeacherReports, teacherReportColFilters, 'bookPct', teacherReportColExtractors)}
+                        selectedValues={teacherReportColFilters.bookPct || []}
+                        onFilterChange={(vals) => setTeacherReportColFilters((prev) => setColumnFilterValues(prev, 'bookPct', vals))}
+                      />
+                    </th>
+                    <th style={{ padding: '0.68rem 0.75rem', textAlign: 'center' }}>
+                      <ColumnHeaderControl
+                        label="ការងារគ្រូខែនេះ"
+                        align="center"
+                        sortField="trackingPct"
+                        sortRules={teacherReportSortRules}
+                        onSortRulesChange={setTeacherReportSortRules}
+                        sortType="number"
+                        filterOptions={extractCascadingColumnOptions(baseTeacherReports, teacherReportColFilters, 'trackingPct', teacherReportColExtractors)}
+                        selectedValues={teacherReportColFilters.trackingPct || []}
+                        onFilterChange={(vals) => setTeacherReportColFilters((prev) => setColumnFilterValues(prev, 'trackingPct', vals))}
+                        preferAlignRight
+                      />
+                    </th>
+                  </tr>
+                </thead>
               <tbody>
                 {filteredTeacherReports.length === 0 ? (
                   <tr>
@@ -1401,6 +1553,7 @@ export default function AdminOverviewView({
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         ) : (
           <div>

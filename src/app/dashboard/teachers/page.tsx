@@ -5,6 +5,13 @@ import CustomDatePicker from '@/components/CustomDatePicker';
 import { useRouter } from 'next/navigation';
 import { settingsService, teacherService } from '@/services/db';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import {
   usePersistedSortRules,
   sortListByRules,
@@ -31,9 +38,10 @@ export default function TeachersPage() {
 
   const [teacherSortRules, setTeacherSortRules] = usePersistedSortRules(
     'bsis_sort_rules_teachers_v1',
-    ['teacherId', 'fullName', 'englishName', 'gender', 'phone', 'joinDate'],
+    ['teacherId', 'fullName', 'englishName', 'gender', 'subject', 'phone', 'status', 'joinDate'],
     [{ field: 'teacherId', order: 'asc' }]
   );
+  const [teacherColFilters, setTeacherColFilters] = useState<ColumnFiltersMap>({});
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [statusFilter, setStatusFilter] = useState<'all' | 'កំពុងបង្រៀន' | 'ឈប់បង្រៀន'>('all');
 
@@ -252,9 +260,22 @@ export default function TeachersPage() {
     }
   };
 
-  const filteredTeachers = useMemo(() => {
+  const teacherColExtractors = useMemo(
+    (): Record<string, (t: any) => unknown> => ({
+      teacherId: (t) => t.teacherId || '',
+      fullName: (t) => t.fullName || '',
+      englishName: (t) => t.englishName || '',
+      gender: (t) => t.gender || '',
+      subject: (t) => t.subject || '',
+      phone: (t) => t.phone || '',
+      status: (t) => t.status || 'កំពុងបង្រៀន',
+    }),
+    []
+  );
+
+  const filteredTeachersBase = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = teachers.filter((t) => {
+    return teachers.filter((t) => {
       if (statusFilter !== 'all' && (t.status || 'កំពុងបង្រៀន') !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -265,17 +286,28 @@ export default function TeachersPage() {
         (t.phone || '').toLowerCase().includes(q)
       );
     });
+  }, [teachers, search, statusFilter]);
+
+  const filteredTeachers = useMemo(() => {
+    const colFiltered = applyColumnFilters(
+      filteredTeachersBase,
+      teacherColFilters,
+      teacherColExtractors
+    );
     return sortListByRules(
-      filtered,
+      colFiltered,
       teacherSortRules,
       (t, field) => {
         if (field === 'joinDate' || field === 'startDate') {
           return parseDateTimestampForSort(t.joinDate || t.startDate);
         }
+        if (field === 'status') {
+          return t.status || 'កំពុងបង្រៀន';
+        }
         return t[field] ?? '';
       }
     );
-  }, [teachers, search, statusFilter, teacherSortRules]);
+  }, [filteredTeachersBase, teacherColFilters, teacherColExtractors, teacherSortRules]);
 
   if (!role) return null;
 
@@ -1118,19 +1150,58 @@ export default function TeachersPage() {
         ) : (
           /* Table View */
           <div className="glass-panel" style={{ overflowX: 'auto', padding: '1rem' }}>
+            <ActiveColumnFiltersBar
+              filters={teacherColFilters}
+              labels={{
+                teacherId: 'អត្តលេខ',
+                fullName: 'ឈ្មោះខ្មែរ',
+                englishName: 'ឡាតាំង',
+                gender: 'ភេទ',
+                subject: 'មុខវិជ្ជា',
+                phone: 'លេខទូរស័ព្ទ',
+                status: 'ស្ថានភាព',
+              }}
+              onRemoveKey={(key) =>
+                setTeacherColFilters((prev) => setColumnFilterValues(prev, key, []))
+              }
+              onClearAll={() => setTeacherColFilters({})}
+            />
             <div className="table-responsive">
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '1000px' }}>
                 <thead>
                   <tr style={{ borderBottom: '2px solid var(--border-color)', textAlign: 'left' }}>
                     <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ល.រ</th>
                     <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>រូបថត</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>អត្តលេខ</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ឈ្មោះខ្មែរ</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ឡាតាំង</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ភេទ</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>មុខវិជ្ជា</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>លេខទូរស័ព្ទ</th>
-                    <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ស្ថានភាព</th>
+                    {(
+                      [
+                        { key: 'teacherId', label: 'អត្តលេខ' },
+                        { key: 'fullName', label: 'ឈ្មោះខ្មែរ' },
+                        { key: 'englishName', label: 'ឡាតាំង' },
+                        { key: 'gender', label: 'ភេទ' },
+                        { key: 'subject', label: 'មុខវិជ្ជា' },
+                        { key: 'phone', label: 'លេខទូរស័ព្ទ' },
+                        { key: 'status', label: 'ស្ថានភាព' },
+                      ] as const
+                    ).map((col) => (
+                      <th key={col.key} style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>
+                        <ColumnHeaderControl
+                          label={col.label}
+                          sortField={col.key}
+                          sortRules={teacherSortRules}
+                          onSortRulesChange={setTeacherSortRules}
+                          filterOptions={extractCascadingColumnOptions(
+                            filteredTeachersBase,
+                            teacherColFilters,
+                            col.key,
+                            teacherColExtractors
+                          )}
+                          selectedValues={teacherColFilters[col.key] || []}
+                          onFilterChange={(vals) =>
+                            setTeacherColFilters((prev) => setColumnFilterValues(prev, col.key, vals))
+                          }
+                        />
+                      </th>
+                    ))}
                     <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500', textAlign: 'center' }}>សកម្មភាព</th>
                   </tr>
                 </thead>

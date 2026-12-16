@@ -15,6 +15,13 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import SearchClearButton from '@/components/SearchClearButton';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import {
   getPrintDocumentCount,
   getPrintPageCount,
@@ -48,6 +55,7 @@ export default function PostsManagementPage() {
   // Sorting State
   const [sortColumn, setSortColumn] = useState<string>('timestamp');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [postColFilters, setPostColFilters] = useState<ColumnFiltersMap>({});
 
   const [availableTags, setAvailableTags] = useState<any[]>([]);
 
@@ -191,28 +199,46 @@ export default function PostsManagementPage() {
     return acc;
   }, {});
 
-  const filteredAndSortedPosts = allPosts
-    .filter(post => {
-      const searchLower = searchQuery.toLowerCase();
-      const matchesSearch = post.title.toLowerCase().includes(searchLower) || (post.postCode && post.postCode.toString().includes(searchLower));
-      const matchesType = filterType === 'all' || post.collectionName === filterType;
-      const matchesTag = filterTag === 'all' || (post.tags && post.tags.includes(Number(filterTag)));
-      return matchesSearch && matchesType && matchesTag;
-    })
-    .sort((a, b) => {
-      let valA = a[sortColumn];
-      let valB = b[sortColumn];
+  const postColExtractors: Record<string, (post: any) => unknown> = {
+    postCode: (post) => (post.postCode ? `#${post.postCode}` : ''),
+    title: (post) => post.title || '',
+    tags: (post) => {
+      const names = (post.tags || [])
+        .map((tagId: number) => availableTags.find((tg: any) => tg.id === tagId)?.name)
+        .filter(Boolean);
+      return names.length > 0 ? names : '';
+    },
+    collectionName: (post) => (post.collectionName === 'lessons' ? 'មេរៀន' : 'វិធីសាស្ត្រ'),
+    author: (post) => post.author || '',
+    date: (post) => post.date || '',
+  };
 
-      if (valA === undefined) valA = '';
-      if (valB === undefined) valB = '';
+  const baseFilteredPosts = allPosts.filter(post => {
+    const searchLower = searchQuery.toLowerCase();
+    const matchesSearch = post.title.toLowerCase().includes(searchLower) || (post.postCode && post.postCode.toString().includes(searchLower));
+    const matchesType = filterType === 'all' || post.collectionName === filterType;
+    const matchesTag = filterTag === 'all' || (post.tags && post.tags.includes(Number(filterTag)));
+    return matchesSearch && matchesType && matchesTag;
+  });
 
-      if (typeof valA === 'string') valA = valA.toLowerCase();
-      if (typeof valB === 'string') valB = valB.toLowerCase();
+  const filteredAndSortedPosts = applyColumnFilters(
+    baseFilteredPosts,
+    postColFilters,
+    postColExtractors
+  ).sort((a, b) => {
+    let valA = a[sortColumn];
+    let valB = b[sortColumn];
 
-      if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
-      if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
-      return 0;
-    });
+    if (valA === undefined) valA = '';
+    if (valB === undefined) valB = '';
+
+    if (typeof valA === 'string') valA = valA.toLowerCase();
+    if (typeof valB === 'string') valB = valB.toLowerCase();
+
+    if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
+    if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
+    return 0;
+  });
 
 
 
@@ -409,26 +435,101 @@ export default function PostsManagementPage() {
         </div>
       </div>
 
+      <ActiveColumnFiltersBar
+        filters={postColFilters}
+        labels={{
+          postCode: 'លេខកូដ',
+          title: 'ចំណងជើង',
+          tags: 'ស្លាក (Tags)',
+          collectionName: 'ប្រភេទ',
+          author: 'អ្នកនិពន្ធ',
+          date: 'កាលបរិច្ឆេទ',
+        }}
+        onRemoveKey={(key) =>
+          setPostColFilters((prev) => setColumnFilterValues(prev, key, []))
+        }
+        onClearAll={() => setPostColFilters({})}
+      />
+
       <div className="glass-panel" style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
           <thead>
             <tr style={{ borderBottom: '2px solid var(--border-color)', background: 'rgba(0,0,0,0.02)' }}>
               <th style={{ ...thStyle, cursor: 'default' }}>សកម្មភាព</th>
-              <th style={thStyle} onClick={() => handleSort('postCode')}>
-                <div style={{display: 'flex', alignItems: 'center'}}>លេខកូដ {renderSortIcon('postCode')}</div>
+              <th style={thStyle}>
+                <ColumnHeaderControl
+                  label="លេខកូដ"
+                  sortOrder={sortColumn === 'postCode' ? sortDirection : null}
+                  onSortOrderChange={(ord) => {
+                    if (!ord) { setSortColumn('timestamp'); setSortDirection('desc'); }
+                    else { setSortColumn('postCode'); setSortDirection(ord); }
+                  }}
+                  filterOptions={extractCascadingColumnOptions(baseFilteredPosts, postColFilters, 'postCode', postColExtractors)}
+                  selectedValues={postColFilters.postCode || []}
+                  onFilterChange={(vals) => setPostColFilters((prev) => setColumnFilterValues(prev, 'postCode', vals))}
+                />
               </th>
-              <th style={thStyle} onClick={() => handleSort('title')}>
-                <div style={{display: 'flex', alignItems: 'center'}}>ចំណងជើង {renderSortIcon('title')}</div>
+              <th style={thStyle}>
+                <ColumnHeaderControl
+                  label="ចំណងជើង"
+                  sortOrder={sortColumn === 'title' ? sortDirection : null}
+                  onSortOrderChange={(ord) => {
+                    if (!ord) { setSortColumn('timestamp'); setSortDirection('desc'); }
+                    else { setSortColumn('title'); setSortDirection(ord); }
+                  }}
+                  filterOptions={extractCascadingColumnOptions(baseFilteredPosts, postColFilters, 'title', postColExtractors)}
+                  selectedValues={postColFilters.title || []}
+                  onFilterChange={(vals) => setPostColFilters((prev) => setColumnFilterValues(prev, 'title', vals))}
+                />
               </th>
-              <th style={{ ...thStyle, cursor: 'default' }}>ស្លាក (Tags)</th>
-              <th style={thStyle} onClick={() => handleSort('collectionName')}>
-                <div style={{display: 'flex', alignItems: 'center'}}>ប្រភេទ {renderSortIcon('collectionName')}</div>
+              <th style={thStyle}>
+                <ColumnHeaderControl
+                  label="ស្លាក (Tags)"
+                  filterOptions={extractCascadingColumnOptions(baseFilteredPosts, postColFilters, 'tags', postColExtractors)}
+                  selectedValues={postColFilters.tags || []}
+                  onFilterChange={(vals) => setPostColFilters((prev) => setColumnFilterValues(prev, 'tags', vals))}
+                />
               </th>
-              <th style={thStyle} onClick={() => handleSort('author')}>
-                <div style={{display: 'flex', alignItems: 'center'}}>អ្នកនិពន្ធ {renderSortIcon('author')}</div>
+              <th style={thStyle}>
+                <ColumnHeaderControl
+                  label="ប្រភេទ"
+                  sortOrder={sortColumn === 'collectionName' ? sortDirection : null}
+                  onSortOrderChange={(ord) => {
+                    if (!ord) { setSortColumn('timestamp'); setSortDirection('desc'); }
+                    else { setSortColumn('collectionName'); setSortDirection(ord); }
+                  }}
+                  filterOptions={extractCascadingColumnOptions(baseFilteredPosts, postColFilters, 'collectionName', postColExtractors)}
+                  selectedValues={postColFilters.collectionName || []}
+                  onFilterChange={(vals) => setPostColFilters((prev) => setColumnFilterValues(prev, 'collectionName', vals))}
+                />
               </th>
-              <th style={thStyle} onClick={() => handleSort('timestamp')}>
-                <div style={{display: 'flex', alignItems: 'center'}}>កាលបរិច្ឆេទ {renderSortIcon('timestamp')}</div>
+              <th style={thStyle}>
+                <ColumnHeaderControl
+                  label="អ្នកនិពន្ធ"
+                  sortOrder={sortColumn === 'author' ? sortDirection : null}
+                  onSortOrderChange={(ord) => {
+                    if (!ord) { setSortColumn('timestamp'); setSortDirection('desc'); }
+                    else { setSortColumn('author'); setSortDirection(ord); }
+                  }}
+                  filterOptions={extractCascadingColumnOptions(baseFilteredPosts, postColFilters, 'author', postColExtractors)}
+                  selectedValues={postColFilters.author || []}
+                  onFilterChange={(vals) => setPostColFilters((prev) => setColumnFilterValues(prev, 'author', vals))}
+                />
+              </th>
+              <th style={thStyle}>
+                <ColumnHeaderControl
+                  label="កាលបរិច្ឆេទ"
+                  sortType="date"
+                  sortOrder={sortColumn === 'timestamp' ? sortDirection : null}
+                  onSortOrderChange={(ord) => {
+                    if (!ord) { setSortColumn('timestamp'); setSortDirection('desc'); }
+                    else { setSortColumn('timestamp'); setSortDirection(ord); }
+                  }}
+                  filterOptions={extractCascadingColumnOptions(baseFilteredPosts, postColFilters, 'date', postColExtractors)}
+                  selectedValues={postColFilters.date || []}
+                  onFilterChange={(vals) => setPostColFilters((prev) => setColumnFilterValues(prev, 'date', vals))}
+                  preferAlignRight
+                />
               </th>
             </tr>
           </thead>

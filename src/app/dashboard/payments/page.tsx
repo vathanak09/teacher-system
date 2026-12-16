@@ -14,6 +14,13 @@ import CustomDatePicker from '@/components/CustomDatePicker';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown, { MultiSortOption, SortRule } from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import { usePersistedSortRules } from '@/utils/multiSort';
 import SearchClearButton from '@/components/SearchClearButton';
 import { useConfirm, useConfirmWithReason } from '@/components/ConfirmDialog';
@@ -186,6 +193,21 @@ export default function PaymentsPage() {
     PAYMENT_SORT_FIELDS,
     []
   );
+  const [tabColFilters, setTabColFilters] = useState<Record<ActiveTab, ColumnFiltersMap>>({
+    due_overdue: {},
+    print_queue: {},
+    printed_archive: {},
+    all_students: {},
+  });
+  const setTabColFilter = (tab: ActiveTab, key: string, values: string[]) => {
+    setTabColFilters((prev) => ({
+      ...prev,
+      [tab]: setColumnFilterValues(prev[tab], key, values),
+    }));
+  };
+  const clearTabColFilters = (tab: ActiveTab) => {
+    setTabColFilters((prev) => ({ ...prev, [tab]: {} }));
+  };
   const activeTabSortRules =
     activeTab === 'due_overdue'
       ? dueOverdueSortRules
@@ -428,7 +450,7 @@ export default function PaymentsPage() {
     return { className: classes, style };
   };
 
-  const renderStudentNameTh = (tab: ActiveTab, label: string, headerBg: string) => (
+  const renderStudentNameTh = (tab: ActiveTab, label: React.ReactNode, headerBg: string) => (
     <th
       className="pay-student-col"
       style={{
@@ -436,7 +458,7 @@ export default function PaymentsPage() {
         paddingRight: '1.05rem',
       }}
     >
-      <span>{label}</span>
+      <div style={{ display: 'flex', alignItems: 'center' }}>{label}</div>
       <span
         role="separator"
         aria-orientation="vertical"
@@ -608,6 +630,10 @@ export default function PaymentsPage() {
         return b.student?.fullName || '';
       case 'studentId':
         return b.student?.studentId || '';
+      case 'gender':
+        return b.student?.gender || '';
+      case 'monthsDue':
+        return b.monthsDue || 0;
       case 'dueDate':
         return parseLocalDate(b.dueDateStr)?.getTime() || 0;
       case 'enrollDay':
@@ -662,46 +688,63 @@ export default function PaymentsPage() {
       }));
   }, [billingList]);
 
-  // Due & Overdue List (គិតតាមថ្ងៃខួបចូលរៀន + ចន្លោះថ្ងៃ + ជ្រើសថ្ងៃជាក់លាក់ + ជិតដល់ថ្ងៃ)
-  const dueOverdueList = useMemo(() => {
-    return billingList
-      .filter((b) => {
-        if (!matchesSearchAndClass(b.student, b.classCode, b.roomAndTeacher)) return false;
-        if (dueSubFilter === 'due_only') return b.statusKey === 'due';
-        if (dueSubFilter === 'overdue_only') return b.statusKey === 'overdue';
-        if (dueSubFilter === 'upcoming_only') {
-          return isUpcomingPaymentRow(b, effectiveUpcomingDays);
-        }
-        if (dueSubFilter === 'include_upcoming') {
-          return (
-            b.statusKey === 'due' ||
-            b.statusKey === 'overdue' ||
-            isUpcomingPaymentRow(b, effectiveUpcomingDays)
-          );
-        }
-        if (dueSubFilter === 'date_range') {
-          if (!b.dueDateStr) return false;
-          if (dueDateFrom && b.dueDateStr < dueDateFrom) return false;
-          if (dueDateTo && b.dueDateStr > dueDateTo) return false;
-          return true;
-        }
-        if (dueSubFilter === 'select_days') {
-          if (!b.dueDateStr) return false;
-          if (selectedDueDates.length === 0) return true;
-          return selectedDueDates.includes(b.dueDateStr);
-        }
-        return b.statusKey === 'due' || b.statusKey === 'overdue';
-      })
-      .sort((a, b) =>
-        compareBillingByRules(a, b, dueOverdueSortRules, (x, y) => {
-          const rankX = STATUS_SORT_RANK[x.statusKey] ?? 9;
-          const rankY = STATUS_SORT_RANK[y.statusKey] ?? 9;
-          if (rankX !== rankY) return rankX - rankY;
-          if (y.overdueDays !== x.overdueDays) return y.overdueDays - x.overdueDays;
-          if (x.daysRemaining !== y.daysRemaining) return x.daysRemaining - y.daysRemaining;
-          return (x.student.studentId || '').localeCompare(y.student.studentId || '');
-        })
-      );
+  // Column filter extractors for Billing rows (Due/Overdue & All Students)
+  const billingColExtractors = useMemo(
+    (): Record<string, (b: StudentBillingInfo) => unknown> => ({
+      studentId: (b) => b.student?.studentId || '',
+      fullName: (b) => b.student?.fullName || '',
+      gender: (b) => b.student?.gender || '',
+      shift: (b) => b.student?.shift || '',
+      level: (b) => b.student?.level || '',
+      levelShift: (b) => [b.student?.level, b.student?.shift].filter(Boolean).join(' / '),
+      monthsDue: (b) => (b.monthsDue > 0 ? `${b.monthsDue} ខែ` : '0 ខែ'),
+      dueDate: (b) => (b.dueDateStr ? formatDMYSlash(b.dueDateStr) : ''),
+      enrollDate: (b) => (b.enrollDateStr ? formatDMYSlash(b.enrollDateStr) : ''),
+      fee: (b) => formatRiels(b.amountDue > 0 ? b.amountDue : b.monthlyFee || 0),
+      overdueDays: (b) => (b.overdueDays > 0 ? `${b.overdueDays} ថ្ងៃ` : '0 ថ្ងៃ'),
+      roomAndTeacher: (b) => b.roomAndTeacher || '',
+      status: (b) =>
+        b.statusKey === 'overdue'
+          ? 'លើសថ្ងៃ'
+          : b.statusKey === 'due'
+            ? 'ដល់ថ្ងៃ'
+            : isUpcomingPaymentRow(b, effectiveUpcomingDays)
+              ? 'ជិតដល់ថ្ងៃ'
+              : b.statusKey === 'paid'
+                ? 'បង់រួច'
+                : 'មិនមានថ្ងៃ',
+    }),
+    [effectiveUpcomingDays]
+  );
+
+  const dueOverdueBaseList = useMemo(() => {
+    return billingList.filter((b) => {
+      if (!matchesSearchAndClass(b.student, b.classCode, b.roomAndTeacher)) return false;
+      if (dueSubFilter === 'due_only') return b.statusKey === 'due';
+      if (dueSubFilter === 'overdue_only') return b.statusKey === 'overdue';
+      if (dueSubFilter === 'upcoming_only') {
+        return isUpcomingPaymentRow(b, effectiveUpcomingDays);
+      }
+      if (dueSubFilter === 'include_upcoming') {
+        return (
+          b.statusKey === 'due' ||
+          b.statusKey === 'overdue' ||
+          isUpcomingPaymentRow(b, effectiveUpcomingDays)
+        );
+      }
+      if (dueSubFilter === 'date_range') {
+        if (!b.dueDateStr) return false;
+        if (dueDateFrom && b.dueDateStr < dueDateFrom) return false;
+        if (dueDateTo && b.dueDateStr > dueDateTo) return false;
+        return true;
+      }
+      if (dueSubFilter === 'select_days') {
+        if (!b.dueDateStr) return false;
+        if (selectedDueDates.length === 0) return true;
+        return selectedDueDates.includes(b.dueDateStr);
+      }
+      return b.statusKey === 'due' || b.statusKey === 'overdue';
+    });
   }, [
     billingList,
     dueSubFilter,
@@ -711,8 +754,26 @@ export default function PaymentsPage() {
     effectiveUpcomingDays,
     searchQuery,
     selectedClasses,
-    dueOverdueSortRules,
   ]);
+
+  // Due & Overdue List (គិតតាមថ្ងៃខួបចូលរៀន + ចន្លោះថ្ងៃ + ជ្រើសថ្ងៃជាក់លាក់ + ជិតដល់ថ្ងៃ + Column Filters)
+  const dueOverdueList = useMemo(() => {
+    const colFiltered = applyColumnFilters(
+      dueOverdueBaseList,
+      tabColFilters.due_overdue,
+      billingColExtractors
+    );
+    return [...colFiltered].sort((a, b) =>
+      compareBillingByRules(a, b, dueOverdueSortRules, (x, y) => {
+        const rankX = STATUS_SORT_RANK[x.statusKey] ?? 9;
+        const rankY = STATUS_SORT_RANK[y.statusKey] ?? 9;
+        if (rankX !== rankY) return rankX - rankY;
+        if (y.overdueDays !== x.overdueDays) return y.overdueDays - x.overdueDays;
+        if (x.daysRemaining !== y.daysRemaining) return x.daysRemaining - y.daysRemaining;
+        return (x.student.studentId || '').localeCompare(y.student.studentId || '');
+      })
+    );
+  }, [dueOverdueBaseList, tabColFilters.due_overdue, billingColExtractors, dueOverdueSortRules]);
 
   // All Due/Overdue rows for Sync (ignores temporary UI sub-filter except class/search if desired — let's sync full active due/overdue cleanly!)
   const dueRowsForSync = useMemo(() => {
@@ -832,8 +893,14 @@ export default function PaymentsPage() {
     field: string
   ): string | number => {
     switch (field) {
+      case 'receiptNo':
+        return item.receiptNo || '';
       case 'printedAt':
         return parseLocalDate(item.printedDateKey)?.getTime() || 0;
+      case 'paymentDate':
+        return parseLocalDate(item.paymentDate)?.getTime() || 0;
+      case 'gender':
+        return item.gender || '';
       case 'classCode':
         return item.classCode || '';
       case 'fullName':
@@ -880,8 +947,24 @@ export default function PaymentsPage() {
     });
   };
 
-  const printQueueEntries = useMemo(() => {
-    const filtered = allEnrichedPaidEntries.filter((item) => {
+  const paidEntryColExtractors = useMemo(
+    (): Record<string, (item: (typeof allEnrichedPaidEntries)[number]) => unknown> => ({
+      receiptNo: (item) => item.receiptNo || '',
+      printedAt: (item) => (item.printedDateKey ? formatDMYSlash(item.printedDateKey) : 'Print រួច'),
+      paymentDate: (item) => (item.paymentDate ? formatDMYSlash(item.paymentDate) : ''),
+      fullName: (item) => item.studentName || '',
+      gender: (item) => item.gender || '',
+      levelShift: (item) => [item.courseName || item.level, item.shift].filter(Boolean).join(' • '),
+      validityPeriod: (item) => item.validityPeriod || '',
+      dueDate: (item) => (item.validUntil ? formatDMYSlash(item.validUntil) : ''),
+      fee: (item) => formatRiels(item.amount || 0),
+      roomAndTeacher: (item) => item.roomAndTeacher || '',
+    }),
+    []
+  );
+
+  const printQueueBaseEntries = useMemo(() => {
+    return allEnrichedPaidEntries.filter((item) => {
       if (item.printStatus === 'printed') return false;
       if (queueDateFilter !== 'all' && item.paymentDate !== queueDateFilter) {
         return false;
@@ -895,8 +978,16 @@ export default function PaymentsPage() {
         item.roomAndTeacher
       );
     });
-    return sortPaidEntriesByRules(filtered, printQueueSortRules);
-  }, [allEnrichedPaidEntries, queueDateFilter, searchQuery, selectedClasses, printQueueSortRules]);
+  }, [allEnrichedPaidEntries, queueDateFilter, searchQuery, selectedClasses]);
+
+  const printQueueEntries = useMemo(() => {
+    const colFiltered = applyColumnFilters(
+      printQueueBaseEntries,
+      tabColFilters.print_queue,
+      paidEntryColExtractors
+    );
+    return sortPaidEntriesByRules(colFiltered, printQueueSortRules);
+  }, [printQueueBaseEntries, tabColFilters.print_queue, paidEntryColExtractors, printQueueSortRules]);
 
   const printedDateOptions = useMemo(() => {
     const set = new Set<string>();
@@ -914,7 +1005,7 @@ export default function PaymentsPage() {
   const currentMonthYM = useMemo(() => toISODateString(new Date()).slice(0, 7), []);
   const currentMonthLabelKh = useMemo(() => formatYearMonthKh(currentMonthYM), [currentMonthYM]);
 
-  const printedArchiveEntries = useMemo(() => {
+  const printedArchiveBaseEntries = useMemo(() => {
     let list = allEnrichedPaidEntries.filter((item) => item.printStatus === 'printed');
     if (paidViewMode === 'latest_per_student') {
       const seen = new Set<string>();
@@ -926,7 +1017,7 @@ export default function PaymentsPage() {
       });
     }
 
-    const filtered = list.filter((item) => {
+    return list.filter((item) => {
       if (paidMonthFilter !== 'all' && !item.paymentDate.startsWith(paidMonthFilter)) {
         return false;
       }
@@ -942,7 +1033,6 @@ export default function PaymentsPage() {
         item.roomAndTeacher
       );
     });
-    return sortPaidEntriesByRules(filtered, printedArchiveSortRules);
   }, [
     allEnrichedPaidEntries,
     paidViewMode,
@@ -950,6 +1040,19 @@ export default function PaymentsPage() {
     printedDateFilter,
     searchQuery,
     selectedClasses,
+  ]);
+
+  const printedArchiveEntries = useMemo(() => {
+    const colFiltered = applyColumnFilters(
+      printedArchiveBaseEntries,
+      tabColFilters.printed_archive,
+      paidEntryColExtractors
+    );
+    return sortPaidEntriesByRules(colFiltered, printedArchiveSortRules);
+  }, [
+    printedArchiveBaseEntries,
+    tabColFilters.printed_archive,
+    paidEntryColExtractors,
     printedArchiveSortRules,
   ]);
 
@@ -1423,23 +1526,30 @@ export default function PaymentsPage() {
     return { dueOverdue, upcoming, total: matchedBillingStudents.length };
   }, [matchedBillingStudents, effectiveUpcomingDays]);
 
+  const allStudentsBaseList = useMemo(() => {
+    return matchedBillingStudents.filter((b) => {
+      if (allStudentsStatusFilter === 'due_overdue') {
+        return b.statusKey === 'due' || b.statusKey === 'overdue';
+      }
+      if (allStudentsStatusFilter === 'upcoming') {
+        return isUpcomingPaymentRow(b, effectiveUpcomingDays);
+      }
+      return true;
+    });
+  }, [matchedBillingStudents, allStudentsStatusFilter, effectiveUpcomingDays]);
+
   const filteredAllStudents = useMemo(() => {
-    return matchedBillingStudents
-      .filter((b) => {
-        if (allStudentsStatusFilter === 'due_overdue') {
-          return b.statusKey === 'due' || b.statusKey === 'overdue';
-        }
-        if (allStudentsStatusFilter === 'upcoming') {
-          return isUpcomingPaymentRow(b, effectiveUpcomingDays);
-        }
-        return true;
-      })
-      .sort((a, b) =>
-        compareBillingByRules(a, b, allStudentsSortRules, (x, y) =>
-          (x.student.studentId || '').localeCompare(y.student.studentId || '')
-        )
-      );
-  }, [matchedBillingStudents, allStudentsStatusFilter, effectiveUpcomingDays, allStudentsSortRules]);
+    const colFiltered = applyColumnFilters(
+      allStudentsBaseList,
+      tabColFilters.all_students,
+      billingColExtractors
+    );
+    return [...colFiltered].sort((a, b) =>
+      compareBillingByRules(a, b, allStudentsSortRules, (x, y) =>
+        (x.student.studentId || '').localeCompare(y.student.studentId || '')
+      )
+    );
+  }, [allStudentsBaseList, tabColFilters.all_students, billingColExtractors, allStudentsSortRules]);
 
   // Dashboard Statistics
   const stats = useMemo(() => {
@@ -1861,25 +1971,86 @@ export default function PaymentsPage() {
 
   const liveModalValidity = formatKhmerValidityPeriod(payValidFrom || payDate, payValidUntil);
 
-  const printedDatePrimaryRule =
-    printedArchiveSortRules[0]?.field === 'printedAt' ? printedArchiveSortRules[0] : null;
-  const printedDateSecondaryRule =
-    !printedDatePrimaryRule
-      ? printedArchiveSortRules.find((r) => r.field === 'printedAt') || null
-      : null;
+  const PAYMENT_COL_FILTER_LABELS: Record<string, string> = {
+    receiptNo: 'លេខវិក្កយបត្រ',
+    printedAt: 'ថ្ងៃ Print រួច',
+    paymentDate: 'ថ្ងៃបង់ប្រាក់',
+    studentId: 'អត្តលេខសិស្ស',
+    fullName: 'ឈ្មោះសិស្ស',
+    gender: 'ភេទ',
+    shift: 'វេនសិក្សា',
+    level: 'វគ្គ',
+    levelShift: 'វគ្គ & វេន',
+    monthsDue: 'ចំនួនខែត្រូវបង់',
+    validityPeriod: 'សុពលភាព',
+    dueDate: 'ថ្ងៃត្រូវបង់បន្ទាប់',
+    enrollDate: 'ថ្ងៃខួបចូលរៀន',
+    fee: 'ទឹកប្រាក់ / ថ្លៃសិក្សា',
+    overdueDays: 'ចំនួនថ្ងៃលើស',
+    roomAndTeacher: 'បន្ទប់ & គ្រូ',
+    status: 'ស្ថានភាព',
+  };
 
-  const handleTogglePrintedDateSort = () => {
-    setPrintedArchiveSortRules((prev) => {
-      const rest = prev.filter((r) => r.field !== 'printedAt');
-      const first = prev[0];
-      if (first?.field === 'printedAt') {
-        if (first.order === 'desc') {
-          return [{ field: 'printedAt', order: 'asc' }, ...rest];
-        }
-        return rest;
-      }
-      return [{ field: 'printedAt', order: 'desc' }, ...rest];
-    });
+  const renderBillingHeader = (
+    tab: 'due_overdue' | 'all_students',
+    label: string,
+    filterKey: string,
+    sortField?: string,
+    sortType: 'text' | 'number' | 'date' = 'text'
+  ) => {
+    const baseList = tab === 'due_overdue' ? dueOverdueBaseList : allStudentsBaseList;
+    const sortRules = tab === 'due_overdue' ? dueOverdueSortRules : allStudentsSortRules;
+    const onSortRulesChange =
+      tab === 'due_overdue' ? setDueOverdueSortRules : setAllStudentsSortRules;
+    const activeFilters = tabColFilters[tab];
+    return (
+      <ColumnHeaderControl
+        label={label}
+        sortField={sortField}
+        sortRules={sortRules}
+        onSortRulesChange={onSortRulesChange}
+        sortType={sortType}
+        filterOptions={extractCascadingColumnOptions(
+          baseList,
+          activeFilters,
+          filterKey,
+          billingColExtractors
+        )}
+        selectedValues={activeFilters[filterKey] || []}
+        onFilterChange={(vals) => setTabColFilter(tab, filterKey, vals)}
+      />
+    );
+  };
+
+  const renderPaidHeader = (
+    tab: 'print_queue' | 'printed_archive',
+    label: string,
+    filterKey: string,
+    sortField?: string,
+    sortType: 'text' | 'number' | 'date' = 'text'
+  ) => {
+    const baseList = tab === 'print_queue' ? printQueueBaseEntries : printedArchiveBaseEntries;
+    const sortRules = tab === 'print_queue' ? printQueueSortRules : printedArchiveSortRules;
+    const onSortRulesChange =
+      tab === 'print_queue' ? setPrintQueueSortRules : setPrintedArchiveSortRules;
+    const activeFilters = tabColFilters[tab];
+    return (
+      <ColumnHeaderControl
+        label={label}
+        sortField={sortField}
+        sortRules={sortRules}
+        onSortRulesChange={onSortRulesChange}
+        sortType={sortType}
+        filterOptions={extractCascadingColumnOptions(
+          baseList,
+          activeFilters,
+          filterKey,
+          paidEntryColExtractors
+        )}
+        selectedValues={activeFilters[filterKey] || []}
+        onFilterChange={(vals) => setTabColFilter(tab, filterKey, vals)}
+      />
+    );
   };
 
   const renderPrintedArchiveTable = (
@@ -1913,79 +2084,19 @@ export default function PaymentsPage() {
                   }}
                 />
               </th>
-              <th>លេខវិក្កយបត្រ</th>
-              <th>
-                <button
-                  type="button"
-                  onClick={handleTogglePrintedDateSort}
-                  title={
-                    printedDatePrimaryRule?.order === 'desc'
-                      ? 'កំពុងតម្រៀប៖ ថ្ងៃ Print រួច (ថ្មី → ចាស់) — ចុចដើម្បីប្តូរជា ចាស់ → ថ្មី'
-                      : printedDatePrimaryRule?.order === 'asc'
-                        ? 'កំពុងតម្រៀប៖ ថ្ងៃ Print រួច (ចាស់ → ថ្មី) — ចុចដើម្បីដកការតម្រៀប'
-                        : 'ចុចដើម្បីតម្រៀបតាម ថ្ងៃ Print រួច (ថ្មី → ចាស់)'
-                  }
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.3rem',
-                    padding: '0.18rem 0.42rem',
-                    margin: '-0.18rem -0.42rem',
-                    borderRadius: '7px',
-                    border: 'none',
-                    background: printedDatePrimaryRule
-                      ? 'rgba(16, 185, 129, 0.16)'
-                      : printedDateSecondaryRule
-                        ? 'rgba(79, 70, 229, 0.1)'
-                        : 'transparent',
-                    color: printedDatePrimaryRule
-                      ? '#059669'
-                      : printedDateSecondaryRule
-                        ? '#4f46e5'
-                        : 'inherit',
-                    font: 'inherit',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  <span>ថ្ងៃ Print រួច</span>
-                  {printedDatePrimaryRule ? (
-                    <AppIcon
-                      name={printedDatePrimaryRule.order === 'asc' ? 'arrow-up' : 'arrow-down'}
-                      size={13}
-                    />
-                  ) : printedDateSecondaryRule ? (
-                    <AppIcon
-                      name={printedDateSecondaryRule.order === 'asc' ? 'arrow-up' : 'arrow-down'}
-                      size={12}
-                      style={{ opacity: 0.7 }}
-                    />
-                  ) : (
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      style={{ opacity: 0.45, flexShrink: 0 }}
-                    >
-                      <path d="M8 9l4-4 4 4" />
-                      <path d="M16 15l-4 4-4-4" />
-                    </svg>
-                  )}
-                </button>
-              </th>
-              {renderStudentNameTh('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'color-mix(in srgb, #10b981 9%, var(--modal-bg))')}
-              <th>ភេទ</th>
-              <th>វគ្គ & វេន</th>
-              <th>សុពលភាព</th>
-              <th>ថ្ងៃបង់បន្ទាប់</th>
-              <th>ទឹកប្រាក់</th>
-              <th>បន្ទប់ & គ្រូ</th>
+              <th>{renderPaidHeader('printed_archive', 'លេខវិក្កយបត្រ', 'receiptNo', 'receiptNo')}</th>
+              <th>{renderPaidHeader('printed_archive', 'ថ្ងៃ Print រួច', 'printedAt', 'printedAt', 'date')}</th>
+              {renderStudentNameTh(
+                'printed_archive',
+                renderPaidHeader('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'fullName', 'fullName'),
+                'color-mix(in srgb, #10b981 9%, var(--modal-bg))'
+              )}
+              <th>{renderPaidHeader('printed_archive', 'ភេទ', 'gender', 'gender')}</th>
+              <th>{renderPaidHeader('printed_archive', 'វគ្គ & វេន', 'levelShift', 'shift')}</th>
+              <th>{renderPaidHeader('printed_archive', 'សុពលភាព', 'validityPeriod')}</th>
+              <th>{renderPaidHeader('printed_archive', 'ថ្ងៃបង់បន្ទាប់', 'dueDate', 'dueDate', 'date')}</th>
+              <th>{renderPaidHeader('printed_archive', 'ទឹកប្រាក់', 'fee', 'fee', 'number')}</th>
+              <th>{renderPaidHeader('printed_archive', 'បន្ទប់ & គ្រូ', 'roomAndTeacher', 'teacherName')}</th>
               <th style={{ textAlign: 'right' }}>ជម្រើស</th>
             </tr>
           </thead>
@@ -3189,6 +3300,13 @@ export default function PaymentsPage() {
             </div>
           )}
 
+          <ActiveColumnFiltersBar
+            filters={tabColFilters.due_overdue}
+            labels={PAYMENT_COL_FILTER_LABELS}
+            onRemoveKey={(key) => setTabColFilter('due_overdue', key, [])}
+            onClearAll={() => clearTabColFilters('due_overdue')}
+          />
+
           <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
             <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('due_overdue')}>
               <table {...getPaymentsTableProps('due_overdue', '1440px')}>
@@ -3212,18 +3330,22 @@ export default function PaymentsPage() {
                       />
                     </th>
                     <th>លេខរៀង</th>
-                    <th>អត្តលេខសិស្ស</th>
-                    {renderStudentNameTh('due_overdue', 'ឈ្មោះសិស្ស', 'color-mix(in srgb, #ef4444 7%, var(--modal-bg))')}
-                    <th>ភេទ</th>
-                    <th>វេនសិក្សា</th>
-                    <th>វគ្គ</th>
-                    <th>ចំនួនខែដែលត្រូវបង់ឬលើស</th>
-                    <th>ថ្ងៃខែឆ្នាំត្រូវបង់ប្រាក់</th>
-                    <th>ចំនួនប្រាក់ត្រូវបង់</th>
+                    <th>{renderBillingHeader('due_overdue', 'អត្តលេខសិស្ស', 'studentId', 'studentId')}</th>
+                    {renderStudentNameTh(
+                      'due_overdue',
+                      renderBillingHeader('due_overdue', 'ឈ្មោះសិស្ស', 'fullName', 'fullName'),
+                      'color-mix(in srgb, #ef4444 7%, var(--modal-bg))'
+                    )}
+                    <th>{renderBillingHeader('due_overdue', 'ភេទ', 'gender', 'gender')}</th>
+                    <th>{renderBillingHeader('due_overdue', 'វេនសិក្សា', 'shift', 'shift')}</th>
+                    <th>{renderBillingHeader('due_overdue', 'វគ្គ', 'level', 'level')}</th>
+                    <th>{renderBillingHeader('due_overdue', 'ចំនួនខែដែលត្រូវបង់ឬលើស', 'monthsDue', 'monthsDue', 'number')}</th>
+                    <th>{renderBillingHeader('due_overdue', 'ថ្ងៃខែឆ្នាំត្រូវបង់ប្រាក់', 'dueDate', 'dueDate', 'date')}</th>
+                    <th>{renderBillingHeader('due_overdue', 'ចំនួនប្រាក់ត្រូវបង់', 'fee', 'fee', 'number')}</th>
                     <th>ប្រាក់ផាកពិន័យ ({activePenaltyPercent}%/ថ្ងៃ)</th>
-                    <th>ចំនួនថ្ងៃដែលលើស</th>
+                    <th>{renderBillingHeader('due_overdue', 'ចំនួនថ្ងៃដែលលើស', 'overdueDays', 'overdueDays', 'number')}</th>
                     <th style={{ textAlign: 'center' }}>ចំនួនព្រីនលិខិត</th>
-                    <th>លេខបន្ទប់និងឈ្មោះគ្រូបង្រៀន</th>
+                    <th>{renderBillingHeader('due_overdue', 'លេខបន្ទប់និងឈ្មោះគ្រូបង្រៀន', 'roomAndTeacher', 'teacherName')}</th>
                     <th style={{ textAlign: 'right' }}>ជម្រើស</th>
                   </tr>
                 </thead>
@@ -3678,6 +3800,13 @@ export default function PaymentsPage() {
             </div>
           </div>
 
+          <ActiveColumnFiltersBar
+            filters={tabColFilters.print_queue}
+            labels={PAYMENT_COL_FILTER_LABELS}
+            onRemoveKey={(key) => setTabColFilter('print_queue', key, [])}
+            onClearAll={() => clearTabColFilters('print_queue')}
+          />
+
           <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
             <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('print_queue')}>
               <table {...getPaymentsTableProps('print_queue', '1150px')}>
@@ -3699,15 +3828,19 @@ export default function PaymentsPage() {
                         }
                       />
                     </th>
-                    <th>លេខវិក្កយបត្រ</th>
-                    <th>ថ្ងៃបង់ប្រាក់</th>
-                    {renderStudentNameTh('print_queue', 'អត្តលេខ & ឈ្មោះសិស្ស', 'color-mix(in srgb, #4f46e5 9%, var(--modal-bg))')}
-                    <th>ភេទ</th>
-                    <th>វគ្គ & វេន</th>
-                    <th>សុពលភាព</th>
-                    <th>ថ្ងៃបង់បន្ទាប់</th>
-                    <th>ទឹកប្រាក់</th>
-                    <th>បន្ទប់ & គ្រូ</th>
+                    <th>{renderPaidHeader('print_queue', 'លេខវិក្កយបត្រ', 'receiptNo', 'receiptNo')}</th>
+                    <th>{renderPaidHeader('print_queue', 'ថ្ងៃបង់ប្រាក់', 'paymentDate', 'paymentDate', 'date')}</th>
+                    {renderStudentNameTh(
+                      'print_queue',
+                      renderPaidHeader('print_queue', 'អត្តលេខ & ឈ្មោះសិស្ស', 'fullName', 'fullName'),
+                      'color-mix(in srgb, #4f46e5 9%, var(--modal-bg))'
+                    )}
+                    <th>{renderPaidHeader('print_queue', 'ភេទ', 'gender', 'gender')}</th>
+                    <th>{renderPaidHeader('print_queue', 'វគ្គ & វេន', 'levelShift', 'shift')}</th>
+                    <th>{renderPaidHeader('print_queue', 'សុពលភាព', 'validityPeriod')}</th>
+                    <th>{renderPaidHeader('print_queue', 'ថ្ងៃបង់បន្ទាប់', 'dueDate', 'dueDate', 'date')}</th>
+                    <th>{renderPaidHeader('print_queue', 'ទឹកប្រាក់', 'fee', 'fee', 'number')}</th>
+                    <th>{renderPaidHeader('print_queue', 'បន្ទប់ & គ្រូ', 'roomAndTeacher', 'teacherName')}</th>
                     <th style={{ textAlign: 'right' }}>ជម្រើស</th>
                   </tr>
                 </thead>
@@ -3873,6 +4006,12 @@ export default function PaymentsPage() {
       {/* TAB 3: Printed Archive (បញ្ជី Print រួច — ទុកដោយឡែកមិនលាយឡំជាមួយសិស្សបង់ថ្មី) */}
       {activeTab === 'printed_archive' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <ActiveColumnFiltersBar
+            filters={tabColFilters.printed_archive}
+            labels={PAYMENT_COL_FILTER_LABELS}
+            onRemoveKey={(key) => setTabColFilter('printed_archive', key, [])}
+            onClearAll={() => clearTabColFilters('printed_archive')}
+          />
           <div
             className="glass-panel"
             style={{
@@ -4137,23 +4276,34 @@ export default function PaymentsPage() {
 
       {/* TAB 3: All Students Overview */}
       {activeTab === 'all_students' && (
-        <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
-          <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('all_students')}>
-            <table {...getPaymentsTableProps('all_students', '1050px')}>
-              <thead>
-                <tr style={{ background: 'rgba(0, 0, 0, 0.03)', borderBottom: '1px solid var(--border-color)' }}>
-                  <th>លេខរៀង</th>
-                  <th>អត្តលេខសិស្ស</th>
-                  {renderStudentNameTh('all_students', 'ឈ្មោះសិស្ស', 'color-mix(in srgb, var(--text-primary) 4%, var(--modal-bg))')}
-                  <th>វគ្គ & វេន</th>
-                  <th>លេខបន្ទប់និងគ្រូ</th>
-                  <th>ថ្លៃសិក្សា</th>
-                  <th>ថ្ងៃខួបចូលរៀន</th>
-                  <th>ថ្ងៃត្រូវបង់បន្ទាប់</th>
-                  <th>ស្ថានភាព</th>
-                  <th style={{ textAlign: 'right' }}>ជម្រើស</th>
-                </tr>
-              </thead>
+        <div>
+          <ActiveColumnFiltersBar
+            filters={tabColFilters.all_students}
+            labels={PAYMENT_COL_FILTER_LABELS}
+            onRemoveKey={(key) => setTabColFilter('all_students', key, [])}
+            onClearAll={() => clearTabColFilters('all_students')}
+          />
+          <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
+            <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('all_students')}>
+              <table {...getPaymentsTableProps('all_students', '1050px')}>
+                <thead>
+                  <tr style={{ background: 'rgba(0, 0, 0, 0.03)', borderBottom: '1px solid var(--border-color)' }}>
+                    <th>លេខរៀង</th>
+                    <th>{renderBillingHeader('all_students', 'អត្តលេខសិស្ស', 'studentId', 'studentId')}</th>
+                    {renderStudentNameTh(
+                      'all_students',
+                      renderBillingHeader('all_students', 'ឈ្មោះសិស្ស', 'fullName', 'fullName'),
+                      'color-mix(in srgb, var(--text-primary) 4%, var(--modal-bg))'
+                    )}
+                    <th>{renderBillingHeader('all_students', 'វគ្គ & វេន', 'levelShift', 'shift')}</th>
+                    <th>{renderBillingHeader('all_students', 'លេខបន្ទប់និងគ្រូ', 'roomAndTeacher', 'teacherName')}</th>
+                    <th>{renderBillingHeader('all_students', 'ថ្លៃសិក្សា', 'fee', 'fee', 'number')}</th>
+                    <th>{renderBillingHeader('all_students', 'ថ្ងៃខួបចូលរៀន', 'enrollDate', 'enrollDate', 'date')}</th>
+                    <th>{renderBillingHeader('all_students', 'ថ្ងៃត្រូវបង់បន្ទាប់', 'dueDate', 'dueDate', 'date')}</th>
+                    <th>{renderBillingHeader('all_students', 'ស្ថានភាព', 'status', 'status')}</th>
+                    <th style={{ textAlign: 'right' }}>ជម្រើស</th>
+                  </tr>
+                </thead>
               <tbody>
                 {filteredAllStudents.map((b, idx) => {
                   const isUpcoming = isUpcomingPaymentRow(b, effectiveUpcomingDays);
@@ -4283,6 +4433,7 @@ export default function PaymentsPage() {
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 

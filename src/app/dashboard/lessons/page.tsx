@@ -11,6 +11,13 @@ import {
 } from '@/services/db';
 
 import MultiSortDropdown from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import { usePersistedSortRules, sortListByRules } from '@/utils/multiSort';
 import SearchClearButton from '@/components/SearchClearButton';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
@@ -49,9 +56,10 @@ export default function LessonsAndMethodologiesPage() {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [filterType, setFilterType] = useState<'all' | PostCategory>('all');
   const [filterAuthor, setFilterAuthor] = useState('all');
+  const [lessonColFilters, setLessonColFilters] = useState<ColumnFiltersMap>({});
   const [sortRules, setSortRules] = usePersistedSortRules(
     'bsis_sort_rules_lessons_v1',
-    ['popular', 'views', 'date', 'title', 'postCode'],
+    ['popular', 'views', 'date', 'title', 'postCode', 'collectionName', 'author'],
     [{ field: 'date', order: 'desc' }],
     () => {
       if (typeof window === 'undefined') return null;
@@ -214,13 +222,34 @@ export default function LessonsAndMethodologiesPage() {
       return matchesSearch && matchesType && matchesFilter && matchesGroupTags;
     });
 
-  const filteredAndSortedPosts = sortListByRules(
+  const lessonColExtractors: Record<string, (post: any) => unknown> = {
+    postCode: (post) => (post.postCode ? `#${post.postCode}` : ''),
+    title: (post) => post.title || '',
+    tags: (post) => {
+      const names = (post.tags || [])
+        .map((tagId: number) => availableTags.find((tg: any) => tg.id === tagId)?.name)
+        .filter(Boolean);
+      return names.length > 0 ? names : '';
+    },
+    collectionName: (post) => (post.collectionName === 'lessons' ? 'មេរៀន' : 'វិធីសាស្ត្រ'),
+    author: (post) => post.author || '',
+    date: (post) => post.date || '',
+  };
+
+  const colFilteredLessons = applyColumnFilters(
     filteredPosts,
+    lessonColFilters,
+    lessonColExtractors
+  );
+
+  const filteredAndSortedPosts = sortListByRules(
+    colFilteredLessons,
     sortRules,
     (post, field) => {
       if (field === 'popular') return (post.views || 0) + (post.likes?.length || 0);
       if (field === 'views') return post.views || 0;
       if (field === 'date') return post.timestamp || 0;
+      if (field === 'collectionName') return post.collectionName === 'lessons' ? 'មេរៀន' : 'វិធីសាស្ត្រ';
       return post[field] ?? '';
     }
   );
@@ -347,6 +376,24 @@ export default function LessonsAndMethodologiesPage() {
           </div>
         </div>
 
+        {viewMode === 'list' && (
+          <ActiveColumnFiltersBar
+            filters={lessonColFilters}
+            labels={{
+              postCode: 'លេខកូដ',
+              title: 'ចំណងជើង',
+              tags: 'ស្លាក (Tags)',
+              collectionName: 'ប្រភេទ',
+              author: 'អ្នកនិពន្ធ',
+              date: 'កាលបរិច្ឆេទ',
+            }}
+            onRemoveKey={(key) =>
+              setLessonColFilters((prev) => setColumnFilterValues(prev, key, []))
+            }
+            onClearAll={() => setLessonColFilters({})}
+          />
+        )}
+
         {filteredAndSortedPosts.length === 0 ? (
           <div className="glass-panel" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
             {searchQuery ? "រកមិនឃើញទិន្នន័យដែលត្រូវគ្នានឹងការស្វែងរកទេ!" : "មិនទាន់មានមេរៀន ឬ វិធីសាស្ត្រណាមួយនៅឡើយទេ!"}
@@ -356,12 +403,70 @@ export default function LessonsAndMethodologiesPage() {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--border-color)', background: 'rgba(0,0,0,0.02)' }}>
-                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>លេខកូដ</th>
-                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>ចំណងជើង</th>
-                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap', cursor: 'default' }}>ស្លាក (Tags)</th>
-                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>ប្រភេទ</th>
-                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>អ្នកនិពន្ធ</th>
-                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>កាលបរិច្ឆេទ</th>
+                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
+                    <ColumnHeaderControl
+                      label="លេខកូដ"
+                      sortField="postCode"
+                      sortRules={sortRules}
+                      onSortRulesChange={setSortRules}
+                      filterOptions={extractCascadingColumnOptions(filteredPosts, lessonColFilters, 'postCode', lessonColExtractors)}
+                      selectedValues={lessonColFilters.postCode || []}
+                      onFilterChange={(vals) => setLessonColFilters((prev) => setColumnFilterValues(prev, 'postCode', vals))}
+                    />
+                  </th>
+                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
+                    <ColumnHeaderControl
+                      label="ចំណងជើង"
+                      sortField="title"
+                      sortRules={sortRules}
+                      onSortRulesChange={setSortRules}
+                      filterOptions={extractCascadingColumnOptions(filteredPosts, lessonColFilters, 'title', lessonColExtractors)}
+                      selectedValues={lessonColFilters.title || []}
+                      onFilterChange={(vals) => setLessonColFilters((prev) => setColumnFilterValues(prev, 'title', vals))}
+                    />
+                  </th>
+                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
+                    <ColumnHeaderControl
+                      label="ស្លាក (Tags)"
+                      filterOptions={extractCascadingColumnOptions(filteredPosts, lessonColFilters, 'tags', lessonColExtractors)}
+                      selectedValues={lessonColFilters.tags || []}
+                      onFilterChange={(vals) => setLessonColFilters((prev) => setColumnFilterValues(prev, 'tags', vals))}
+                    />
+                  </th>
+                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
+                    <ColumnHeaderControl
+                      label="ប្រភេទ"
+                      sortField="collectionName"
+                      sortRules={sortRules}
+                      onSortRulesChange={setSortRules}
+                      filterOptions={extractCascadingColumnOptions(filteredPosts, lessonColFilters, 'collectionName', lessonColExtractors)}
+                      selectedValues={lessonColFilters.collectionName || []}
+                      onFilterChange={(vals) => setLessonColFilters((prev) => setColumnFilterValues(prev, 'collectionName', vals))}
+                    />
+                  </th>
+                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
+                    <ColumnHeaderControl
+                      label="អ្នកនិពន្ធ"
+                      sortField="author"
+                      sortRules={sortRules}
+                      onSortRulesChange={setSortRules}
+                      filterOptions={extractCascadingColumnOptions(filteredPosts, lessonColFilters, 'author', lessonColExtractors)}
+                      selectedValues={lessonColFilters.author || []}
+                      onFilterChange={(vals) => setLessonColFilters((prev) => setColumnFilterValues(prev, 'author', vals))}
+                    />
+                  </th>
+                  <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
+                    <ColumnHeaderControl
+                      label="កាលបរិច្ឆេទ"
+                      sortField="date"
+                      sortRules={sortRules}
+                      onSortRulesChange={setSortRules}
+                      sortType="date"
+                      filterOptions={extractCascadingColumnOptions(filteredPosts, lessonColFilters, 'date', lessonColExtractors)}
+                      selectedValues={lessonColFilters.date || []}
+                      onFilterChange={(vals) => setLessonColFilters((prev) => setColumnFilterValues(prev, 'date', vals))}
+                    />
+                  </th>
                   <th style={{ padding: '1rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.9rem', borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap', cursor: 'default' }}>សកម្មភាព</th>
                 </tr>
               </thead>

@@ -5,6 +5,13 @@ import { useRouter } from 'next/navigation';
 import { patchTeacherTrackingMonth, settingsService, teacherService, teacherTrackingService, topicPrintRequestService } from '@/services/db';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { AppIcon } from '@/components/AppIcons';
 import SearchClearButton from '@/components/SearchClearButton';
@@ -137,9 +144,22 @@ export default function TeacherTrackingPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete' | 'issue'>('all');
   const [sortRules, setSortRules] = usePersistedSortRules(
     'bsis_sort_rules_teacher_tracking_v1',
-    ['teacherId', 'fullName', 'subject', 'completionPct', 'absences', 'lateCount'],
+    [
+      'teacherId',
+      'fullName',
+      'subject',
+      'topic',
+      'homework',
+      'video',
+      'exam',
+      'task',
+      'completionPct',
+      'absences',
+      'lateCount',
+    ],
     []
   );
+  const [trackingColFilters, setTrackingColFilters] = useState<ColumnFiltersMap>({});
 
   // Tracking Document State for current month
   const [enableWeek5, setEnableWeek5] = useState(defaultHasWeek5);
@@ -1003,9 +1023,79 @@ export default function TeacherTrackingPage() {
     return map;
   }, [monthlySummaries]);
 
-  const displayedTeachers = useMemo(() => {
+  const trackingColExtractors = useMemo((): Record<string, (t: any) => unknown> => {
     const wkExamCfg = isExamWeek(currentWeekKey) ? examSchedules?.[currentWeekKey] : undefined;
-    const filtered = visibleTeachers.filter((t) => {
+    return {
+      fullName: (t) => t.fullName || '',
+      topic: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.totalTopics ?? 0} Topic`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return entry.topicDone ? `រួច (${entry.topicCount})` : 'មិនទាន់';
+      },
+      homework: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.totalHomeworkCount ?? 0}`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return HOMEWORK_STATUS_LABELS[entry.homeworkStatus] || entry.homeworkStatus || '';
+      },
+      video: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.totalVideoCount ?? 0}`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return VIDEO_STATUS_LABELS[entry.videoStatus] || entry.videoStatus || '';
+      },
+      exam: (t) => {
+        if (activeTab === 'monthly') {
+          const s = monthlySummaryByTeacherId.get(t.id);
+          return s && s.examCompletedWeeks > 0 ? 'រួចរាល់' : 'មិនទាន់';
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        const stages =
+          (entry.examStage1Submitted ? 1 : 0) +
+          (entry.examStage2Scored ? 1 : 0) +
+          (entry.examStage3Result ? 1 : 0);
+        return stages === 3 ? 'រួចរាល់ (3/3)' : stages > 0 ? `បាន ${stages}/3` : 'មិនទាន់';
+      },
+      task: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.completedTaskWeeks ?? 0}`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        const hasTask = entry.taskCount > 0 || Boolean(entry.taskDescription.trim());
+        return hasTask ? (entry.taskDone ? 'សម្រេច' : 'កំពុងធ្វើ') : 'គ្មាន Task';
+      },
+      absences: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.totalAbsenceDays ?? 0} ថ្ងៃ`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return `${entry.permissionDays + entry.absentDays} ថ្ងៃ`;
+      },
+      lateCount: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.lateCount ?? 0} ដង`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return `${entry.lateCount} ដង`;
+      },
+      completionPct: (t) => {
+        if (activeTab === 'monthly') {
+          return `${monthlySummaryByTeacherId.get(t.id)?.completionPct ?? 0}%`;
+        }
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        const ev = evaluateWeekEntry(entry, wkExamCfg, currentWeekKey, customColumns);
+        return ev.isComplete ? 'សម្រេច 100%' : 'មិនទាន់គ្រប់';
+      },
+    };
+  }, [activeTab, currentWeekKey, examSchedules, records, customColumns, monthlySummaryByTeacherId]);
+
+  const baseFilteredTeachers = useMemo(() => {
+    const wkExamCfg = isExamWeek(currentWeekKey) ? examSchedules?.[currentWeekKey] : undefined;
+    return visibleTeachers.filter((t) => {
       if (statusFilter === 'all') return true;
       if (activeTab === 'monthly') {
         const summary = monthlySummaryByTeacherId.get(t.id);
@@ -1024,8 +1114,56 @@ export default function TeacherTrackingPage() {
       }
       return true;
     });
+  }, [
+    visibleTeachers,
+    statusFilter,
+    activeTab,
+    currentWeekKey,
+    examSchedules,
+    records,
+    customColumns,
+    monthlySummaryByTeacherId,
+  ]);
+
+  const displayedTeachers = useMemo(() => {
+    const wkExamCfg = isExamWeek(currentWeekKey) ? examSchedules?.[currentWeekKey] : undefined;
+    const filtered = applyColumnFilters(
+      baseFilteredTeachers,
+      trackingColFilters,
+      trackingColExtractors
+    );
 
     return sortListByRules(filtered, sortRules, (t, field) => {
+      if (field === 'topic') {
+        if (activeTab === 'monthly') return monthlySummaryByTeacherId.get(t.id)?.totalTopics ?? 0;
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return entry.topicDone ? Math.max(1, entry.topicCount || 1) : 0;
+      }
+      if (field === 'homework') {
+        if (activeTab === 'monthly') return monthlySummaryByTeacherId.get(t.id)?.totalHomeworkCount ?? 0;
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return entry.homeworkCount || (entry.homeworkStatus === 'done' ? 1 : 0);
+      }
+      if (field === 'video') {
+        if (activeTab === 'monthly') return monthlySummaryByTeacherId.get(t.id)?.totalVideoCount ?? 0;
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return entry.videoCount || (entry.videoStatus === 'done' ? 1 : 0);
+      }
+      if (field === 'exam') {
+        if (activeTab === 'monthly') return monthlySummaryByTeacherId.get(t.id)?.examTotalStagesDone ?? 0;
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        return (
+          (entry.examStage1Submitted ? 1 : 0) +
+          (entry.examStage2Scored ? 1 : 0) +
+          (entry.examStage3Result ? 1 : 0)
+        );
+      }
+      if (field === 'task') {
+        if (activeTab === 'monthly') return monthlySummaryByTeacherId.get(t.id)?.completedTaskWeeks ?? 0;
+        const entry = normalizeEntry(records?.[t.id]?.[currentWeekKey]);
+        const hasTask = entry.taskCount > 0 || Boolean(entry.taskDescription.trim());
+        return entry.taskDone ? 2 : hasTask ? 1 : 0;
+      }
       if (field === 'completionPct') {
         if (activeTab === 'monthly') {
           return monthlySummaryByTeacherId.get(t.id)?.completionPct ?? 0;
@@ -1051,8 +1189,9 @@ export default function TeacherTrackingPage() {
       return t?.[field] ?? '';
     });
   }, [
-    visibleTeachers,
-    statusFilter,
+    baseFilteredTeachers,
+    trackingColFilters,
+    trackingColExtractors,
     activeTab,
     currentWeekKey,
     examSchedules,
@@ -2322,6 +2461,26 @@ export default function TeacherTrackingPage() {
             />
           ) : (
             <div style={{ overflowX: 'auto' }}>
+              <div style={{ padding: '0.5rem 0.75rem 0' }}>
+                <ActiveColumnFiltersBar
+                  filters={trackingColFilters}
+                  labels={{
+                    fullName: 'គ្រូបង្រៀន',
+                    topic: 'Topic',
+                    homework: 'កិច្ចការផ្ទះ',
+                    video: 'វីដេអូ Topic',
+                    exam: 'វិញ្ញាសា',
+                    task: 'Task ពិសេស',
+                    absences: 'អវត្តមាន',
+                    lateCount: 'មកយឺត',
+                    completionPct: 'ស្ថានភាព / អត្រាសម្រេច',
+                  }}
+                  onRemoveKey={(key) =>
+                    setTrackingColFilters((prev) => setColumnFilterValues(prev, key, []))
+                  }
+                  onClearAll={() => setTrackingColFilters({})}
+                />
+              </div>
               <table
                 style={{
                   width: '100%',
@@ -2354,21 +2513,56 @@ export default function TeacherTrackingPage() {
                         verticalAlign: 'middle',
                       }}
                     >
-                      គ្រូបង្រៀន
+                      <ColumnHeaderControl
+                        label="គ្រូបង្រៀន"
+                        sortField="fullName"
+                        sortRules={sortRules}
+                        onSortRulesChange={setSortRules}
+                        filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'fullName', trackingColExtractors)}
+                        selectedValues={trackingColFilters.fullName || []}
+                        onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'fullName', vals))}
+                      />
                     </th>
                     {showCol('topic') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '195px', verticalAlign: 'middle' }}>
-                        ១. រៀន Topic (≥១/សប្តាហ៍)
+                        <ColumnHeaderControl
+                          label="១. រៀន Topic (≥១/សប្តាហ៍)"
+                          sortField="topic"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'topic', trackingColExtractors)}
+                          selectedValues={trackingColFilters.topic || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'topic', vals))}
+                        />
                       </th>
                     )}
                     {showCol('homework') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '215px', verticalAlign: 'middle' }}>
-                        ២. កិច្ចការផ្ទះសិស្ស
+                        <ColumnHeaderControl
+                          label="២. កិច្ចការផ្ទះសិស្ស"
+                          sortField="homework"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'homework', trackingColExtractors)}
+                          selectedValues={trackingColFilters.homework || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'homework', vals))}
+                        />
                       </th>
                     )}
                     {showCol('video') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '225px', verticalAlign: 'middle' }}>
-                        ៣. ថតវីដេអូ Topic
+                        <ColumnHeaderControl
+                          label="៣. ថតវីដេអូ Topic"
+                          sortField="video"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'video', trackingColExtractors)}
+                          selectedValues={trackingColFilters.video || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'video', vals))}
+                        />
                       </th>
                     )}
 
@@ -2396,18 +2590,46 @@ export default function TeacherTrackingPage() {
                     {/* Task (Special Task by Admin) */}
                     {showCol('task') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'left', minWidth: '205px', verticalAlign: 'middle' }}>
-                        {currentWeekHasExam ? '៥' : '៤'}. Task (កិច្ចការពិសេស)
+                        <ColumnHeaderControl
+                          label={`${currentWeekHasExam ? '៥' : '៤'}. Task (កិច្ចការពិសេស)`}
+                          sortField="task"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'task', trackingColExtractors)}
+                          selectedValues={trackingColFilters.task || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'task', vals))}
+                        />
                       </th>
                     )}
 
                     {showCol('absence') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '165px', verticalAlign: 'middle' }}>
-                        {currentWeekHasExam ? '៦' : '៥'}. អវត្តមាន (ថ្ងៃគត់)
+                        <ColumnHeaderControl
+                          label={`${currentWeekHasExam ? '៦' : '៥'}. អវត្តមាន (ថ្ងៃគត់)`}
+                          align="center"
+                          sortField="absences"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'absences', trackingColExtractors)}
+                          selectedValues={trackingColFilters.absences || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'absences', vals))}
+                        />
                       </th>
                     )}
                     {showCol('late') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '175px', verticalAlign: 'middle' }}>
-                        {currentWeekHasExam ? '៧' : '៦'}. មកយឺត & នាទីយឺត
+                        <ColumnHeaderControl
+                          label={`${currentWeekHasExam ? '៧' : '៦'}. មកយឺត & នាទីយឺត`}
+                          align="center"
+                          sortField="lateCount"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'lateCount', trackingColExtractors)}
+                          selectedValues={trackingColFilters.lateCount || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'lateCount', vals))}
+                        />
                       </th>
                     )}
 
@@ -2489,7 +2711,18 @@ export default function TeacherTrackingPage() {
                     )}
                     {showCol('status') && (
                       <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center', minWidth: '112px', verticalAlign: 'middle' }}>
-                        ស្ថានភាព
+                        <ColumnHeaderControl
+                          label="ស្ថានភាព"
+                          align="center"
+                          sortField="completionPct"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'completionPct', trackingColExtractors)}
+                          selectedValues={trackingColFilters.completionPct || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'completionPct', vals))}
+                          preferAlignRight
+                        />
                       </th>
                     )}
                   </tr>
@@ -3286,6 +3519,26 @@ export default function TeacherTrackingPage() {
             />
           ) : (
             <div style={{ overflowX: 'auto' }}>
+              <div style={{ padding: '0.5rem 0.75rem 0' }}>
+                <ActiveColumnFiltersBar
+                  filters={trackingColFilters}
+                  labels={{
+                    fullName: 'គ្រូបង្រៀន',
+                    topic: 'សរុប Topic',
+                    homework: 'កិច្ចការផ្ទះ',
+                    video: 'វីដេអូ Topic',
+                    exam: 'វិញ្ញាសា',
+                    task: 'Task ពិសេស',
+                    absences: 'អវត្តមានខែ',
+                    lateCount: 'មកយឺតខែ',
+                    completionPct: 'អត្រាសម្រេច',
+                  }}
+                  onRemoveKey={(key) =>
+                    setTrackingColFilters((prev) => setColumnFilterValues(prev, key, []))
+                  }
+                  onClearAll={() => setTrackingColFilters({})}
+                />
+              </div>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem', minWidth: 'max-content' }}>
                 <thead>
                   <tr
@@ -3296,28 +3549,121 @@ export default function TeacherTrackingPage() {
                     }}
                   >
                     <th style={{ padding: '0.7rem 0.5rem', textAlign: 'center', width: '42px' }}>ល.រ</th>
-                    <th style={{ padding: '0.7rem 0.75rem', textAlign: 'left' }}>គ្រូបង្រៀន</th>
+                    <th style={{ padding: '0.7rem 0.75rem', textAlign: 'left' }}>
+                      <ColumnHeaderControl
+                        label="គ្រូបង្រៀន"
+                        sortField="fullName"
+                        sortRules={sortRules}
+                        onSortRulesChange={setSortRules}
+                        filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'fullName', trackingColExtractors)}
+                        selectedValues={trackingColFilters.fullName || []}
+                        onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'fullName', vals))}
+                      />
+                    </th>
                     <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>សប្តាហ៍ (S1–S{activeWeeks.length})</th>
                     {showCol('topic') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>សរុប Topic</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="សរុប Topic"
+                          align="center"
+                          sortField="topic"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'topic', trackingColExtractors)}
+                          selectedValues={trackingColFilters.topic || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'topic', vals))}
+                        />
+                      </th>
                     )}
                     {showCol('homework') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>កិច្ចការផ្ទះ</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="កិច្ចការផ្ទះ"
+                          align="center"
+                          sortField="homework"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'homework', trackingColExtractors)}
+                          selectedValues={trackingColFilters.homework || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'homework', vals))}
+                        />
+                      </th>
                     )}
                     {showCol('video') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>វីដេអូ Topic</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="វីដេអូ Topic"
+                          align="center"
+                          sortField="video"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'video', trackingColExtractors)}
+                          selectedValues={trackingColFilters.video || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'video', vals))}
+                        />
+                      </th>
                     )}
                     {showCol('exam') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>វិញ្ញាសា (សប្តាហ៍ទី ៤)</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="វិញ្ញាសា (សប្តាហ៍ទី ៤)"
+                          align="center"
+                          sortField="exam"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'exam', trackingColExtractors)}
+                          selectedValues={trackingColFilters.exam || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'exam', vals))}
+                        />
+                      </th>
                     )}
                     {showCol('task') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>Task ពិសេស</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="Task ពិសេស"
+                          align="center"
+                          sortField="task"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'task', trackingColExtractors)}
+                          selectedValues={trackingColFilters.task || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'task', vals))}
+                        />
+                      </th>
                     )}
                     {showCol('absence') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>អវត្តមានខែ</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="អវត្តមានខែ"
+                          align="center"
+                          sortField="absences"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'absences', trackingColExtractors)}
+                          selectedValues={trackingColFilters.absences || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'absences', vals))}
+                        />
+                      </th>
                     )}
                     {showCol('late') && (
-                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>មកយឺតខែ</th>
+                      <th style={{ padding: '0.7rem 0.55rem', textAlign: 'center' }}>
+                        <ColumnHeaderControl
+                          label="មកយឺតខែ"
+                          align="center"
+                          sortField="lateCount"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'lateCount', trackingColExtractors)}
+                          selectedValues={trackingColFilters.lateCount || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'lateCount', vals))}
+                        />
+                      </th>
                     )}
                     {visibleMonthlyCustomCols.map((col) => (
                       <th
@@ -3333,7 +3679,20 @@ export default function TeacherTrackingPage() {
                       </th>
                     ))}
                     {showCol('status') && (
-                      <th style={{ padding: '0.7rem 0.75rem', textAlign: 'center', minWidth: '130px' }}>អត្រាសម្រេច</th>
+                      <th style={{ padding: '0.7rem 0.75rem', textAlign: 'center', minWidth: '130px' }}>
+                        <ColumnHeaderControl
+                          label="អត្រាសម្រេច"
+                          align="center"
+                          sortField="completionPct"
+                          sortRules={sortRules}
+                          onSortRulesChange={setSortRules}
+                          sortType="number"
+                          filterOptions={extractCascadingColumnOptions(baseFilteredTeachers, trackingColFilters, 'completionPct', trackingColExtractors)}
+                          selectedValues={trackingColFilters.completionPct || []}
+                          onFilterChange={(vals) => setTrackingColFilters((prev) => setColumnFilterValues(prev, 'completionPct', vals))}
+                          preferAlignRight
+                        />
+                      </th>
                     )}
                   </tr>
                 </thead>

@@ -8,7 +8,15 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { teacherService, classService, studentService, settingsService, teachingRecordService, taskService, postService, monthlyPaymentService } from '@/services/db';
 import { formatDateToDMY } from '@/utils/dateFormatter';
-import MultiSortDropdown from '@/components/MultiSortDropdown';
+import MultiSortDropdown, { type SortRule } from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  sortRowsByRules,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import {
   usePersistedSortRules,
   sortListByRules,
@@ -139,9 +147,36 @@ export default function ClassesPage() {
   const [isAddStudentVisible, setIsAddStudentVisible] = useState(false);
   const [classSortRules, setClassSortRules] = usePersistedSortRules(
     'bsis_sort_rules_class_students_v1',
-    ['level', 'shift', 'studentId', 'fullName', 'englishName', 'gender', 'enrollDate', 'phoneNum'],
+    [
+      'level',
+      'shift',
+      'studentId',
+      'fullName',
+      'englishName',
+      'gender',
+      'enrollDate',
+      'nextPaymentDate',
+      'paymentStatus',
+      'status',
+      'className',
+      'dob',
+      'address',
+      'location',
+      'transport',
+      'contact',
+      'father',
+      'mother',
+      'phoneNum',
+    ],
     [{ field: 'fullName', order: 'asc' }]
   );
+  const [classStudentColFilters, setClassStudentColFilters] = useState<ColumnFiltersMap>({});
+  const [recordSortRules, setRecordSortRules] = useState<SortRule[]>([
+    { field: 'date', order: 'desc' },
+  ]);
+  const [recordColFilters, setRecordColFilters] = useState<ColumnFiltersMap>({});
+  const [classPaymentSortRules, setClassPaymentSortRules] = useState<SortRule[]>([]);
+  const [classPaymentColFilters, setClassPaymentColFilters] = useState<ColumnFiltersMap>({});
   const [classVisibleColumns, setClassVisibleColumns] = useState<string[]>([
     'level',
     'shift',
@@ -1385,12 +1420,31 @@ export default function ClassesPage() {
                       })
                     : enrolledStudents;
                   
-                  const sortedEnrolledStudents = sortListByRules(
+                  const classStudentColExtractors: Record<string, (s: any) => unknown> = {};
+                  const classStudentColLabels: Record<string, string> = {};
+                  for (const col of COLUMN_DEFS) {
+                    classStudentColLabels[col.id] = col.label;
+                    if (col.id === 'photo') continue;
+                    classStudentColExtractors[col.id] = (s: any) => {
+                      if (col.id === 'enrollDate' || col.id === 'nextPaymentDate' || col.id === 'dob') {
+                        return s[col.id] ? formatDateToDMY(s[col.id]) : '';
+                      }
+                      return s[col.id] ?? '';
+                    };
+                  }
+
+                  const colFilteredEnrolled = applyColumnFilters(
                     filteredEnrolledStudents,
+                    classStudentColFilters,
+                    classStudentColExtractors
+                  );
+
+                  const sortedEnrolledStudents = sortListByRules(
+                    colFilteredEnrolled,
                     classSortRules,
                     (s: any, field: string) => {
-                      if (field === 'enrollDate') {
-                        return parseDateTimestampForSort(s.enrollDate);
+                      if (field === 'enrollDate' || field === 'nextPaymentDate' || field === 'dob') {
+                        return parseDateTimestampForSort(s[field]);
                       }
                       return s[field] ?? '';
                     }
@@ -1548,6 +1602,15 @@ export default function ClassesPage() {
                         </div>
                       </div>
                       
+                      <ActiveColumnFiltersBar
+                        filters={classStudentColFilters}
+                        labels={classStudentColLabels}
+                        onRemoveKey={(key) =>
+                          setClassStudentColFilters((prev) => setColumnFilterValues(prev, key, []))
+                        }
+                        onClearAll={() => setClassStudentColFilters({})}
+                      />
+
                       {/* Enrolled Students Table (Edge-to-Edge on Mobile, Ultra-Compact Columns) */}
                       <div className="class-student-table-edge" style={{ overflowX: 'auto', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                         <div className="table-responsive">
@@ -1555,26 +1618,52 @@ export default function ClassesPage() {
                             <thead>
                               <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
                                 <th className="col-tight" style={{ textAlign: 'center' }}>ល.រ</th>
-                                {classVisibleColumns.includes('level') && <th className="col-tight" style={{ textAlign: 'center' }}>កម្រិត</th>}
-                                {classVisibleColumns.includes('shift') && <th className="col-tight" style={{ textAlign: 'center' }}>វេន</th>}
-                                {classVisibleColumns.includes('photo') && <th className="col-tight" style={{ textAlign: 'center' }}>រូបថត</th>}
-                                {classVisibleColumns.includes('studentId') && <th>អត្តលេខ</th>}
-                                {classVisibleColumns.includes('fullName') && <th>ឈ្មោះ</th>}
-                                {classVisibleColumns.includes('englishName') && <th>ឈ្មោះអង់គ្លេស</th>}
-                                {classVisibleColumns.includes('gender') && <th className="col-tight" style={{ textAlign: 'center' }}>ភេទ</th>}
-                                {classVisibleColumns.includes('enrollDate') && <th>ថ្ងៃចូលរៀន</th>}
-                                {classVisibleColumns.includes('nextPaymentDate') && <th>ថ្ងៃបង់បន្ទាប់</th>}
-                                {classVisibleColumns.includes('paymentStatus') && <th>ស្ថានភាពបង់ប្រាក់</th>}
-                                {classVisibleColumns.includes('status') && <th>ស្ថានភាព</th>}
-                                {classVisibleColumns.includes('className') && <th>ថ្នាក់</th>}
-                                {classVisibleColumns.includes('dob') && <th>ថ្ងៃខែឆ្នាំកំណើត</th>}
-                                {classVisibleColumns.includes('address') && <th>អាសយដ្ឋាន</th>}
-                                {classVisibleColumns.includes('location') && <th>ទីតាំង</th>}
-                                {classVisibleColumns.includes('transport') && <th>មធ្យោបាយ</th>}
-                                {classVisibleColumns.includes('contact') && <th>ទំនាក់ទំនង</th>}
-                                {classVisibleColumns.includes('father') && <th>ឈ្មោះឪពុក</th>}
-                                {classVisibleColumns.includes('mother') && <th>ឈ្មោះម្តាយ</th>}
-                                {classVisibleColumns.includes('phoneNum') && <th>លេខទូរស័ព្ទ</th>}
+                                {COLUMN_DEFS.map((col) => {
+                                  if (!classVisibleColumns.includes(col.id)) return null;
+                                  const isTight =
+                                    col.id === 'level' ||
+                                    col.id === 'shift' ||
+                                    col.id === 'photo' ||
+                                    col.id === 'gender';
+                                  const sortType: 'text' | 'date' =
+                                    col.id === 'enrollDate' ||
+                                    col.id === 'nextPaymentDate' ||
+                                    col.id === 'dob'
+                                      ? 'date'
+                                      : 'text';
+                                  return (
+                                    <th
+                                      key={col.id}
+                                      className={isTight ? 'col-tight' : undefined}
+                                      style={isTight ? { textAlign: 'center' } : undefined}
+                                    >
+                                      {col.id === 'photo' ? (
+                                        col.label
+                                      ) : (
+                                        <ColumnHeaderControl
+                                          label={col.label}
+                                          align={isTight ? 'center' : 'left'}
+                                          sortField={col.id}
+                                          sortRules={classSortRules}
+                                          onSortRulesChange={setClassSortRules}
+                                          sortType={sortType}
+                                          filterOptions={extractCascadingColumnOptions(
+                                            filteredEnrolledStudents,
+                                            classStudentColFilters,
+                                            col.id,
+                                            classStudentColExtractors
+                                          )}
+                                          selectedValues={classStudentColFilters[col.id] || []}
+                                          onFilterChange={(vals) =>
+                                            setClassStudentColFilters((prev) =>
+                                              setColumnFilterValues(prev, col.id, vals)
+                                            )
+                                          }
+                                        />
+                                      )}
+                                    </th>
+                                  );
+                                })}
                                 <th className="col-tight" style={{ textAlign: 'center' }}>សកម្មភាព</th>
                               </tr>
                             </thead>
@@ -1772,25 +1861,104 @@ export default function ClassesPage() {
                   </>
                 )}
 
-                                {activeTab === 'records' && (
+                                {activeTab === 'records' && (() => {
+                  const classRecsBase = teachingRecords.filter((r) => r.classId === viewingClass.id);
+                  const getBookLabel = (r: any) => {
+                    const b = (viewingClass.books || []).find((bk: any) => bk.id === r.bookId);
+                    return b ? `${b.name} (${b.level})` : 'N/A';
+                  };
+                  const recordColExtractors: Record<string, (r: any) => unknown> = {
+                    date: (r) => (r.date ? formatDateToDMY(r.date) : ''),
+                    book: (r) => getBookLabel(r),
+                    pages: (r) => String(r.pages ?? ''),
+                    content: (r) => r.content || '',
+                  };
+                  const filteredRecs = applyColumnFilters(
+                    classRecsBase,
+                    recordColFilters,
+                    recordColExtractors
+                  );
+                  const sortedRecs = sortRowsByRules(filteredRecs, recordSortRules, (r: any, field) => {
+                    if (field === 'date') return parseDateTimestampForSort(r.date);
+                    if (field === 'book') return getBookLabel(r);
+                    if (field === 'pages') return Number(r.pages || 0);
+                    return r.content || '';
+                  });
+
+                  return (
                   <div style={{ marginTop: '0.5rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                       <h3 style={{ fontSize: '1.1rem', margin: 0, color: 'var(--text-primary)' }}>កំណត់ត្រាបង្រៀន</h3>
                       <button onClick={() => { setRecordEditId(null); setRecordDateField(new Date().toISOString().split('T')[0]); setRecordBookField(''); setRecordPagesField(''); setRecordContentField(''); setRecordOtherField(''); setIsRecordModalOpen(true); }} style={{ padding: '0.6rem 1rem', background: 'var(--primary-color)', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '500' }}>+ បន្ថែមកំណត់ត្រា</button>
                     </div>
+                    <ActiveColumnFiltersBar
+                      filters={recordColFilters}
+                      labels={{
+                        date: 'កាលបរិច្ឆេទ',
+                        book: 'សៀវភៅ/កម្រិត',
+                        pages: 'ទំព័រ',
+                        content: 'ខ្លឹមសារបង្រៀន',
+                      }}
+                      onRemoveKey={(key) =>
+                        setRecordColFilters((prev) => setColumnFilterValues(prev, key, []))
+                      }
+                      onClearAll={() => setRecordColFilters({})}
+                    />
                     <div style={{ overflowX: 'auto', background: 'var(--bg-primary)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '800px' }}>
                         <thead>
                           <tr style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
-                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>កាលបរិច្ឆេទ</th>
-                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>សៀវភៅ/កម្រិត</th>
-                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ទំព័រដែលបានរៀន</th>
-                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>ខ្លឹមសារបង្រៀន</th>
+                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>
+                              <ColumnHeaderControl
+                                label="កាលបរិច្ឆេទ"
+                                sortField="date"
+                                sortRules={recordSortRules}
+                                onSortRulesChange={setRecordSortRules}
+                                sortType="date"
+                                filterOptions={extractCascadingColumnOptions(classRecsBase, recordColFilters, 'date', recordColExtractors)}
+                                selectedValues={recordColFilters.date || []}
+                                onFilterChange={(vals) => setRecordColFilters((prev) => setColumnFilterValues(prev, 'date', vals))}
+                              />
+                            </th>
+                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>
+                              <ColumnHeaderControl
+                                label="សៀវភៅ/កម្រិត"
+                                sortField="book"
+                                sortRules={recordSortRules}
+                                onSortRulesChange={setRecordSortRules}
+                                filterOptions={extractCascadingColumnOptions(classRecsBase, recordColFilters, 'book', recordColExtractors)}
+                                selectedValues={recordColFilters.book || []}
+                                onFilterChange={(vals) => setRecordColFilters((prev) => setColumnFilterValues(prev, 'book', vals))}
+                              />
+                            </th>
+                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>
+                              <ColumnHeaderControl
+                                label="ទំព័រដែលបានរៀន"
+                                sortField="pages"
+                                sortRules={recordSortRules}
+                                onSortRulesChange={setRecordSortRules}
+                                sortType="number"
+                                filterOptions={extractCascadingColumnOptions(classRecsBase, recordColFilters, 'pages', recordColExtractors)}
+                                selectedValues={recordColFilters.pages || []}
+                                onFilterChange={(vals) => setRecordColFilters((prev) => setColumnFilterValues(prev, 'pages', vals))}
+                              />
+                            </th>
+                            <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500' }}>
+                              <ColumnHeaderControl
+                                label="ខ្លឹមសារបង្រៀន"
+                                sortField="content"
+                                sortRules={recordSortRules}
+                                onSortRulesChange={setRecordSortRules}
+                                filterOptions={extractCascadingColumnOptions(classRecsBase, recordColFilters, 'content', recordColExtractors)}
+                                selectedValues={recordColFilters.content || []}
+                                onFilterChange={(vals) => setRecordColFilters((prev) => setColumnFilterValues(prev, 'content', vals))}
+                              />
+                            </th>
                             <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: '500', width: '100px' }}>សកម្មភាព</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {teachingRecords.filter(r => r.classId === viewingClass.id).sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(record => {
+                          {sortedRecs.map(record => {
                             const b = (viewingClass.books || []).find((bk: any) => bk.id === record.bookId);
                             const percent = b && b.totalPages ? Math.min(100, Math.round((record.pages / b.totalPages) * 100)) : 0;
                             return (
@@ -1818,7 +1986,7 @@ export default function ClassesPage() {
                               </td>
                             </tr>
                           )})}
-                          {teachingRecords.filter(r => r.classId === viewingClass.id).length === 0 && (
+                          {sortedRecs.length === 0 && (
                             <tr>
                               <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>មិនទាន់មានកំណត់ត្រាបង្រៀនទេ</td>
                             </tr>
@@ -1827,10 +1995,46 @@ export default function ClassesPage() {
                       </table>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                                 
-                                {activeTab === 'payments' && (
+                                {activeTab === 'payments' && (() => {
+                                  const payColExtractors: Record<string, (st: any) => unknown> = {
+                                    studentId: (st) => st.studentId || '',
+                                    fullName: (st) => st.fullName || '',
+                                  };
+                                  const payColLabels: Record<string, string> = {
+                                    studentId: 'អត្តលេខ',
+                                    fullName: 'ឈ្មោះសិស្ស',
+                                  };
+                                  for (let m = 1; m <= 12; m++) {
+                                    const mk = `m_${m}`;
+                                    payColLabels[mk] = `ខែ ${m}`;
+                                    payColExtractors[mk] = (st) => {
+                                      const stVal = monthlyPaymentRecords[st.id]?.[m] || '';
+                                      return stVal === 'paid' ? 'បង់រួច' : stVal === 'unpaid' ? 'មិនទាន់បង់' : '';
+                                    };
+                                  }
+                                  const filteredPayStudents = applyColumnFilters(
+                                    enrolledStudents,
+                                    classPaymentColFilters,
+                                    payColExtractors
+                                  );
+                                  const sortedPayStudents = sortRowsByRules(
+                                    filteredPayStudents,
+                                    classPaymentSortRules,
+                                    (st: any, field) => {
+                                      if (field.startsWith('m_')) {
+                                        const m = Number(field.slice(2));
+                                        const stVal = monthlyPaymentRecords[st.id]?.[m] || '';
+                                        return stVal === 'paid' ? 2 : stVal === 'unpaid' ? 1 : 0;
+                                      }
+                                      return st[field] || '';
+                                    }
+                                  );
+
+                                  return (
                                   <div className="animate-fade-in" style={{ padding: '1.5rem' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
                                       <h3 style={{ margin: 0 }}>តាមដានការបង់ប្រាក់ប្រចាំខែ</h3>
@@ -1849,21 +2053,66 @@ export default function ClassesPage() {
                                         />
                                       </div>
                                     </div>
+
+                                    <ActiveColumnFiltersBar
+                                      filters={classPaymentColFilters}
+                                      labels={payColLabels}
+                                      onRemoveKey={(key) =>
+                                        setClassPaymentColFilters((prev) =>
+                                          setColumnFilterValues(prev, key, [])
+                                        )
+                                      }
+                                      onClearAll={() => setClassPaymentColFilters({})}
+                                    />
                                     
                                     <div style={{ overflowX: 'auto', background: 'var(--main-bg)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                                       <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '800px' }}>
                                         <thead>
                                           <tr style={{ background: 'var(--bg-secondary)' }}>
                                             <th style={{ padding: '0.75rem', textAlign: 'left', minWidth: '50px' }}>ល.រ</th>
-                                            <th style={{ padding: '0.75rem', textAlign: 'left', minWidth: '100px' }}>អត្តលេខ</th>
-                                            <th style={{ padding: '0.75rem', textAlign: 'left', minWidth: '150px' }}>ឈ្មោះសិស្ស</th>
-                                            {Array.from({length: 12}, (_, i) => i + 1).map(month => (
-                                              <th key={month} style={{ padding: '0.75rem', textAlign: 'center', minWidth: '45px' }}>{month}</th>
-                                            ))}
+                                            <th style={{ padding: '0.75rem', textAlign: 'left', minWidth: '100px' }}>
+                                              <ColumnHeaderControl
+                                                label="អត្តលេខ"
+                                                sortField="studentId"
+                                                sortRules={classPaymentSortRules}
+                                                onSortRulesChange={setClassPaymentSortRules}
+                                                filterOptions={extractCascadingColumnOptions(enrolledStudents, classPaymentColFilters, 'studentId', payColExtractors)}
+                                                selectedValues={classPaymentColFilters.studentId || []}
+                                                onFilterChange={(vals) => setClassPaymentColFilters((prev) => setColumnFilterValues(prev, 'studentId', vals))}
+                                              />
+                                            </th>
+                                            <th style={{ padding: '0.75rem', textAlign: 'left', minWidth: '150px' }}>
+                                              <ColumnHeaderControl
+                                                label="ឈ្មោះសិស្ស"
+                                                sortField="fullName"
+                                                sortRules={classPaymentSortRules}
+                                                onSortRulesChange={setClassPaymentSortRules}
+                                                filterOptions={extractCascadingColumnOptions(enrolledStudents, classPaymentColFilters, 'fullName', payColExtractors)}
+                                                selectedValues={classPaymentColFilters.fullName || []}
+                                                onFilterChange={(vals) => setClassPaymentColFilters((prev) => setColumnFilterValues(prev, 'fullName', vals))}
+                                              />
+                                            </th>
+                                            {Array.from({length: 12}, (_, i) => i + 1).map(month => {
+                                              const mk = `m_${month}`;
+                                              return (
+                                                <th key={month} style={{ padding: '0.55rem 0.35rem', textAlign: 'center', minWidth: '52px' }}>
+                                                  <ColumnHeaderControl
+                                                    label={String(month)}
+                                                    align="center"
+                                                    sortField={mk}
+                                                    sortRules={classPaymentSortRules}
+                                                    onSortRulesChange={setClassPaymentSortRules}
+                                                    filterOptions={extractCascadingColumnOptions(enrolledStudents, classPaymentColFilters, mk, payColExtractors)}
+                                                    selectedValues={classPaymentColFilters[mk] || []}
+                                                    onFilterChange={(vals) => setClassPaymentColFilters((prev) => setColumnFilterValues(prev, mk, vals))}
+                                                  />
+                                                </th>
+                                              );
+                                            })}
                                           </tr>
                                         </thead>
                                         <tbody>
-                                          {enrolledStudents.map((student: any, idx: number) => (
+                                          {sortedPayStudents.map((student: any, idx: number) => (
                                             <tr key={student.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                                               <td style={{ padding: '0.5rem 0.75rem' }}>{idx + 1}</td>
                                               <td style={{ padding: '0.5rem 0.75rem' }}>{student.studentId}</td>
@@ -1902,7 +2151,8 @@ export default function ClassesPage() {
                                       </table>
                                     </div>
                                   </div>
-                                )}
+                                  );
+                                })()}
 
                                 {activeTab === 'tasks' && (
                   <div style={{ marginTop: '0.5rem' }}>

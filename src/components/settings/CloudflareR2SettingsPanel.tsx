@@ -1,8 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppIcon } from '@/components/AppIcons';
 import { useConfirm } from '@/components/ConfirmDialog';
+import type { SortRule } from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  sortRowsByRules,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import {
   deleteR2File,
   getR2ConnectionStatus,
@@ -84,6 +93,28 @@ export default function CloudflareR2SettingsPanel({
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [r2SortRules, setR2SortRules] = useState<SortRule[]>([
+    { field: 'lastModified', order: 'desc' },
+  ]);
+  const [r2ColFilters, setR2ColFilters] = useState<ColumnFiltersMap>({});
+
+  const r2ColExtractors = useMemo(
+    (): Record<string, (item: R2StoredFileItem) => unknown> => ({
+      fileName: (item) => item.fileName || '',
+      sizeBytes: (item) => formatBytes(item.sizeBytes),
+      lastModified: (item) => formatDateTime(item.lastModified),
+    }),
+    []
+  );
+
+  const displayedFiles = useMemo(() => {
+    const filtered = applyColumnFilters(files, r2ColFilters, r2ColExtractors);
+    return sortRowsByRules(filtered, r2SortRules, (item, field) => {
+      if (field === 'sizeBytes') return item.sizeBytes || 0;
+      if (field === 'lastModified') return item.lastModified ? Date.parse(item.lastModified) : 0;
+      return item.fileName || '';
+    });
+  }, [files, r2ColFilters, r2ColExtractors, r2SortRules]);
 
   const loadFiles = useCallback(async (nextPrefix: string) => {
     setIsLoadingFiles(true);
@@ -913,7 +944,20 @@ export default function CloudflareR2SettingsPanel({
 
         {/* Files Table */}
         {status?.configured && (
-          <div style={{ overflowX: 'auto' }}>
+          <div>
+            <ActiveColumnFiltersBar
+              filters={r2ColFilters}
+              labels={{
+                fileName: 'ឈ្មោះឯកសារ',
+                sizeBytes: 'ទំហំ',
+                lastModified: 'កែប្រែចុងក្រោយ',
+              }}
+              onRemoveKey={(key) =>
+                setR2ColFilters((prev) => setColumnFilterValues(prev, key, []))
+              }
+              onClearAll={() => setR2ColFilters({})}
+            />
+            <div style={{ overflowX: 'auto' }}>
             {isLoadingFiles ? (
               <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
                 កំពុងទាញបញ្ជីឯកសារពី Cloudflare R2...
@@ -951,14 +995,46 @@ export default function CloudflareR2SettingsPanel({
                       textAlign: 'left',
                     }}
                   >
-                    <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700 }}>ឈ្មោះឯកសារ</th>
-                    <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700, whiteSpace: 'nowrap' }}>ទំហំ</th>
-                    <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700, whiteSpace: 'nowrap' }}>កែប្រែចុងក្រោយ</th>
+                    <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700 }}>
+                      <ColumnHeaderControl
+                        label="ឈ្មោះឯកសារ"
+                        sortField="fileName"
+                        sortRules={r2SortRules}
+                        onSortRulesChange={setR2SortRules}
+                        filterOptions={extractCascadingColumnOptions(files, r2ColFilters, 'fileName', r2ColExtractors)}
+                        selectedValues={r2ColFilters.fileName || []}
+                        onFilterChange={(vals) => setR2ColFilters((prev) => setColumnFilterValues(prev, 'fileName', vals))}
+                      />
+                    </th>
+                    <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                      <ColumnHeaderControl
+                        label="ទំហំ"
+                        sortField="sizeBytes"
+                        sortRules={r2SortRules}
+                        onSortRulesChange={setR2SortRules}
+                        sortType="number"
+                        filterOptions={extractCascadingColumnOptions(files, r2ColFilters, 'sizeBytes', r2ColExtractors)}
+                        selectedValues={r2ColFilters.sizeBytes || []}
+                        onFilterChange={(vals) => setR2ColFilters((prev) => setColumnFilterValues(prev, 'sizeBytes', vals))}
+                      />
+                    </th>
+                    <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                      <ColumnHeaderControl
+                        label="កែប្រែចុងក្រោយ"
+                        sortField="lastModified"
+                        sortRules={r2SortRules}
+                        onSortRulesChange={setR2SortRules}
+                        sortType="date"
+                        filterOptions={extractCascadingColumnOptions(files, r2ColFilters, 'lastModified', r2ColExtractors)}
+                        selectedValues={r2ColFilters.lastModified || []}
+                        onFilterChange={(vals) => setR2ColFilters((prev) => setColumnFilterValues(prev, 'lastModified', vals))}
+                      />
+                    </th>
                     <th style={{ padding: '0.52rem 0.6rem', fontWeight: 700, textAlign: 'right' }}>សកម្មភាព</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {files.map((item) => {
+                  {displayedFiles.map((item) => {
                     const preferredLink = item.publicUrl || item.proxyUrl;
                     return (
                       <tr
@@ -1077,6 +1153,7 @@ export default function CloudflareR2SettingsPanel({
                 </tbody>
               </table>
             )}
+            </div>
           </div>
         )}
       </div>

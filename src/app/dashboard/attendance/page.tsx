@@ -4,6 +4,13 @@ import { useRouter } from 'next/navigation';
 import { classService, teacherService, studentService, attendanceService } from '@/services/db';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import MultiSortDropdown, { SortRule } from '@/components/MultiSortDropdown';
+import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import {
+  applyColumnFilters,
+  extractCascadingColumnOptions,
+  setColumnFilterValues,
+  type ColumnFiltersMap,
+} from '@/utils/tableColumnFilter';
 import { usePersistedSortRules } from '@/utils/multiSort';
 import SearchClearButton from '@/components/SearchClearButton';
 import { CLASS_COLORS, CLASS_ICONS } from '@/constants/classAppearance';
@@ -49,9 +56,10 @@ export default function AttendancePage() {
   const [unlockedDayInput, setUnlockedDayInput] = useState(String(nowRef.getDate()));
   const [sortRules, setSortRules] = usePersistedSortRules(
     'bsis_sort_rules_attendance_v1',
-    ['level', 'fullName', 'shift', 'studentId', 'gender', 'absentCount', 'presentCount'],
+    ['level', 'fullName', 'shift', 'studentId', 'gender', 'absentCount', 'presentCount', 'permissionCount'],
     DEFAULT_ATTENDANCE_SORTS
   );
+  const [attColFilters, setAttColFilters] = useState<ColumnFiltersMap>({});
   const [scrollNonce, setScrollNonce] = useState(0);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const stickyNameThRef = useRef<HTMLTableCellElement>(null);
@@ -580,7 +588,24 @@ export default function AttendancePage() {
       };
     });
 
-    const classStudents = [...studentsWithStats].sort((a, b) => {
+    const attColExtractors: Record<string, (st: any) => unknown> = {
+      studentId: (st) => st.studentId || '',
+      fullName: (st) => st.fullName || st.name || '',
+      gender: (st) => st.gender || '',
+      level: (st) => st.level || '',
+      shift: (st) => st.displayShift || '',
+      presentCount: (st) => String(st.presentCount ?? 0),
+      absentCount: (st) => String(st.absentCount ?? 0),
+      permissionCount: (st) => String(st.permissionCount ?? 0),
+    };
+
+    const filteredStudentsWithStats = applyColumnFilters(
+      studentsWithStats,
+      attColFilters,
+      attColExtractors
+    );
+
+    const classStudents = [...filteredStudentsWithStats].sort((a, b) => {
       const activeRules = sortRules.length > 0 ? sortRules : DEFAULT_ATTENDANCE_SORTS;
       for (const { field, order } of activeRules) {
         let comparison = 0;
@@ -853,6 +878,24 @@ export default function AttendancePage() {
           </div>
         </div>
 
+        <ActiveColumnFiltersBar
+          filters={attColFilters}
+          labels={{
+            studentId: 'អត្តលេខ',
+            fullName: 'ឈ្មោះសិស្ស',
+            gender: 'ភេទ',
+            level: 'វគ្គសិក្សា',
+            shift: 'វេនសិក្សា',
+            presentCount: 'មករៀន',
+            absentCount: 'អវត្តមាន',
+            permissionCount: 'ច្បាប់',
+          }}
+          onRemoveKey={(key) =>
+            setAttColFilters((prev) => setColumnFilterValues(prev, key, []))
+          }
+          onClearAll={() => setAttColFilters({})}
+        />
+
         {/* Compact Attendance Table (Modeled after Scores Table) */}
         <div
           ref={tableScrollRef}
@@ -872,7 +915,15 @@ export default function AttendancePage() {
                   ល.រ
                 </th>
                 <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', color: 'var(--text-secondary)', fontSize: '0.8rem', border: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
-                  អត្តលេខ
+                  <ColumnHeaderControl
+                    label="អត្តលេខ"
+                    sortField="studentId"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'studentId', attColExtractors)}
+                    selectedValues={attColFilters.studentId || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'studentId', vals))}
+                  />
                 </th>
                 <th
                   ref={stickyNameThRef}
@@ -890,16 +941,51 @@ export default function AttendancePage() {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  ឈ្មោះសិស្ស
+                  <ColumnHeaderControl
+                    label="ឈ្មោះសិស្ស"
+                    sortField="fullName"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'fullName', attColExtractors)}
+                    selectedValues={attColFilters.fullName || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'fullName', vals))}
+                  />
                 </th>
                 <th style={{ padding: '0.45rem 0.4rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', border: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
-                  ភេទ
+                  <ColumnHeaderControl
+                    label="ភេទ"
+                    align="center"
+                    sortField="gender"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'gender', attColExtractors)}
+                    selectedValues={attColFilters.gender || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'gender', vals))}
+                  />
                 </th>
                 <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', border: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
-                  វគ្គសិក្សា
+                  <ColumnHeaderControl
+                    label="វគ្គសិក្សា"
+                    align="center"
+                    sortField="level"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'level', attColExtractors)}
+                    selectedValues={attColFilters.level || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'level', vals))}
+                  />
                 </th>
                 <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', border: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
-                  វេនសិក្សា
+                  <ColumnHeaderControl
+                    label="វេនសិក្សា"
+                    align="center"
+                    sortField="shift"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'shift', attColExtractors)}
+                    selectedValues={attColFilters.shift || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'shift', vals))}
+                  />
                 </th>
 
                 {daysArray.map((day) => {
@@ -994,20 +1080,59 @@ export default function AttendancePage() {
                   );
                 })}
 
-                <th style={{ padding: '0.25rem', textAlign: 'center', color: '#10b981', verticalAlign: 'bottom', height: '72px', minWidth: '38px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto', fontSize: '0.78rem', fontWeight: 700 }}>
-                    មករៀន
-                  </div>
+                <th style={{ padding: '0.25rem', textAlign: 'center', color: '#10b981', verticalAlign: 'bottom', height: '72px', minWidth: '42px', border: '1px solid var(--border-color)' }}>
+                  <ColumnHeaderControl
+                    label={
+                      <span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontSize: '0.76rem', fontWeight: 700 }}>
+                        មករៀន
+                      </span>
+                    }
+                    align="center"
+                    sortField="presentCount"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    sortType="number"
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'presentCount', attColExtractors)}
+                    selectedValues={attColFilters.presentCount || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'presentCount', vals))}
+                    preferAlignRight
+                  />
                 </th>
-                <th style={{ padding: '0.25rem', textAlign: 'center', color: '#ef4444', verticalAlign: 'bottom', height: '72px', minWidth: '38px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto', fontSize: '0.78rem', fontWeight: 700 }}>
-                    អវត្តមាន
-                  </div>
+                <th style={{ padding: '0.25rem', textAlign: 'center', color: '#ef4444', verticalAlign: 'bottom', height: '72px', minWidth: '42px', border: '1px solid var(--border-color)' }}>
+                  <ColumnHeaderControl
+                    label={
+                      <span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontSize: '0.76rem', fontWeight: 700 }}>
+                        អវត្តមាន
+                      </span>
+                    }
+                    align="center"
+                    sortField="absentCount"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    sortType="number"
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'absentCount', attColExtractors)}
+                    selectedValues={attColFilters.absentCount || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'absentCount', vals))}
+                    preferAlignRight
+                  />
                 </th>
-                <th style={{ padding: '0.25rem', textAlign: 'center', color: '#f59e0b', verticalAlign: 'bottom', height: '72px', minWidth: '38px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: '0 auto', fontSize: '0.78rem', fontWeight: 700 }}>
-                    ច្បាប់
-                  </div>
+                <th style={{ padding: '0.25rem', textAlign: 'center', color: '#f59e0b', verticalAlign: 'bottom', height: '72px', minWidth: '42px', border: '1px solid var(--border-color)' }}>
+                  <ColumnHeaderControl
+                    label={
+                      <span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontSize: '0.76rem', fontWeight: 700 }}>
+                        ច្បាប់
+                      </span>
+                    }
+                    align="center"
+                    sortField="permissionCount"
+                    sortRules={sortRules}
+                    onSortRulesChange={setSortRules}
+                    sortType="number"
+                    filterOptions={extractCascadingColumnOptions(studentsWithStats, attColFilters, 'permissionCount', attColExtractors)}
+                    selectedValues={attColFilters.permissionCount || []}
+                    onFilterChange={(vals) => setAttColFilters((prev) => setColumnFilterValues(prev, 'permissionCount', vals))}
+                    preferAlignRight
+                  />
                 </th>
               </tr>
             </thead>
