@@ -114,6 +114,12 @@ function getPaymentRowHighlightClass(
 
 const PAYMENT_SORT_FIELDS = PAYMENT_SORT_OPTIONS.map((o) => o.value);
 
+const PRINTED_ARCHIVE_SORT_OPTIONS: MultiSortOption[] = [
+  { value: 'printedAt', label: 'ថ្ងៃ Print រួច' },
+  ...PAYMENT_SORT_OPTIONS,
+];
+const PRINTED_ARCHIVE_SORT_FIELDS = PRINTED_ARCHIVE_SORT_OPTIONS.map((o) => o.value);
+
 function compareSortValues(valA: string | number, valB: string | number): number {
   if (typeof valA === 'number' && typeof valB === 'number') {
     return valA - valB;
@@ -172,7 +178,7 @@ export default function PaymentsPage() {
   );
   const [printedArchiveSortRules, setPrintedArchiveSortRules] = usePersistedSortRules(
     'bsis_sort_rules_payments_printed_archive_v1',
-    PAYMENT_SORT_FIELDS,
+    PRINTED_ARCHIVE_SORT_FIELDS,
     []
   );
   const [allStudentsSortRules, setAllStudentsSortRules] = usePersistedSortRules(
@@ -826,6 +832,8 @@ export default function PaymentsPage() {
     field: string
   ): string | number => {
     switch (field) {
+      case 'printedAt':
+        return parseLocalDate(item.printedDateKey)?.getTime() || 0;
       case 'classCode':
         return item.classCode || '';
       case 'fullName':
@@ -1853,6 +1861,27 @@ export default function PaymentsPage() {
 
   const liveModalValidity = formatKhmerValidityPeriod(payValidFrom || payDate, payValidUntil);
 
+  const printedDatePrimaryRule =
+    printedArchiveSortRules[0]?.field === 'printedAt' ? printedArchiveSortRules[0] : null;
+  const printedDateSecondaryRule =
+    !printedDatePrimaryRule
+      ? printedArchiveSortRules.find((r) => r.field === 'printedAt') || null
+      : null;
+
+  const handleTogglePrintedDateSort = () => {
+    setPrintedArchiveSortRules((prev) => {
+      const rest = prev.filter((r) => r.field !== 'printedAt');
+      const first = prev[0];
+      if (first?.field === 'printedAt') {
+        if (first.order === 'desc') {
+          return [{ field: 'printedAt', order: 'asc' }, ...rest];
+        }
+        return rest;
+      }
+      return [{ field: 'printedAt', order: 'desc' }, ...rest];
+    });
+  };
+
   const renderPrintedArchiveTable = (
     entries: typeof printedArchiveEntries,
     emptyText: string
@@ -1885,7 +1914,71 @@ export default function PaymentsPage() {
                 />
               </th>
               <th>លេខវិក្កយបត្រ</th>
-              <th>ថ្ងៃ Print រួច</th>
+              <th>
+                <button
+                  type="button"
+                  onClick={handleTogglePrintedDateSort}
+                  title={
+                    printedDatePrimaryRule?.order === 'desc'
+                      ? 'កំពុងតម្រៀប៖ ថ្ងៃ Print រួច (ថ្មី → ចាស់) — ចុចដើម្បីប្តូរជា ចាស់ → ថ្មី'
+                      : printedDatePrimaryRule?.order === 'asc'
+                        ? 'កំពុងតម្រៀប៖ ថ្ងៃ Print រួច (ចាស់ → ថ្មី) — ចុចដើម្បីដកការតម្រៀប'
+                        : 'ចុចដើម្បីតម្រៀបតាម ថ្ងៃ Print រួច (ថ្មី → ចាស់)'
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.3rem',
+                    padding: '0.18rem 0.42rem',
+                    margin: '-0.18rem -0.42rem',
+                    borderRadius: '7px',
+                    border: 'none',
+                    background: printedDatePrimaryRule
+                      ? 'rgba(16, 185, 129, 0.16)'
+                      : printedDateSecondaryRule
+                        ? 'rgba(79, 70, 229, 0.1)'
+                        : 'transparent',
+                    color: printedDatePrimaryRule
+                      ? '#059669'
+                      : printedDateSecondaryRule
+                        ? '#4f46e5'
+                        : 'inherit',
+                    font: 'inherit',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span>ថ្ងៃ Print រួច</span>
+                  {printedDatePrimaryRule ? (
+                    <AppIcon
+                      name={printedDatePrimaryRule.order === 'asc' ? 'arrow-up' : 'arrow-down'}
+                      size={13}
+                    />
+                  ) : printedDateSecondaryRule ? (
+                    <AppIcon
+                      name={printedDateSecondaryRule.order === 'asc' ? 'arrow-up' : 'arrow-down'}
+                      size={12}
+                      style={{ opacity: 0.7 }}
+                    />
+                  ) : (
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      style={{ opacity: 0.45, flexShrink: 0 }}
+                    >
+                      <path d="M8 9l4-4 4 4" />
+                      <path d="M16 15l-4 4-4-4" />
+                    </svg>
+                  )}
+                </button>
+              </th>
               {renderStudentNameTh('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'color-mix(in srgb, #10b981 9%, var(--modal-bg))')}
               <th>ភេទ</th>
               <th>វគ្គ & វេន</th>
@@ -2449,7 +2542,11 @@ export default function PaymentsPage() {
 
           <MultiSortDropdown
             key={`payments-sort-${activeTab}`}
-            options={PAYMENT_SORT_OPTIONS}
+            options={
+              activeTab === 'printed_archive'
+                ? PRINTED_ARCHIVE_SORT_OPTIONS
+                : PAYMENT_SORT_OPTIONS
+            }
             rules={activeTabSortRules}
             onChange={setActiveTabSortRules}
           />
