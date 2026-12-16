@@ -30,6 +30,13 @@ import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
 import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
 import ClassTodoListPanel from '@/components/classes/ClassTodoListPanel';
 import { useBackClose } from '@/utils/useBackClose';
+import {
+  MISSING_INFO_COLOR,
+  MISSING_INFO_TEXT,
+  getStudentMissingInfo,
+  hasRealStudentPhoto,
+  isBlankStudentValue,
+} from '@/utils/studentMissingInfo';
 
 // 15 Icons
 const ICONS = [
@@ -171,6 +178,7 @@ export default function ClassesPage() {
     [{ field: 'fullName', order: 'asc' }]
   );
   const [classStudentColFilters, setClassStudentColFilters] = useState<ColumnFiltersMap>({});
+  const [onlyMissingClassStudents, setOnlyMissingClassStudents] = useState(false);
   const [recordSortRules, setRecordSortRules] = useState<SortRule[]>([
     { field: 'date', order: 'desc' },
   ]);
@@ -1405,20 +1413,25 @@ export default function ClassesPage() {
 
                   const maleCount = enrolledStudents.filter((s: any) => s.gender === 'ប្រុស').length;
                   const femaleCount = enrolledStudents.filter((s: any) => s.gender === 'ស្រី').length;
+                  const missingStudentsCount = enrolledStudents.filter(
+                    (s: any) => getStudentMissingInfo(s).count > 0
+                  ).length;
 
                   const normalizedQuery = enrolledStudentSearch.trim().toLowerCase();
-                  const filteredEnrolledStudents = normalizedQuery
-                    ? enrolledStudents.filter((s: any) => {
-                        const khName = String(s.fullName || '').toLowerCase();
-                        const enName = String(s.englishName || '').toLowerCase();
-                        const sid = String(s.studentId || '').toLowerCase();
-                        return (
-                          khName.includes(normalizedQuery) ||
-                          enName.includes(normalizedQuery) ||
-                          sid.includes(normalizedQuery)
-                        );
-                      })
-                    : enrolledStudents;
+                  const filteredEnrolledStudents = enrolledStudents.filter((s: any) => {
+                    if (onlyMissingClassStudents && getStudentMissingInfo(s).count === 0) {
+                      return false;
+                    }
+                    if (!normalizedQuery) return true;
+                    const khName = String(s.fullName || '').toLowerCase();
+                    const enName = String(s.englishName || '').toLowerCase();
+                    const sid = String(s.studentId || '').toLowerCase();
+                    return (
+                      khName.includes(normalizedQuery) ||
+                      enName.includes(normalizedQuery) ||
+                      sid.includes(normalizedQuery)
+                    );
+                  });
                   
                   const classStudentColExtractors: Record<string, (s: any) => unknown> = {};
                   const classStudentColLabels: Record<string, string> = {};
@@ -1498,6 +1511,33 @@ export default function ClassesPage() {
                               <span style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', padding: '0.16rem 0.55rem', borderRadius: '12px', fontWeight: '600' }}>សរុប {enrolledStudents.length} នាក់</span>
                               <span style={{ background: 'rgba(236, 72, 153, 0.1)', color: '#ec4899', padding: '0.16rem 0.55rem', borderRadius: '12px', fontWeight: '600' }}>ស្រី {femaleCount} នាក់</span>
                               <span style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10b981', padding: '0.16rem 0.55rem', borderRadius: '12px', fontWeight: '600' }}>ប្រុស {maleCount} នាក់</span>
+                              {missingStudentsCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setOnlyMissingClassStudents((prev) => !prev)}
+                                  title="ចុចដើម្បីច្រោះមើលតែសិស្សដែលខ្វះព័ត៌មាន (មិនរាប់ Google Maps)"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.26rem',
+                                    background: onlyMissingClassStudents
+                                      ? '#dc2626'
+                                      : 'rgba(220, 38, 38, 0.12)',
+                                    color: onlyMissingClassStudents ? '#ffffff' : '#dc2626',
+                                    borderWidth: '1px',
+                                    borderStyle: 'solid',
+                                    borderColor: 'rgba(220, 38, 38, 0.3)',
+                                    padding: '0.16rem 0.58rem',
+                                    borderRadius: '12px',
+                                    fontWeight: 700,
+                                    fontSize: '0.78rem',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <AppIcon name="alert-triangle" size={12} />
+                                  <span>ខ្វះព័ត៌មាន {missingStudentsCount} នាក់</span>
+                                </button>
+                              )}
                               {normalizedQuery && (
                                 <span style={{ background: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed', padding: '0.16rem 0.55rem', borderRadius: '12px', fontWeight: '700' }}>
                                   រកឃើញ {sortedEnrolledStudents.length} / {enrolledStudents.length}
@@ -1668,7 +1708,9 @@ export default function ClassesPage() {
                               </tr>
                             </thead>
                             <tbody>
-                              {sortedEnrolledStudents.map((s: any, index: number) => (
+                              {sortedEnrolledStudents.map((s: any, index: number) => {
+                                const missingInfo = getStudentMissingInfo(s);
+                                return (
                                 <tr key={s.id} onClick={() => setHoveredStudent(hoveredStudent === s.id ? null : s.id)} style={{ cursor: 'pointer', borderBottom: '1px solid var(--border-color)', backgroundColor: s.isDeleted ? 'rgba(239, 68, 68, 0.1)' : (s.status === 'ឈប់រៀន' || s.status === 'ព្យួរការសិក្សា') ? 'rgba(245, 158, 11, 0.1)' : 'transparent' }} className="table-row-hover">
                                   <td className="col-tight" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>{index + 1}</td>
 
@@ -1682,7 +1724,7 @@ export default function ClassesPage() {
                                   {classVisibleColumns.includes('photo') && (
                                     <td className="col-tight" style={{ position: 'relative', textAlign: 'center' }}>
                                       <div className="student-row-avatar" style={{ borderRadius: '50%', background: 'var(--bg-secondary)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto' }}>
-                                        {s.photo && String(s.photo).trim() !== '' ? (
+                                        {hasRealStudentPhoto(s.photo) ? (
                                           <img
                                             src={convertDriveImageLink(s.photo)}
                                             alt={s.fullName}
@@ -1704,6 +1746,28 @@ export default function ClassesPage() {
                                     <td className="student-name-text" style={{ color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
                                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                                         <span>{s.fullName}</span>
+                                        {missingInfo.count > 0 && (
+                                          <span
+                                            title={missingInfo.tooltipText}
+                                            style={{
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '0.18rem',
+                                              padding: '0.06rem 0.36rem',
+                                              borderRadius: '999px',
+                                              fontSize: '0.64rem',
+                                              fontWeight: 700,
+                                              background: 'rgba(220, 38, 38, 0.12)',
+                                              color: '#dc2626',
+                                              borderWidth: '1px',
+                                              borderStyle: 'solid',
+                                              borderColor: 'rgba(220, 38, 38, 0.28)',
+                                            }}
+                                          >
+                                            <AppIcon name="alert-triangle" size={10} />
+                                            <span>ខ្វះ {missingInfo.count}</span>
+                                          </span>
+                                        )}
                                         {s.status === 'ឈប់រៀន' && (
                                           <span style={{ padding: '0.06rem 0.32rem', borderRadius: '999px', fontSize: '0.64rem', fontWeight: 600, background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
                                             ឈប់រៀន
@@ -1757,7 +1821,8 @@ export default function ClassesPage() {
                                     </div>
                                   </td>
                                 </tr>
-                              ))}
+                                );
+                              })}
                               {sortedEnrolledStudents.length === 0 && (
                                 <tr>
                                   <td colSpan={orderedVisibleCols.length + 2} style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
@@ -1778,7 +1843,18 @@ export default function ClassesPage() {
                       </div>
 
                       {/* Centered Student Profile Popup */}
-                      {activeProfileStudent && typeof window !== 'undefined' && createPortal(
+                      {activeProfileStudent && typeof window !== 'undefined' && (() => {
+                        const profileMissing = getStudentMissingInfo(activeProfileStudent);
+                        const renderProfileVal = (val: unknown) =>
+                          !isBlankStudentValue(val) ? (
+                            <strong style={{ color: 'var(--text-primary)' }}>{String(val)}</strong>
+                          ) : (
+                            <strong style={{ color: MISSING_INFO_COLOR, fontWeight: 700 }}>{MISSING_INFO_TEXT}</strong>
+                          );
+                        const enrollFormatted = !isBlankStudentValue(activeProfileStudent.enrollDate)
+                          ? formatDateToDMY(activeProfileStudent.enrollDate)
+                          : '';
+                        return createPortal(
                         <div onClick={() => setHoveredStudent(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 99999, pointerEvents: 'auto', background: 'rgba(0,0,0,0.2)' }}>
                           <div style={{ background: 'var(--main-bg)', border: '1px solid var(--border-color)', borderRadius: '24px', padding: '2rem', width: '90%', maxWidth: '600px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '1.5rem', backdropFilter: 'blur(10px)', position: 'relative' }} onClick={e => e.stopPropagation()}>
                             <button onClick={() => setHoveredStudent(null)} style={{ position: 'absolute', top: '1.5rem', right: '1.5rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: 'none', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 10 }}>
@@ -1786,20 +1862,62 @@ export default function ClassesPage() {
                             </button>
                             {/* Header */}
                             <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center', borderBottom: '1px solid rgba(0,0,0,0.05)', paddingBottom: '1.5rem' }}>
-                              {activeProfileStudent.photo && String(activeProfileStudent.photo).trim() !== '' ? (
+                              {hasRealStudentPhoto(activeProfileStudent.photo) ? (
                                 <img src={convertDriveImageLink(activeProfileStudent.photo)} alt={activeProfileStudent.fullName} onClick={() => setFullScreenPhoto(convertDriveImageLink(activeProfileStudent.photo))} style={{ cursor: 'pointer', width: '100px', height: '100px', borderRadius: '24px', objectFit: 'cover', border: '3px solid var(--accent-primary)', boxShadow: '0 8px 16px rgba(0,0,0,0.1)' }} />
                               ) : (
                                 <div style={{ width: '100px', height: '100px', borderRadius: '24px', background: activeProfileStudent.gender === 'ស្រី' ? 'linear-gradient(135deg, #ec4899, #f43f5e)' : 'linear-gradient(135deg, #3b82f6, #6366f1)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '3rem', border: '3px solid var(--accent-primary)', boxShadow: '0 8px 16px rgba(0,0,0,0.1)' }}>{getFirstLetter(activeProfileStudent.fullName)}</div>
                               )}
                               <div style={{ flex: 1 }}>
                                 <h2 style={{ margin: '0 0 0.25rem 0', fontSize: '1.8rem', fontWeight: 800, color: 'var(--accent-primary)' }}>{activeProfileStudent.fullName}</h2>
-                                <p style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-secondary)', fontWeight: 500 }}>{activeProfileStudent.englishName || 'គ្មានឈ្មោះអង់គ្លេស'}</p>
-                                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
-                                  <span style={{ fontSize: '0.85rem', padding: '0.3rem 0.8rem', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', fontWeight: 700 }}>ID: {activeProfileStudent.studentId}</span>
+                                <p style={{ margin: 0, fontSize: '1.1rem', color: !isBlankStudentValue(activeProfileStudent.englishName) ? 'var(--text-secondary)' : MISSING_INFO_COLOR, fontWeight: !isBlankStudentValue(activeProfileStudent.englishName) ? 500 : 700 }}>
+                                  {!isBlankStudentValue(activeProfileStudent.englishName) ? activeProfileStudent.englishName : MISSING_INFO_TEXT}
+                                </p>
+                                <div style={{ display: 'flex', gap: '0.55rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: '0.85rem', padding: '0.3rem 0.8rem', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', fontWeight: 700 }}>
+                                    ID: {!isBlankStudentValue(activeProfileStudent.studentId) ? activeProfileStudent.studentId : MISSING_INFO_TEXT}
+                                  </span>
                                   <span style={{ fontSize: '0.85rem', padding: '0.3rem 0.8rem', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.1)', color: '#10b981', fontWeight: 700 }}>{activeProfileStudent.status || 'កំពុងសិក្សា'}</span>
+                                  {profileMissing.count > 0 && (
+                                    <span
+                                      title={profileMissing.tooltipText}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.3rem',
+                                        fontSize: '0.82rem',
+                                        padding: '0.3rem 0.72rem',
+                                        borderRadius: '8px',
+                                        background: 'rgba(220, 38, 38, 0.12)',
+                                        color: MISSING_INFO_COLOR,
+                                        fontWeight: 800,
+                                      }}
+                                    >
+                                      <AppIcon name="alert-triangle" size={13} />
+                                      <span>ខ្វះព័ត៌មាន {profileMissing.count} ចំណុច</span>
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
+
+                            {profileMissing.count > 0 && (
+                              <div
+                                style={{
+                                  padding: '0.68rem 0.95rem',
+                                  borderRadius: '12px',
+                                  background: 'rgba(220, 38, 38, 0.08)',
+                                  borderWidth: '1px',
+                                  borderStyle: 'solid',
+                                  borderColor: 'rgba(220, 38, 38, 0.24)',
+                                  color: MISSING_INFO_COLOR,
+                                  fontSize: '0.82rem',
+                                  fontWeight: 700,
+                                  lineHeight: 1.5,
+                                }}
+                              >
+                                ព័ត៌មានដែលខ្វះ ({profileMissing.count})៖ {profileMissing.labels.join(', ')}
+                              </div>
+                            )}
                             
                             {/* Details */}
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
@@ -1809,11 +1927,11 @@ export default function ClassesPage() {
                                   ព័ត៌មានសិក្សា
                                 </h4>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.9rem' }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ថ្នាក់៖</span> <strong style={{ color: 'var(--text-primary)' }}>{viewingClass?.className || activeProfileStudent.className || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>គ្រូបង្រៀន៖</span> <strong style={{ color: 'var(--text-primary)' }}>{viewingClass?.teacherName || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>កម្រិត៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.level || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>វេន៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.shift || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ថ្ងៃចូលរៀន៖</span> <strong style={{ color: 'var(--text-primary)' }}>{formatDateToDMY(activeProfileStudent.enrollDate) || 'N/A'}</strong></div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ថ្នាក់៖</span> {renderProfileVal(viewingClass?.className || activeProfileStudent.className)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>គ្រូបង្រៀន៖</span> {renderProfileVal(viewingClass?.teacherName)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>កម្រិត៖</span> {renderProfileVal(activeProfileStudent.level)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>វេន៖</span> {renderProfileVal(activeProfileStudent.shift)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ថ្ងៃចូលរៀន៖</span> {renderProfileVal(enrollFormatted)}</div>
                                 </div>
                               </div>
 
@@ -1823,23 +1941,23 @@ export default function ClassesPage() {
                                   ជីវប្រវត្តិ & ទំនាក់ទំនង
                                 </h4>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.9rem' }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ភេទ៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.gender || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ថ្ងៃកំណើត៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.dob || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ឪពុក៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.father || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ម្តាយ៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.mother || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>លេខទូរស័ព្ទ៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.phoneNum || 'N/A'}</strong></div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>មធ្យោបាយ៖</span> <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.transport || 'N/A'}</strong></div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ភេទ៖</span> {renderProfileVal(activeProfileStudent.gender)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ថ្ងៃកំណើត៖</span> {renderProfileVal(activeProfileStudent.dob)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ឪពុក៖</span> {renderProfileVal(activeProfileStudent.father)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>ម្តាយ៖</span> {renderProfileVal(activeProfileStudent.mother)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>លេខទូរស័ព្ទ៖</span> {renderProfileVal(activeProfileStudent.phoneNum)}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-secondary)' }}>មធ្យោបាយ៖</span> {renderProfileVal(activeProfileStudent.transport)}</div>
                                 </div>
                               </div>
 
                               <div style={{ gridColumn: '1 / -1', background: 'rgba(59, 130, 246, 0.04)', borderRadius: '16px', padding: '1.25rem', border: '1px solid rgba(59, 130, 246, 0.1)' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.9rem' }}>
-                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>អាសយដ្ឋាន៖</span> <strong style={{ color: 'var(--text-primary)', lineHeight: 1.5 }}>{activeProfileStudent.address || 'N/A'}</strong></div>
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>អាសយដ្ឋាន៖</span> <span style={{ lineHeight: 1.5 }}>{renderProfileVal(activeProfileStudent.address)}</span></div>
                                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>បណ្តាញសង្គម៖</span> 
-                                    {activeProfileStudent.contact ? (activeProfileStudent.contact.startsWith('http') ? <a href={activeProfileStudent.contact} target="_blank" style={{ color: '#3b82f6', fontWeight: 600, textDecoration: 'underline' }}>ចុចទីនេះ</a> : <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.contact}</strong>) : <strong style={{ color: 'var(--text-primary)' }}>N/A</strong>}
+                                    {!isBlankStudentValue(activeProfileStudent.contact) ? (String(activeProfileStudent.contact).startsWith('http') ? <a href={activeProfileStudent.contact} target="_blank" style={{ color: '#3b82f6', fontWeight: 600, textDecoration: 'underline' }}>ចុចទីនេះ</a> : <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.contact}</strong>) : <strong style={{ color: MISSING_INFO_COLOR, fontWeight: 700 }}>{MISSING_INFO_TEXT}</strong>}
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}><span style={{ color: 'var(--text-secondary)', minWidth: '90px' }}>ទីតាំងផ្ទះ៖</span> 
-                                    {activeProfileStudent.location ? (activeProfileStudent.location.startsWith('http') ? <a href={activeProfileStudent.location} target="_blank" style={{ color: '#10b981', fontWeight: 600, textDecoration: 'underline' }}>ផែនទី</a> : <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.location}</strong>) : <strong style={{ color: 'var(--text-primary)' }}>N/A</strong>}
+                                    {!isBlankStudentValue(activeProfileStudent.location) ? (String(activeProfileStudent.location).startsWith('http') ? <a href={activeProfileStudent.location} target="_blank" style={{ color: '#10b981', fontWeight: 600, textDecoration: 'underline' }}>ផែនទី</a> : <strong style={{ color: 'var(--text-primary)' }}>{activeProfileStudent.location}</strong>) : <span style={{ color: 'var(--text-secondary)' }}>មិនបានកំណត់</span>}
                                   </div>
                                 </div>
                               </div>
@@ -1854,7 +1972,8 @@ export default function ClassesPage() {
                           </div>
                         </div>,
                         document.body
-                      )}
+                        );
+                      })()}
                     </>
                   );
                 })()}
