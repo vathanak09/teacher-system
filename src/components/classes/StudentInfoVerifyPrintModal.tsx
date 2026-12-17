@@ -59,7 +59,89 @@ export interface StudentInfoVerifyPrintModalProps {
   allStudents: StudentVerifyRecord[];
   initialClassId?: string | null;
   initialStudentId?: string | null;
+  isAdmin?: boolean;
 }
+
+export interface StudentVerifyEntry {
+  entryKey: string;
+  classInfo: ClassVerifyRecord;
+  student: StudentVerifyRecord;
+  orderInClass: number;
+}
+
+export interface VerifyPrintPage {
+  entries: StudentVerifyEntry[];
+  classLabels: string[];
+  isClassStart?: boolean;
+}
+
+export function computeSafeCardDimensionsMm(
+  layoutMode: LayoutMode,
+  marginMm: number
+): { widthMm: number; heightMm: number } {
+  const spec = LAYOUT_SPECS[layoutMode];
+  const baseW = spec.orientation === 'landscape' ? 297 : 210;
+  const baseH = spec.orientation === 'landscape' ? 210 : 297;
+  const safeMargin = Math.max(0, Math.min(15, Number.isFinite(marginMm) ? marginMm : 6));
+  const innerW = Math.max(100, baseW - safeMargin * 2);
+  const innerH = Math.max(100, baseH - safeMargin * 2);
+  return {
+    widthMm: Number((innerW / spec.cols).toFixed(1)),
+    heightMm: Number((innerH / spec.rows).toFixed(1)),
+  };
+}
+
+export function groupEntriesIntoVerifyPages(
+  entries: StudentVerifyEntry[],
+  perPage: number,
+  separateClassPages: boolean
+): VerifyPrintPage[] {
+  if (entries.length === 0) {
+    return [{ entries: [], classLabels: [] }];
+  }
+  const safePerPage = Math.max(1, perPage);
+  const getLabel = (cls: ClassVerifyRecord) =>
+    cls.className || cls.classCode || '-';
+
+  if (!separateClassPages) {
+    const pages: VerifyPrintPage[] = [];
+    for (let i = 0; i < entries.length; i += safePerPage) {
+      const slice = entries.slice(i, i + safePerPage);
+      pages.push({
+        entries: slice,
+        classLabels: Array.from(new Set(slice.map((e) => getLabel(e.classInfo)))),
+      });
+    }
+    return pages;
+  }
+
+  const pages: VerifyPrintPage[] = [];
+  const buckets = new Map<string, StudentVerifyEntry[]>();
+  const orderKeys: string[] = [];
+  for (const entry of entries) {
+    const key = entry.classInfo.id || getLabel(entry.classInfo);
+    if (!buckets.has(key)) {
+      buckets.set(key, []);
+      orderKeys.push(key);
+    }
+    buckets.get(key)!.push(entry);
+  }
+  for (const key of orderKeys) {
+    const list = buckets.get(key) || [];
+    for (let i = 0; i < list.length; i += safePerPage) {
+      const slice = list.slice(i, i + safePerPage);
+      pages.push({
+        entries: slice,
+        classLabels: [getLabel(slice[0].classInfo)],
+        isClassStart: i === 0,
+      });
+    }
+  }
+  return pages;
+}
+
+const VERIFY_PRINT_MARGIN_STORAGE_KEY = 'bsis_verify_print_margin_mm_v1';
+const VERIFY_MARGIN_PRESETS = [4, 6, 8, 10] as const;
 
 type LayoutMode = 'a6_portrait' | 'a6_landscape' | 'six_landscape';
 type ScopeMode = 'all' | 'missing_only';
@@ -227,10 +309,10 @@ const SLIP_THEMES: SlipTheme[] = [
   },
 ];
 
-// A4 exact CSS cm & 96dpi px dimensions
+// A4 exact CSS cm & 96dpi px dimensions (plus 1.5mm print safety buffer to avoid trailing blank pages)
 const A4_DIMS = {
-  portrait: { wCm: '21cm', hCm: '29.7cm', wPx: 793.7, hPx: 1122.52 },
-  landscape: { wCm: '29.7cm', hCm: '21cm', wPx: 1122.52, hPx: 793.7 },
+  portrait: { wCm: '21cm', hCm: '29.7cm', wPx: 793.7, hPx: 1122.52, printWmm: 209.5, printHmm: 295.5 },
+  landscape: { wCm: '29.7cm', hCm: '21cm', wPx: 1122.52, hPx: 793.7, printWmm: 295.5, printHmm: 208.5 },
 };
 
 const KANTUMRUY_FONT = "'Kantumruy Pro', sans-serif";
@@ -474,7 +556,7 @@ function VerifyFieldRow({
 
   // On 6-up landscape (compact vertical budget), keep label + box inline on same row unless tall
   if (inlineMissing) {
-    const inlineHeight = tall ? '5.4mm' : '4.6mm';
+    const inlineHeight = tall ? '4.8mm' : '4.1mm';
     return (
       <div
         style={{
@@ -503,11 +585,11 @@ function VerifyFieldRow({
 
   const boxHeight = tall
     ? isA6Land
-      ? '9.5mm'
-      : '8.2mm'
+      ? '8.0mm'
+      : '7.4mm'
     : isA6Land
-      ? '5.2mm'
-      : '5.8mm';
+      ? '4.6mm'
+      : '5.0mm';
 
   return (
     <div
@@ -559,7 +641,7 @@ export default function StudentInfoVerifyPrintModal(
   if (!props.isOpen || typeof document === 'undefined') return null;
   return (
     <StudentInfoVerifyPrintModalInner
-      key={`${props.initialClassId || 'all'}__${props.initialStudentId || 'all'}`}
+      key={`${props.initialClassId || 'all'}__${props.initialStudentId || 'all'}__${props.isAdmin ? 'admin' : 'user'}`}
       {...props}
     />
   );
@@ -572,6 +654,7 @@ function StudentInfoVerifyPrintModalInner({
   allStudents,
   initialClassId,
   initialStudentId,
+  isAdmin = false,
 }: StudentInfoVerifyPrintModalProps) {
   const sortedClasses = useMemo(() => {
     return [...(classes || [])].sort((a, b) =>
@@ -583,11 +666,26 @@ function StudentInfoVerifyPrintModalInner({
     );
   }, [classes]);
 
-  const [selectedClassId, setSelectedClassId] = useState<string>(() => {
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>(() => {
     if (initialClassId && classes.some((c) => c.id === initialClassId)) {
-      return initialClassId;
+      return [initialClassId];
     }
-    return sortedClasses[0]?.id || '';
+    return sortedClasses[0]?.id ? [sortedClasses[0].id] : [];
+  });
+  const [separateClassPages, setSeparateClassPages] = useState<boolean>(true);
+  const [pageMarginMm, setPageMarginMm] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(VERIFY_PRINT_MARGIN_STORAGE_KEY);
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed)) {
+          return Math.max(0, Math.min(15, parsed));
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 6;
   });
   const [classSearch, setClassSearch] = useState('');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('a6_portrait');
@@ -606,7 +704,7 @@ function StudentInfoVerifyPrintModalInner({
   const [customTitle, setCustomTitle] = useState<string>('ប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្ស');
   const [instructionNote, setInstructionNote] = useState<string>(DEFAULT_NOTE);
 
-  const [excludedStudentIds, setExcludedStudentIds] = useState<Record<string, boolean>>({});
+  const [excludedEntryKeys, setExcludedEntryKeys] = useState<Record<string, boolean>>({});
   const [singleStudentFocusId, setSingleStudentFocusId] = useState<string | null>(
     () => initialStudentId || null
   );
@@ -618,6 +716,21 @@ function StudentInfoVerifyPrintModalInner({
 
   const layoutSpec = LAYOUT_SPECS[layoutMode];
   const orientation = layoutSpec.orientation;
+  const sheetSpec = A4_DIMS[orientation];
+  const safeCardDims = useMemo(
+    () => computeSafeCardDimensionsMm(layoutMode, pageMarginMm),
+    [layoutMode, pageMarginMm]
+  );
+
+  const updatePageMarginMm = (nextRaw: number) => {
+    const clamped = Math.max(0, Math.min(15, Math.round(nextRaw * 2) / 2));
+    setPageMarginMm(clamped);
+    try {
+      localStorage.setItem(VERIFY_PRINT_MARGIN_STORAGE_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Subscribe to school branding info
   useEffect(() => {
@@ -628,23 +741,30 @@ function StudentInfoVerifyPrintModalInner({
     return () => unsub();
   }, [isOpen]);
 
-  // Inject dynamic @page A4 portrait/landscape CSS rule while modal is open
+  // Inject dedicated dynamic @page & anti-spill margin CSS rule while modal is open
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
-    const styleId = 'bsis-a4-landscape-page-rule';
+    const styleId = 'bsis-verify-a4-page-rule';
     let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
     if (!styleEl) {
       styleEl = document.createElement('style');
       styleEl.id = styleId;
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = `@page { size: A4 ${orientation}; margin: 0; }`;
+    styleEl.textContent = `@page { size: A4 ${orientation}; margin: 0; }
+@media print {
+  body.printing-verify-a4 .verify-a4-sheet {
+    width: ${sheetSpec.printWmm}mm !important;
+    height: ${sheetSpec.printHmm}mm !important;
+    padding: ${pageMarginMm}mm !important;
+  }
+}`;
     return () => {
       const el = document.getElementById(styleId);
       if (el) el.remove();
-      document.body.classList.remove('printing-receipt-a4');
+      document.body.classList.remove('printing-verify-a4');
     };
-  }, [isOpen, orientation]);
+  }, [isOpen, orientation, pageMarginMm, sheetSpec.printWmm, sheetSpec.printHmm]);
 
   // Responsive preview scaling
   useEffect(() => {
@@ -660,10 +780,18 @@ function StudentInfoVerifyPrintModalInner({
     return () => window.removeEventListener('resize', calcScale);
   }, [isOpen, isSidebarOpen, orientation]);
 
-  const activeClass = useMemo(
-    () => sortedClasses.find((c) => c.id === selectedClassId) || sortedClasses[0] || null,
-    [sortedClasses, selectedClassId]
-  );
+  const effectiveSelectedClassIds = useMemo(() => {
+    const validIds = selectedClassIds.filter((id) => sortedClasses.some((c) => c.id === id));
+    if (!isAdmin && validIds.length > 1) return [validIds[0]];
+    return validIds;
+  }, [selectedClassIds, sortedClasses, isAdmin]);
+
+  const selectedClassesList = useMemo(() => {
+    const idSet = new Set(effectiveSelectedClassIds);
+    return sortedClasses.filter((c) => idSet.has(c.id));
+  }, [sortedClasses, effectiveSelectedClassIds]);
+
+  const activeClass = selectedClassesList[0] || null;
 
   const filteredClasses = useMemo(() => {
     const q = classSearch.trim().toLowerCase();
@@ -682,47 +810,66 @@ function StudentInfoVerifyPrintModalInner({
     return map;
   }, [allStudents]);
 
-  const rawClassStudents = useMemo(() => {
-    if (!activeClass) return [];
-    const memberIds = Array.from(new Set(getClassMemberIds(activeClass)));
-    return memberIds
-      .map((id) => {
+  const rawEntries = useMemo<StudentVerifyEntry[]>(() => {
+    const result: StudentVerifyEntry[] = [];
+    for (const cls of selectedClassesList) {
+      const memberIds = Array.from(new Set(getClassMemberIds(cls)));
+      let idx = 0;
+      for (const id of memberIds) {
         const found = studentById.get(id);
-        if (found) return found;
-        const fallback = Array.isArray(activeClass.studentsData)
-          ? activeClass.studentsData.find((x) => x?.id === id)
+        const fallback = !found && Array.isArray(cls.studentsData)
+          ? cls.studentsData.find((x) => x?.id === id)
           : null;
-        return fallback || null;
-      })
-      .filter((x): x is StudentVerifyRecord => Boolean(x));
-  }, [activeClass, studentById]);
+        const st = found || fallback;
+        if (!st) continue;
+        idx += 1;
+        result.push({
+          entryKey: `${cls.id}__${st.id}`,
+          classInfo: cls,
+          student: st,
+          orderInClass: idx,
+        });
+      }
+    }
+    return result;
+  }, [selectedClassesList, studentById]);
 
-  const activeStudentsInClass = useMemo(() => {
-    return rawClassStudents.filter((s) => {
-      if (hideDroppedOut && (s.status === 'ឈប់រៀន' || s.status === 'លុបចេញ')) {
+  const activeEntries = useMemo(() => {
+    return rawEntries.filter((e) => {
+      if (hideDroppedOut && (e.student.status === 'ឈប់រៀន' || e.student.status === 'លុបចេញ')) {
         return false;
       }
       return true;
     });
-  }, [rawClassStudents, hideDroppedOut]);
+  }, [rawEntries, hideDroppedOut]);
 
   const missingOnlyCount = useMemo(
-    () => activeStudentsInClass.filter((s) => getStudentMissingInfo(s).count > 0).length,
-    [activeStudentsInClass]
+    () => activeEntries.filter((e) => getStudentMissingInfo(e.student).count > 0).length,
+    [activeEntries]
   );
 
-  const filteredAndSortedStudents = useMemo(() => {
-    let list = activeStudentsInClass.filter((s) => {
-      if (singleStudentFocusId) {
-        return s.id === singleStudentFocusId;
-      }
-      if (scopeMode === 'missing_only' && getStudentMissingInfo(s).count === 0) {
-        return false;
-      }
-      return true;
-    });
+  const filteredAndSortedEntries = useMemo(() => {
+    const byClassBuckets = new Map<string, StudentVerifyEntry[]>();
+    const classOrder: string[] = [];
 
-    list = [...list].sort((a, b) => {
+    for (const entry of activeEntries) {
+      if (singleStudentFocusId && entry.student.id !== singleStudentFocusId) {
+        continue;
+      }
+      if (!singleStudentFocusId && scopeMode === 'missing_only' && getStudentMissingInfo(entry.student).count === 0) {
+        continue;
+      }
+      const key = entry.classInfo.id;
+      if (!byClassBuckets.has(key)) {
+        byClassBuckets.set(key, []);
+        classOrder.push(key);
+      }
+      byClassBuckets.get(key)!.push(entry);
+    }
+
+    const comparator = (ea: StudentVerifyEntry, eb: StudentVerifyEntry) => {
+      const a = ea.student;
+      const b = eb.student;
       if (sortMode === 'missing_desc') {
         const diff = getStudentMissingInfo(b).count - getStudentMissingInfo(a).count;
         if (diff !== 0) return diff;
@@ -743,25 +890,29 @@ function StudentInfoVerifyPrintModalInner({
         String(b.fullName || b.englishName || ''),
         'km'
       );
-    });
+    };
 
-    return list;
-  }, [activeStudentsInClass, scopeMode, sortMode, singleStudentFocusId]);
+    const output: StudentVerifyEntry[] = [];
+    for (const key of classOrder) {
+      const sorted = [...(byClassBuckets.get(key) || [])].sort(comparator);
+      sorted.forEach((entry, idx) => {
+        output.push({ ...entry, orderInClass: idx + 1 });
+      });
+    }
+    return output;
+  }, [activeEntries, scopeMode, sortMode, singleStudentFocusId]);
 
-  const printableStudents = useMemo(
-    () => filteredAndSortedStudents.filter((s) => !excludedStudentIds[s.id]),
-    [filteredAndSortedStudents, excludedStudentIds]
+  const printableEntries = useMemo(
+    () => filteredAndSortedEntries.filter((e) => !excludedEntryKeys[e.entryKey]),
+    [filteredAndSortedEntries, excludedEntryKeys]
   );
 
-  // Chunk students by layout perPage (4 or 6 slips per A4 sheet)
-  const pages = useMemo(() => {
-    if (printableStudents.length === 0) return [[]] as StudentVerifyRecord[][];
-    const chunks: StudentVerifyRecord[][] = [];
-    for (let i = 0; i < printableStudents.length; i += layoutSpec.perPage) {
-      chunks.push(printableStudents.slice(i, i + layoutSpec.perPage));
-    }
-    return chunks;
-  }, [printableStudents, layoutSpec.perPage]);
+  // Chunk entries by layout perPage (optionally starting each class on its own A4 page)
+  const useClassBreaks = isAdmin && selectedClassesList.length > 1 && separateClassPages;
+  const pages = useMemo(
+    () => groupEntriesIntoVerifyPages(printableEntries, layoutSpec.perPage, useClassBreaks),
+    [printableEntries, layoutSpec.perPage, useClassBreaks]
+  );
 
   const activeTheme = useMemo(
     () => SLIP_THEMES.find((t) => t.id === themeId) || SLIP_THEMES[0],
@@ -775,38 +926,79 @@ function StudentInfoVerifyPrintModalInner({
 
   if (!isOpen || typeof document === 'undefined') return null;
 
-  const sheetSpec = A4_DIMS[orientation];
   const isSixUp = layoutMode === 'six_landscape';
   const isA6Landscape = layoutMode === 'a6_landscape';
-  const classDisplayLabel = activeClass
-    ? activeClass.classCode && activeClass.className && activeClass.classCode !== activeClass.className
-      ? `${activeClass.className} (${activeClass.classCode})`
-      : activeClass.className || activeClass.classCode || '-'
-    : '-';
+  const classDisplayLabel =
+    selectedClassesList.length > 1
+      ? `បានជ្រើស ${selectedClassesList.length} ថ្នាក់`
+      : activeClass
+        ? activeClass.classCode && activeClass.className && activeClass.classCode !== activeClass.className
+          ? `${activeClass.className} (${activeClass.classCode})`
+          : activeClass.className || activeClass.classCode || '-'
+        : 'មិនទាន់ជ្រើសថ្នាក់';
   const todayStr = getTodayFormatted();
 
+  const toggleClassCheckbox = (classId: string) => {
+    setSingleStudentFocusId(null);
+    if (!isAdmin) {
+      setSelectedClassIds([classId]);
+      setExcludedEntryKeys({});
+      return;
+    }
+    setSelectedClassIds((prev) =>
+      prev.includes(classId) ? prev.filter((id) => id !== classId) : [...prev, classId]
+    );
+  };
+
+  const handleSelectAllFilteredClasses = () => {
+    if (!isAdmin) return;
+    setSingleStudentFocusId(null);
+    setSelectedClassIds((prev) => {
+      const merged = new Set(prev);
+      filteredClasses.forEach((c) => merged.add(c.id));
+      return Array.from(merged);
+    });
+  };
+
+  const handleClearAllClasses = () => {
+    if (!isAdmin) return;
+    setSingleStudentFocusId(null);
+    setSelectedClassIds([]);
+    setExcludedEntryKeys({});
+  };
+
   const handlePrint = () => {
-    if (typeof window === 'undefined') return;
-    const styleId = 'bsis-a4-landscape-page-rule';
+    if (typeof window === 'undefined' || printableEntries.length === 0) return;
+    const styleId = 'bsis-verify-a4-page-rule';
     let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
     if (!styleEl) {
       styleEl = document.createElement('style');
       styleEl.id = styleId;
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = `@page { size: A4 ${orientation}; margin: 0; }`;
-    document.body.classList.add('printing-receipt-a4');
+    styleEl.textContent = `@page { size: A4 ${orientation}; margin: 0; }
+@media print {
+  body.printing-verify-a4 .verify-a4-sheet {
+    width: ${sheetSpec.printWmm}mm !important;
+    height: ${sheetSpec.printHmm}mm !important;
+    padding: ${pageMarginMm}mm !important;
+  }
+}`;
+    document.body.classList.add('printing-verify-a4');
 
     let done = false;
     const cleanup = () => {
       if (done) return;
       done = true;
-      document.body.classList.remove('printing-receipt-a4');
+      document.body.classList.remove('printing-verify-a4');
       window.removeEventListener('afterprint', cleanup);
     };
     window.addEventListener('afterprint', cleanup);
-    window.print();
-    setTimeout(cleanup, 1200);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.print();
+      });
+    });
   };
 
   const cardCtrlStyle: React.CSSProperties = {
@@ -834,16 +1026,17 @@ function StudentInfoVerifyPrintModalInner({
     boxSizing: 'border-box',
   };
 
-  const renderSlipCard = (student: StudentVerifyRecord, orderNum: number, slotIndex: number) => {
+  const renderSlipCard = (entry: StudentVerifyEntry, orderNum: number, slotIndex: number) => {
+    const { student, classInfo } = entry;
     const isNotFirstCol = slotIndex % layoutSpec.cols !== 0;
     const isNotFirstRow = slotIndex >= layoutSpec.cols;
     const missing = getStudentMissingInfo(student);
     const enrollFormatted = !isBlankStudentValue(student.enrollDate)
       ? formatDateToDMY(student.enrollDate)
       : '';
-    const classNameVal = activeClass?.className || student.className;
-    const teacherNameVal = activeClass?.teacherName;
-    const shiftVal = student.shift || activeClass?.shift;
+    const classNameVal = classInfo?.className || classInfo?.classCode || student.className;
+    const teacherNameVal = classInfo?.teacherName;
+    const shiftVal = student.shift || classInfo?.shift;
 
     const cutLineBorderColor = showCutLines ? '#94a3b8' : 'transparent';
 
@@ -872,15 +1065,17 @@ function StudentInfoVerifyPrintModalInner({
 
     return (
       <div
-        key={student.id || `slot-${orderNum}`}
+        key={entry.entryKey || `slot-${orderNum}`}
         style={{
-          width: `${layoutSpec.cardWidthMm}mm`,
-          height: `${layoutSpec.cardHeightMm}mm`,
+          width: '100%',
+          height: '100%',
+          minWidth: 0,
+          minHeight: 0,
           boxSizing: 'border-box',
-          padding: isSixUp ? '2.2mm 2.5mm' : isA6Landscape ? '2.8mm 3.4mm' : '3.2mm 3.6mm',
+          padding: isSixUp ? '1.8mm 2.0mm' : isA6Landscape ? '2.2mm 2.7mm' : '2.5mm 2.9mm',
           display: 'flex',
           flexDirection: 'column',
-          gap: isSixUp ? '1.2mm' : isA6Landscape ? '1.5mm' : '1.9mm',
+          gap: isSixUp ? '0.95mm' : isA6Landscape ? '1.25mm' : '1.5mm',
           background: '#ffffff',
           color: '#0f172a',
           fontFamily: KANTUMRUY_FONT,
@@ -1344,7 +1539,7 @@ function StudentInfoVerifyPrintModalInner({
   return createPortal(
     <div
       ref={portalRootRef}
-      id="payment-print-portal-root"
+      id="student-verify-print-portal-root"
       style={{
         position: 'fixed',
         inset: 0,
@@ -1401,7 +1596,7 @@ function StudentInfoVerifyPrintModalInner({
               ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្ស (A4)
             </div>
             <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-              ថ្នាក់ {classDisplayLabel} • {printableStudents.length} នាក់ • {pages.length} ទំព័រ ({layoutSpec.fullLabel})
+              {classDisplayLabel} • {printableEntries.length} នាក់ • {pages.length} ទំព័រ • គែម {pageMarginMm}mm ({layoutSpec.fullLabel})
             </div>
           </div>
         </div>
@@ -1472,11 +1667,17 @@ function StudentInfoVerifyPrintModalInner({
                 '.receipt-a4-sheets-container .receipt-a4-preview-scale > *'
               )
             }
-            fileNameBase={`student-verify-${layoutMode}-${(activeClass?.classCode || activeClass?.className || 'class').replace(/\s+/g, '-')}`}
+            fileNameBase={`student-verify-${layoutMode}-${
+              selectedClassesList.length > 1
+                ? `${selectedClassesList.length}-classes`
+                : (activeClass?.classCode || activeClass?.className || 'class').replace(/\s+/g, '-')
+            }`}
+            disabled={printableEntries.length === 0}
           />
 
           <button
             type="button"
+            disabled={printableEntries.length === 0}
             onClick={handlePrint}
             style={{
               display: 'inline-flex',
@@ -1485,11 +1686,15 @@ function StudentInfoVerifyPrintModalInner({
               padding: '0.45rem 0.95rem',
               borderRadius: '8px',
               border: 'none',
-              background: 'linear-gradient(135deg, #4f46e5, #4338ca)',
+              background:
+                printableEntries.length === 0
+                  ? '#475569'
+                  : 'linear-gradient(135deg, #4f46e5, #4338ca)',
               color: '#ffffff',
               fontWeight: 800,
               fontSize: '0.82rem',
-              cursor: 'pointer',
+              cursor: printableEntries.length === 0 ? 'not-allowed' : 'pointer',
+              opacity: printableEntries.length === 0 ? 0.7 : 1,
             }}
           >
             <AppIcon name="printer" size={15} />
@@ -1561,16 +1766,40 @@ function StudentInfoVerifyPrintModalInner({
                     cursor: 'pointer',
                   }}
                 >
-                  បង្ហាញសិស្សទាំងអស់ក្នុងថ្នាក់ ({activeStudentsInClass.length})
+                  បង្ហាញសិស្សទាំងអស់ក្នុងថ្នាក់ ({activeEntries.length})
                 </button>
               </div>
             )}
 
-            {/* Card 1: Select Class */}
+            {/* Card 1: Select Class (Multi-class Checkbox for Admin, Single for Teacher) */}
             <div style={cardCtrlStyle}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#a5b4fc', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <AppIcon name="users" size={14} />
-                <span>ជ្រើសរើសថ្នាក់រៀន ({sortedClasses.length})</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#a5b4fc', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <AppIcon name="users" size={14} />
+                  <span>
+                    {isAdmin
+                      ? `ជ្រើសថ្នាក់រៀន (${selectedClassesList.length}/${sortedClasses.length})`
+                      : `ជ្រើសរើសថ្នាក់រៀន (${sortedClasses.length})`}
+                  </span>
+                </div>
+                {isAdmin && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.68rem' }}>
+                    <button
+                      type="button"
+                      onClick={handleSelectAllFilteredClasses}
+                      style={{ background: 'none', border: 'none', color: '#818cf8', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                    >
+                      ជ្រើសទាំងអស់
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearAllClasses}
+                      style={{ background: 'none', border: 'none', color: '#94a3b8', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      ដកទាំងអស់
+                    </button>
+                  </div>
+                )}
               </div>
               <div style={{ position: 'relative' }}>
                 <input
@@ -1586,19 +1815,54 @@ function StudentInfoVerifyPrintModalInner({
                   rightOffset="0.35rem"
                 />
               </div>
-              <div style={{ maxHeight: '132px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.24rem' }}>
+              <div style={{ maxHeight: '150px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.24rem' }}>
                 {filteredClasses.map((cls) => {
-                  const active = cls.id === activeClass?.id;
+                  const active = effectiveSelectedClassIds.includes(cls.id);
                   const count = getClassMemberIds(cls).length;
+                  if (isAdmin) {
+                    return (
+                      <label
+                        key={cls.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.42rem',
+                          padding: '0.35rem 0.48rem',
+                          borderRadius: '7px',
+                          borderWidth: '1px',
+                          borderStyle: 'solid',
+                          borderColor: active ? '#818cf8' : 'transparent',
+                          background: active ? 'rgba(99, 102, 241, 0.22)' : 'rgba(15, 23, 42, 0.55)',
+                          color: active ? '#ffffff' : '#cbd5e1',
+                          fontSize: '0.73rem',
+                          fontWeight: active ? 800 : 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: 1 }}>
+                          <input
+                            type="checkbox"
+                            checked={active}
+                            onChange={() => toggleClassCheckbox(cls.id)}
+                            style={{ flexShrink: 0 }}
+                          />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {cls.className || cls.classCode}
+                            {cls.teacherName ? ` • ${cls.teacherName}` : ''}
+                          </span>
+                        </span>
+                        <span style={{ fontSize: '0.67rem', opacity: 0.85, flexShrink: 0 }}>
+                          {count}
+                        </span>
+                      </label>
+                    );
+                  }
                   return (
                     <button
                       key={cls.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedClassId(cls.id);
-                        setSingleStudentFocusId(null);
-                        setExcludedStudentIds({});
-                      }}
+                      onClick={() => toggleClassCheckbox(cls.id)}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -1628,6 +1892,28 @@ function StudentInfoVerifyPrintModalInner({
                   );
                 })}
               </div>
+              {isAdmin && selectedClassesList.length > 1 && (
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.42rem',
+                    fontSize: '0.71rem',
+                    color: '#cbd5e1',
+                    background: 'rgba(15, 23, 42, 0.55)',
+                    padding: '0.34rem 0.48rem',
+                    borderRadius: '7px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={separateClassPages}
+                    onChange={(e) => setSeparateClassPages(e.target.checked)}
+                  />
+                  <span>ចាប់ផ្តើមទំព័រ A4 ថ្មីសម្រាប់ថ្នាក់នីមួយៗ</span>
+                </label>
+              )}
             </div>
 
             {/* Card 2: Paper Split & Font Size (Kantumruy Pro) */}
@@ -1665,11 +1951,64 @@ function StudentInfoVerifyPrintModalInner({
                     >
                       <span>{spec.fullLabel}</span>
                       <span style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
-                        {spec.cardWidthMm}×{spec.cardHeightMm}mm
+                        {safeCardDims.widthMm}×{safeCardDims.heightMm}mm
                       </span>
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Safe Print Margin Control (prevents printer edge clipping) */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.26rem', marginTop: '0.15rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.7rem', color: '#94a3b8', fontWeight: 700 }}>
+                  <span>គែមក្រដាស (Margin កុំឱ្យដាច់)៖</span>
+                  <span style={{ color: '#6ee7b7' }}>{pageMarginMm}mm</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.26rem' }}>
+                  {VERIFY_MARGIN_PRESETS.map((mm) => (
+                    <button
+                      key={mm}
+                      type="button"
+                      onClick={() => updatePageMarginMm(mm)}
+                      style={{
+                        flex: 1,
+                        padding: '0.26rem 0.2rem',
+                        borderRadius: '6px',
+                        borderWidth: '1px',
+                        borderStyle: 'solid',
+                        borderColor: Math.abs(pageMarginMm - mm) < 0.01 ? '#34d399' : '#334155',
+                        background: Math.abs(pageMarginMm - mm) < 0.01 ? 'rgba(16, 185, 129, 0.22)' : '#0f172a',
+                        color: '#f8fafc',
+                        fontSize: '0.69rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {mm}mm
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={0}
+                    max={15}
+                    step={0.5}
+                    aria-label="គែមក្រដាស A4 (mm)"
+                    value={pageMarginMm}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (!Number.isFinite(val)) return;
+                      updatePageMarginMm(val);
+                    }}
+                    style={{
+                      ...inputCtrlStyle,
+                      width: '48px',
+                      padding: '0.24rem 0.3rem',
+                      textAlign: 'center',
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                    }}
+                  />
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '0.15rem' }}>
@@ -1734,7 +2073,7 @@ function StudentInfoVerifyPrintModalInner({
                     cursor: 'pointer',
                   }}
                 >
-                  ទាំងអស់ ({activeStudentsInClass.length})
+                  ទាំងអស់ ({activeEntries.length})
                 </button>
                 <button
                   type="button"
@@ -1929,7 +2268,7 @@ function StudentInfoVerifyPrintModalInner({
                   padding: 0,
                 }}
               >
-                <span>ជ្រើសសិស្សម្នាក់ៗ ({printableStudents.length}/{filteredAndSortedStudents.length})</span>
+                <span>ជ្រើសសិស្សម្នាក់ៗ ({printableEntries.length}/{filteredAndSortedEntries.length})</span>
                 <AppIcon
                   name="chevron-down"
                   size={14}
@@ -1945,7 +2284,7 @@ function StudentInfoVerifyPrintModalInner({
                   <div style={{ display: 'flex', gap: '0.6rem', fontSize: '0.72rem' }}>
                     <button
                       type="button"
-                      onClick={() => setExcludedStudentIds({})}
+                      onClick={() => setExcludedEntryKeys({})}
                       style={{ background: 'none', border: 'none', color: '#818cf8', fontWeight: 700, cursor: 'pointer', padding: 0 }}
                     >
                       ជ្រើសទាំងអស់
@@ -1954,10 +2293,10 @@ function StudentInfoVerifyPrintModalInner({
                       type="button"
                       onClick={() => {
                         const allOff: Record<string, boolean> = {};
-                        filteredAndSortedStudents.forEach((s) => {
-                          allOff[s.id] = true;
+                        filteredAndSortedEntries.forEach((entry) => {
+                          allOff[entry.entryKey] = true;
                         });
-                        setExcludedStudentIds(allOff);
+                        setExcludedEntryKeys(allOff);
                       }}
                       style={{ background: 'none', border: 'none', color: '#94a3b8', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                     >
@@ -1966,12 +2305,13 @@ function StudentInfoVerifyPrintModalInner({
                   </div>
 
                   <div style={{ maxHeight: '190px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.22rem' }}>
-                    {filteredAndSortedStudents.map((st, idx: number) => {
-                      const checked = !excludedStudentIds[st.id];
+                    {filteredAndSortedEntries.map((entry, idx: number) => {
+                      const st = entry.student;
+                      const checked = !excludedEntryKeys[entry.entryKey];
                       const missCount = getStudentMissingInfo(st).count;
                       return (
                         <label
-                          key={st.id}
+                          key={entry.entryKey}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -1988,15 +2328,18 @@ function StudentInfoVerifyPrintModalInner({
                             type="checkbox"
                             checked={checked}
                             onChange={() =>
-                              setExcludedStudentIds((prev) => ({
+                              setExcludedEntryKeys((prev) => ({
                                 ...prev,
-                                [st.id]: checked,
+                                [entry.entryKey]: checked,
                               }))
                             }
                           />
                           <span style={{ opacity: 0.65, width: '18px' }}>{idx + 1}.</span>
                           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {st.fullName || st.englishName}
+                            {selectedClassesList.length > 1
+                              ? ` (${entry.classInfo.classCode || entry.classInfo.className || '-'})`
+                              : ''}
                           </span>
                           {missCount > 0 ? (
                             <span
@@ -2037,10 +2380,16 @@ function StudentInfoVerifyPrintModalInner({
               width: '100%',
             }}
           >
-            {pages.map((pageStudents, pageIdx) => {
-              const startIndex = pageIdx * layoutSpec.perPage;
+            {pages.map((pageObj, pageIdx) => {
+              const pageEntries = pageObj.entries;
+              const pageClassSummary =
+                pageObj.classLabels.length > 0 ? pageObj.classLabels.join(', ') : '';
               return (
-                <div key={`a4-verify-page-${pageIdx}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <div
+                  key={`a4-verify-page-${pageIdx}`}
+                  className="verify-a4-page-block"
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+                >
                   <div
                     className="no-print"
                     style={{
@@ -2051,7 +2400,9 @@ function StudentInfoVerifyPrintModalInner({
                       color: '#94a3b8',
                     }}
                   >
-                    ទំព័រទី {pageIdx + 1} / {pages.length} • {layoutSpec.fullLabel} ({orientation === 'landscape' ? '29.7×21cm' : '21×29.7cm'})
+                    ទំព័រទី {pageIdx + 1} / {pages.length}
+                    {pageClassSummary ? ` • ថ្នាក់ ${pageClassSummary}` : ''}
+                    {` • ${layoutSpec.fullLabel} • គែម ${pageMarginMm}mm`}
                   </div>
 
                   <div
@@ -2072,7 +2423,7 @@ function StudentInfoVerifyPrintModalInner({
                       }}
                     >
                       <div
-                        className="receipt-a4-sheet"
+                        className="receipt-a4-sheet verify-a4-sheet"
                         data-print-grid="true"
                         style={{
                           width: sheetSpec.wCm,
@@ -2081,14 +2432,14 @@ function StudentInfoVerifyPrintModalInner({
                           color: '#0f172a',
                           boxShadow: '0 16px 40px rgba(0, 0, 0, 0.45)',
                           boxSizing: 'border-box',
-                          padding: 0,
+                          padding: `${pageMarginMm}mm`,
                           fontFamily: KANTUMRUY_FONT,
                           overflow: 'hidden',
                           WebkitPrintColorAdjust: 'exact',
                           printColorAdjust: 'exact',
                         }}
                       >
-                        {pageStudents.length === 0 ? (
+                        {pageEntries.length === 0 ? (
                           <div
                             style={{
                               width: '100%',
@@ -2104,20 +2455,30 @@ function StudentInfoVerifyPrintModalInner({
                             }}
                           >
                             <AppIcon name="users" size={28} />
-                            <span>មិនមានសិស្សសម្រាប់បង្ហាញតាមការច្រោះនេះទេ</span>
+                            <span>
+                              {selectedClassesList.length === 0
+                                ? 'សូមចុចគ្រីសជ្រើសរើសថ្នាក់រៀនយ៉ាងតិច ១'
+                                : 'មិនមានសិស្សសម្រាប់បង្ហាញតាមការច្រោះនេះទេ'}
+                            </span>
                           </div>
                         ) : (
                           <div
                             style={{
                               width: '100%',
                               height: '100%',
+                              minWidth: 0,
+                              minHeight: 0,
                               display: 'grid',
-                              gridTemplateColumns: `repeat(${layoutSpec.cols}, 1fr)`,
-                              gridTemplateRows: `repeat(${layoutSpec.rows}, 1fr)`,
+                              gridTemplateColumns: `repeat(${layoutSpec.cols}, minmax(0, 1fr))`,
+                              gridTemplateRows: `repeat(${layoutSpec.rows}, minmax(0, 1fr))`,
+                              boxSizing: 'border-box',
+                              borderWidth: showCutLines ? '0.6pt' : '0',
+                              borderStyle: 'dashed',
+                              borderColor: showCutLines ? '#94a3b8' : 'transparent',
                             }}
                           >
-                            {pageStudents.map((st, idx: number) =>
-                              renderSlipCard(st, startIndex + idx + 1, idx)
+                            {pageEntries.map((entry, idx: number) =>
+                              renderSlipCard(entry, entry.orderInClass, idx)
                             )}
                           </div>
                         )}

@@ -3603,6 +3603,109 @@ th.bsis-resizable-th {
     break-after: auto !important;
   }
 
+  /* Student Info Verification A4 Print: safe margin + zero page-spill */
+  html:has(body.printing-verify-a4),
+  body.printing-verify-a4 {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-verify-a4 > *:not(#student-verify-print-portal-root) {
+    display: none !important;
+  }
+
+  body.printing-verify-a4 #student-verify-print-portal-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body.printing-verify-a4 #student-verify-print-portal-root .no-print,
+  body.printing-verify-a4 .print-left-sidebar {
+    display: none !important;
+  }
+
+  body.printing-verify-a4 .print-workspace-body,
+  body.printing-verify-a4 .print-preview-stage {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-verify-a4 .receipt-a4-sheets-container {
+    display: block !important;
+    width: auto !important;
+    gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.printing-verify-a4 .verify-a4-page-block {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  body.printing-verify-a4 .verify-a4-page-block:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
+  body.printing-verify-a4 .receipt-a4-page-wrapper {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    position: static !important;
+  }
+
+  body.printing-verify-a4 .receipt-a4-preview-scale {
+    transform: none !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-verify-a4 .verify-a4-sheet {
+    transform: none !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-verify-a4 .verify-a4-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   body.printing-exam-notice > *:not(#exam-notice-print-portal-root) {
     display: none !important;
   }
@@ -4735,6 +4838,7 @@ th.bsis-resizable-th {
 .cert-richtext-box,
 .bsis-print-doc-sheet,
 #payment-print-portal-root,
+#student-verify-print-portal-root,
 #exam-notice-print-portal-root {
   --app-ui-scale: 1;
   --app-icon-scale: 1;

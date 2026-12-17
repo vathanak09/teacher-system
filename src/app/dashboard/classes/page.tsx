@@ -2952,6 +2952,7 @@ export default function ClassesPage() {
         allStudents={allStudents}
         initialClassId={viewingClass?.id || null}
         initialStudentId={infoVerifyInitialStudentId}
+        isAdmin={role === 'admin'}
       />
 
       <StudentTaskTrackerModal
