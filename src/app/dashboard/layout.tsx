@@ -458,8 +458,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     router.push('/');
   };
 
-  if (!role) return null;
-
   const commTeachers = useMemo<MessengerTeacherContact[]>(() => {
     return (allTeachers || [])
       .filter((t) => t && t.id)
@@ -501,6 +499,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     commRole === 'admin'
       ? actualUserName || userName || 'Admin'
       : switchedTeacherName || userName || 'គ្រូបង្រៀន';
+
+  if (!role) return null;
 
   const roleKhmer = role === 'admin' ? 'អ្នកគ្រប់គ្រង' : role === 'teacher' ? 'គ្រូបង្រៀន' : 'សិស្ស';
   const allowedLinks = NAV_LINKS.filter((link) => link.roles.includes(role));
