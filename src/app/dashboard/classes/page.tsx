@@ -839,7 +839,8 @@ export default function ClassesPage() {
                 title="រៀបចំ និងព្រីនរូបថតសិស្សក្នុងថ្នាក់លើក្រដាស A4"
               >
                 <AppIcon name="camera" size={16} />
-                <span>ព្រីនរូបថត (A4)</span>
+                <span className="class-btn-full">ព្រីនរូបថត (A4)</span>
+                <span className="class-btn-short">រូបថត</span>
               </button>
 
               <button
@@ -869,7 +870,8 @@ export default function ClassesPage() {
                 title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 (4/ទំព័រ A4) មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ"
               >
                 <AppIcon name="file-text" size={16} />
-                <span>ព្រីនផ្ទៀងផ្ទាត់ (A6)</span>
+                <span className="class-btn-full">ព្រីនផ្ទៀងផ្ទាត់ (A6)</span>
+                <span className="class-btn-short">ផ្ទៀងផ្ទាត់</span>
               </button>
 
               <button
@@ -894,7 +896,8 @@ export default function ClassesPage() {
                 title="បើកផ្ទាំងតាមដានការងារសិស្ស (Check + 1/2/3 Column + Screenshot)"
               >
                 <AppIcon name="clipboard-check" size={16} />
-                <span>តាមដានការងារសិស្ស</span>
+                <span className="class-btn-full">តាមដានការងារសិស្ស</span>
+                <span className="class-btn-short">តាមដាន</span>
               </button>
 
               <button
@@ -1236,45 +1239,49 @@ export default function ClassesPage() {
           {viewingClass ? (
             <div className="glass-panel class-detail-panel" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '600px' }}>
               <div className="class-detail-header" style={{ background: `${COLORS.find(c => c.id === viewingClass.color)?.value || COLORS[0].value}15` }}>
-                <div style={{ flex: '1 1 320px', minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.5rem' }}>
-                    <div style={{ color: COLORS.find(c => c.id === viewingClass.color)?.value || COLORS[0].value }}>
+                <div style={{ flex: '1 1 220px', minWidth: 0, maxWidth: '100%' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', marginBottom: '0.4rem', minWidth: 0 }}>
+                    <div style={{ color: COLORS.find(c => c.id === viewingClass.color)?.value || COLORS[0].value, flexShrink: 0 }}>
                        {ICONS.find(i => i.id === viewingClass.icon)?.icon || ICONS[0].icon}
                     </div>
-                    <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'var(--text-primary)', margin: 0 }}>ថ្នាក់ {viewingClass.className} {viewingClass.classCode && `(${viewingClass.classCode})`}</h2>
+                    <h2 style={{ fontSize: '1.35rem', fontWeight: 'bold', color: 'var(--text-primary)', margin: 0, wordBreak: 'break-word' }}>ថ្នាក់ {viewingClass.className} {viewingClass.classCode && `(${viewingClass.classCode})`}</h2>
                   </div>
-                  <p style={{ color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', margin: 0 }}>
+                  <p style={{ color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center', margin: 0, fontSize: '0.88rem' }}>
                     <span><strong style={{ color: 'var(--text-primary)' }}>គ្រូ៖</strong> {viewingClass.teacherName || 'មិនទាន់កំណត់'}</span>
                     <span>•</span>
                     <span><strong style={{ color: 'var(--text-primary)' }}>ម៉ោង៖</strong> {viewingClass.time || 'មិនទាន់កំណត់'}</span>
                     <span>•</span>
                     <span>{viewingClass.shift}</span>
                   </p>
-                  {viewingClass.description && <p style={{ color: 'var(--text-secondary)', marginTop: '0.5rem', marginBottom: 0, fontStyle: 'italic' }}>{viewingClass.description}</p>}
+                  {viewingClass.description && <p style={{ color: 'var(--text-secondary)', marginTop: '0.45rem', marginBottom: 0, fontStyle: 'italic' }}>{viewingClass.description}</p>}
                 </div>
 
-                {/* Class Print Photos, Edit & Delete Actions inside Class Detail Header */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0, flexWrap: 'wrap' }}>
+                {/* Class Print Photos, Verify, Task Tracker, Edit & Delete Actions inside Class Detail Header */}
+                <div className="class-detail-actions">
                   <button
                     type="button"
                     onClick={() => setIsPhotoPrintOpen(true)}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.4rem',
-                      padding: '0.48rem 0.85rem',
+                      gap: '0.35rem',
+                      padding: '0.45rem 0.78rem',
                       background: 'rgba(16, 185, 129, 0.14)',
                       color: '#059669',
-                      border: '1px solid rgba(16, 185, 129, 0.38)',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(16, 185, 129, 0.38)',
                       borderRadius: '10px',
                       cursor: 'pointer',
                       fontWeight: 700,
-                      fontSize: '0.84rem',
+                      fontSize: '0.82rem',
+                      whiteSpace: 'nowrap',
                     }}
                     title="ព្រីនបញ្ជីរូបថតសិស្សថ្នាក់នេះលើក្រដាស A4"
                   >
-                    <AppIcon name="printer" size={15} />
-                    <span>ព្រីនរូបថត A4</span>
+                    <AppIcon name="printer" size={14} />
+                    <span className="class-btn-full">ព្រីនរូបថត A4</span>
+                    <span className="class-btn-short">រូប A4</span>
                   </button>
                   <button
                     type="button"
@@ -1285,8 +1292,8 @@ export default function ClassesPage() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.4rem',
-                      padding: '0.48rem 0.85rem',
+                      gap: '0.35rem',
+                      padding: '0.45rem 0.78rem',
                       background: 'rgba(139, 92, 246, 0.14)',
                       color: '#7c3aed',
                       borderWidth: '1px',
@@ -1295,12 +1302,14 @@ export default function ClassesPage() {
                       borderRadius: '10px',
                       cursor: 'pointer',
                       fontWeight: 700,
-                      fontSize: '0.84rem',
+                      fontSize: '0.82rem',
+                      whiteSpace: 'nowrap',
                     }}
                     title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 លើក្រដាស A4 (មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ)"
                   >
-                    <AppIcon name="file-text" size={15} />
-                    <span>ព្រីនផ្ទៀងផ្ទាត់ A6</span>
+                    <AppIcon name="file-text" size={14} />
+                    <span className="class-btn-full">ព្រីនផ្ទៀងផ្ទាត់ A6</span>
+                    <span className="class-btn-short">ផ្ទៀងផ្ទាត់</span>
                   </button>
                   <button
                     type="button"
@@ -1308,20 +1317,24 @@ export default function ClassesPage() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.4rem',
-                      padding: '0.48rem 0.85rem',
+                      gap: '0.35rem',
+                      padding: '0.45rem 0.78rem',
                       background: 'rgba(99, 102, 241, 0.14)',
                       color: '#4f46e5',
-                      border: '1px solid rgba(99, 102, 241, 0.38)',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(99, 102, 241, 0.38)',
                       borderRadius: '10px',
                       cursor: 'pointer',
                       fontWeight: 700,
-                      fontSize: '0.84rem',
+                      fontSize: '0.82rem',
+                      whiteSpace: 'nowrap',
                     }}
                     title="តាមដានការងារសិស្សក្នុងថ្នាក់នេះ (Check + 1/2/3 Column + Screenshot)"
                   >
-                    <AppIcon name="clipboard-check" size={15} />
-                    <span>តាមដានការងារសិស្ស</span>
+                    <AppIcon name="clipboard-check" size={14} />
+                    <span className="class-btn-full">តាមដានការងារសិស្ស</span>
+                    <span className="class-btn-short">តាមដាន</span>
                   </button>
                   <button
                     type="button"
@@ -1329,19 +1342,24 @@ export default function ClassesPage() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.4rem',
-                      padding: '0.48rem 0.85rem',
+                      gap: '0.35rem',
+                      padding: '0.45rem 0.78rem',
                       background: 'rgba(59, 130, 246, 0.14)',
                       color: '#2563eb',
-                      border: '1px solid rgba(59, 130, 246, 0.35)',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(59, 130, 246, 0.35)',
                       borderRadius: '10px',
                       cursor: 'pointer',
                       fontWeight: 700,
-                      fontSize: '0.84rem',
+                      fontSize: '0.82rem',
+                      whiteSpace: 'nowrap',
                     }}
+                    title="កែប្រែថ្នាក់"
                   >
-                    <AppIcon name="edit" size={15} />
-                    <span>កែប្រែថ្នាក់</span>
+                    <AppIcon name="edit" size={14} />
+                    <span className="class-btn-full">កែប្រែថ្នាក់</span>
+                    <span className="class-btn-short">កែ</span>
                   </button>
                   <button
                     type="button"
@@ -1349,19 +1367,24 @@ export default function ClassesPage() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.4rem',
-                      padding: '0.48rem 0.85rem',
+                      gap: '0.35rem',
+                      padding: '0.45rem 0.78rem',
                       background: 'rgba(239, 68, 68, 0.12)',
                       color: '#dc2626',
-                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(239, 68, 68, 0.35)',
                       borderRadius: '10px',
                       cursor: 'pointer',
                       fontWeight: 700,
-                      fontSize: '0.84rem',
+                      fontSize: '0.82rem',
+                      whiteSpace: 'nowrap',
                     }}
+                    title="លុបថ្នាក់"
                   >
-                    <AppIcon name="trash" size={15} />
-                    <span>លុបថ្នាក់</span>
+                    <AppIcon name="trash" size={14} />
+                    <span className="class-btn-full">លុបថ្នាក់</span>
+                    <span className="class-btn-short">លុប</span>
                   </button>
                 </div>
               </div>
