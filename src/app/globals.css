@@ -2706,6 +2706,208 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   background-color: color-mix(in srgb, #eab308 24%, var(--modal-bg));
 }
 
+/* Tab 2: Print Queue — Yellow Highlight (Light & Dark) */
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue {
+  background-color: rgba(250, 204, 21, 0.14);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue td:first-child {
+  box-shadow: inset 3.5px 0 0 rgba(217, 119, 6, 0.85);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue td.pay-student-col {
+  background-color: color-mix(in srgb, #facc15 16%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue:hover {
+  background-color: rgba(250, 204, 21, 0.24);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #facc15 26%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue.is-checked {
+  background-color: rgba(250, 204, 21, 0.28);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #facc15 30%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue {
+  background-color: rgba(250, 204, 21, 0.12);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue td.pay-student-col {
+  background-color: color-mix(in srgb, #eab308 14%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue:hover {
+  background-color: rgba(250, 204, 21, 0.2);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #eab308 22%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue.is-checked {
+  background-color: rgba(250, 204, 21, 0.24);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-print-queue.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #eab308 26%, var(--modal-bg));
+}
+
+/* Tab 3: Printed Archive — Green Highlight (Light & Dark) */
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed {
+  background-color: rgba(16, 185, 129, 0.1);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed td:first-child {
+  box-shadow: inset 3.5px 0 0 rgba(16, 185, 129, 0.85);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed td.pay-student-col {
+  background-color: color-mix(in srgb, #10b981 12%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed:hover {
+  background-color: rgba(16, 185, 129, 0.18);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #10b981 20%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed.is-checked {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-printed.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #10b981 24%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-printed {
+  background-color: rgba(16, 185, 129, 0.11);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-printed td.pay-student-col {
+  background-color: color-mix(in srgb, #10b981 13%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-printed:hover {
+  background-color: rgba(16, 185, 129, 0.19);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-printed:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #10b981 21%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-printed.is-checked {
+  background-color: rgba(16, 185, 129, 0.23);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-printed.is-checked td.pay-student-col {
+  background-color: color-mix(in srgb, #10b981 25%, var(--modal-bg));
+}
+
+/* Tab 4: All Students — Ocean Blue Highlight (Light & Dark) */
+.table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean {
+  background-color: rgba(14, 165, 233, 0.09);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean td:first-child {
+  box-shadow: inset 3.5px 0 0 rgba(2, 132, 199, 0.78);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean td.pay-student-col {
+  background-color: color-mix(in srgb, #0ea5e9 11%, var(--modal-bg));
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean:hover {
+  background-color: rgba(14, 165, 233, 0.17);
+}
+.table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #0ea5e9 19%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean {
+  background-color: rgba(14, 165, 233, 0.12);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean td.pay-student-col {
+  background-color: color-mix(in srgb, #0284c7 14%, var(--modal-bg));
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean:hover {
+  background-color: rgba(14, 165, 233, 0.2);
+}
+[data-theme="dark"] .table-responsive table.payments-sticky-table tbody tr.pay-row-all-ocean:hover td.pay-student-col {
+  background-color: color-mix(in srgb, #0284c7 22%, var(--modal-bg));
+}
+
+/* Synced Top Horizontal Scrollbar for Wide Tables */
+.top-sync-scrollbar {
+  height: 15px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.55) transparent;
+}
+.top-sync-scrollbar::-webkit-scrollbar {
+  height: 11px;
+}
+.top-sync-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.top-sync-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.5);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.top-sync-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(59, 130, 246, 0.78);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+[data-theme="dark"] .top-sync-scrollbar {
+  scrollbar-color: rgba(148, 163, 184, 0.55) transparent;
+}
+[data-theme="dark"] .top-sync-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* Universal Table Column Width Resizer (App Tables & Print Modal Tables) */
+th.bsis-resizable-th {
+  position: relative;
+}
+.bsis-col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 8;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bsis-col-resize-handle::after {
+  content: '';
+  width: 2px;
+  height: 56%;
+  max-height: 22px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.28);
+  transition: background-color 0.14s ease, height 0.14s ease, width 0.14s ease;
+}
+.bsis-col-resize-handle:hover::after,
+.bsis-col-resize-handle.is-dragging::after {
+  width: 3px;
+  height: 78%;
+  background: #3b82f6;
+}
+.bsis-col-resize-guide {
+  position: fixed;
+  width: 2px;
+  background: #3b82f6;
+  z-index: 120000;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.2);
+}
+.bsis-col-resize-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+}
+@media print {
+  .bsis-col-resize-handle,
+  .bsis-col-resize-guide {
+    display: none !important;
+  }
+}
+
 /* Payment Status Badges (Light & Dark High-Contrast) */
 .pay-status-pill {
   display: inline-flex;

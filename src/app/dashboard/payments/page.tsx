@@ -15,6 +15,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown, { MultiSortOption, SortRule } from '@/components/MultiSortDropdown';
 import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import TopSyncedScrollTable from '@/components/table/TopSyncedScrollTable';
 import {
   applyColumnFilters,
   extractCascadingColumnOptions,
@@ -108,14 +109,15 @@ function isUpcomingPaymentRow(item: StudentBillingInfo, upcomingLimit: number): 
 function getPaymentRowHighlightClass(
   item: StudentBillingInfo,
   upcomingLimit: number,
-  isChecked = false
+  isChecked = false,
+  normalClass = 'pay-row-normal'
 ): string {
   const base =
     item.statusKey === 'overdue' || item.statusKey === 'due'
       ? 'pay-row-due-overdue'
       : isUpcomingPaymentRow(item, upcomingLimit)
         ? 'pay-row-upcoming'
-        : 'pay-row-normal';
+        : normalClass;
   return isChecked ? `${base} is-checked` : base;
 }
 
@@ -166,7 +168,25 @@ export default function PaymentsPage() {
     headerLogoUrl: DEFAULT_RECEIPT_HEADER_DRIVE_URL,
     paymentNote: '',
   });
-  const [fallbackStudentSheetUrl, setFallbackStudentSheetUrl] = useState('');
+  const [showSummaryCards, setShowSummaryCards] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('bsis_payments_show_summary_cards_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggleSummaryCards = () => {
+    setShowSummaryCards((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('bsis_payments_show_summary_cards_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   // Filters & Tabs
   const [activeTab, setActiveTab] = useState<ActiveTab>('due_overdue');
@@ -289,9 +309,7 @@ export default function PaymentsPage() {
   const [selectedPrintedIds, setSelectedPrintedIds] = useState<string[]>([]);
   const [isUpdatingPrintStatus, setIsUpdatingPrintStatus] = useState(false);
 
-  // Sync & Toast State
-  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
-  const [isSyncSettingsOpen, setIsSyncSettingsOpen] = useState(false);
+  // Toast State
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   // Record Payment Modal State
@@ -337,7 +355,6 @@ export default function PaymentsPage() {
   useBackClose(Boolean(historyStudentBilling), () => setHistoryStudentBilling(null), 'payments:student-history');
   useBackClose(Boolean(auditHistoryTarget), () => setAuditHistoryTarget(null), 'payments:audit-history');
   useBackClose(Boolean(editingStudentModal), () => setEditingStudentModal(null), 'payments:edit-student');
-  useBackClose(isSyncSettingsOpen, () => setIsSyncSettingsOpen(false), 'payments:sync-settings');
   useBackClose(isBatchPrintCountOpen, () => setIsBatchPrintCountOpen(false), 'payments:batch-print-count');
 
   // Sticky & auto-compact / manually resizable Student Name column across all payment tabs
@@ -548,11 +565,6 @@ export default function PaymentsPage() {
         }));
       }
     });
-    const unsubStudentSettings = settingsService.subscribeOne('studentSettings', (docData) => {
-      if (docData?.googleSheetUrl) {
-        setFallbackStudentSheetUrl(docData.googleSheetUrl);
-      }
-    });
 
     return () => {
       unsubStudents();
@@ -560,7 +572,6 @@ export default function PaymentsPage() {
       unsubTeachers();
       unsubPayments();
       unsubPaymentSettings();
-      unsubStudentSettings();
     };
   }, [router]);
 
@@ -774,13 +785,6 @@ export default function PaymentsPage() {
       })
     );
   }, [dueOverdueBaseList, tabColFilters.due_overdue, billingColExtractors, dueOverdueSortRules]);
-
-  // All Due/Overdue rows for Sync (ignores temporary UI sub-filter except class/search if desired — let's sync full active due/overdue cleanly!)
-  const dueRowsForSync = useMemo(() => {
-    return billingList
-      .filter((b) => b.statusKey === 'due' || b.statusKey === 'overdue')
-      .sort((a, b) => b.overdueDays - a.overdueDays);
-  }, [billingList]);
 
   // Paid Student Records List (សិស្សដែលបង់រួច)
   const paidMonthOptions = useMemo(() => {
@@ -1105,9 +1109,6 @@ export default function PaymentsPage() {
   const primaryPrintedArchiveEntries = isPrintedArchiveExplicitlyFiltered
     ? printedArchiveEntries
     : currentMonthPrintedEntries;
-
-  // Combined paid entries for Google Sheets Sync
-  const paidEntries = allEnrichedPaidEntries;
 
   // Keep selections clean when due/queue/archive items change
   useEffect(() => {
@@ -1862,111 +1863,6 @@ export default function PaymentsPage() {
     }
   };
 
-  const extractSpreadsheetId = (rawUrl: string): string => {
-    const trimmed = (rawUrl || '').trim();
-    if (!trimmed) return '';
-    const match = trimmed.match(/\/d\/([a-zA-Z0-9-_]+)/);
-    if (match?.[1]) return match[1];
-    if (trimmed.length > 20 && !trimmed.includes('/')) return trimmed;
-    return '';
-  };
-
-  const effectiveSheetUrl = syncSettings.googleSheetUrl || fallbackStudentSheetUrl;
-
-  const handleSyncToGoogleSheets = async () => {
-    const spreadsheetId = extractSpreadsheetId(effectiveSheetUrl);
-    if (!spreadsheetId) {
-      showToast('សូមចូលកំណត់ Link Google Sheets ជាមុនសិន!', 'error');
-      setIsSyncSettingsOpen(true);
-      return;
-    }
-
-    const dueRows = dueRowsForSync.map((item, idx) => [
-      idx + 1,
-      item.student.studentId || '',
-      item.student.fullName || '',
-      item.student.gender || '',
-      item.student.shift || '',
-      item.student.level || '',
-      item.monthsDue,
-      formatDMYSlash(item.dueDateStr),
-      item.amountDue,
-      item.overdueDays,
-      item.roomAndTeacher || '',
-    ]);
-
-    const paidRows = paidEntries.map((row) => [
-      row.receiptNo,
-      row.studentIdCode,
-      row.studentName,
-      row.gender,
-      row.shift,
-      row.level,
-      formatDMYSlash(row.enrollDateStr),
-      formatDMYSlash(row.validUntil),
-      row.validityPeriod,
-      row.roomAndTeacher || '',
-    ]);
-
-    setIsSyncingSheets(true);
-    try {
-      const res = await fetch('/api/sync-payments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          spreadsheetId,
-          dueSheetName: syncSettings.dueSheetName || 'សិស្សដល់ថ្ងៃនិងលើសថ្ងៃ',
-          paidSheetName: syncSettings.paidSheetName || 'សិស្សបង់រួច',
-          dueRows,
-          paidRows,
-        }),
-      });
-      const result = await res.json();
-      if (!res.ok) {
-        showToast(result.error || 'Sync ទៅ Google Sheets បរាជ័យ!', 'error');
-        return;
-      }
-      showToast(
-        `Sync រួចរាល់! (ដល់ថ្ងៃ/លើសថ្ងៃ៖ ${result.dueCount} នាក់, បង់រួច៖ ${result.paidCount} ជួរ)`
-      );
-    } catch (error: any) {
-      showToast(`មានបញ្ហា៖ ${error.message}`, 'error');
-    } finally {
-      setIsSyncingSheets(false);
-    }
-  };
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const resolvedUpcoming = Math.max(
-      1,
-      Math.min(365, Math.round(Number(syncSettings.upcomingDays) || DEFAULT_UPCOMING_PAYMENT_DAYS))
-    );
-    try {
-      await settingsService.add(
-        {
-          ...syncSettings,
-          upcomingDays: resolvedUpcoming,
-          upcomingDaysExplicit: true,
-          id: 'paymentSyncSettings',
-        },
-        'paymentSyncSettings'
-      );
-      setCustomUpcomingDays(resolvedUpcoming);
-      setCustomUpcomingDaysInput(String(resolvedUpcoming));
-      try {
-        window.localStorage.setItem(UPCOMING_PAYMENT_DAYS_STORAGE_KEY, String(resolvedUpcoming));
-      } catch {
-        // ignore
-      }
-      setIsSyncSettingsOpen(false);
-      showToast('បានរក្សាទុកការកំណត់ដោយជោគជ័យ!');
-    } catch (error) {
-      console.error('Failed saving payment settings', error);
-      showToast('មានបញ្ហាក្នុងការរក្សាទុកការកំណត់!', 'error');
-    }
-  };
-
   if (role !== 'admin') return null;
 
   const liveModalValidity = formatKhmerValidityPeriod(payValidFrom || payDate, payValidUntil);
@@ -2055,21 +1951,26 @@ export default function PaymentsPage() {
 
   const renderPrintedArchiveTable = (
     entries: typeof printedArchiveEntries,
-    emptyText: string
+    emptyText: string,
+    wrapCard = false
   ) => {
     const entryIds = entries.map((r) => String(r.payment.id));
     const allInGroupSelected =
       entryIds.length > 0 && entryIds.every((id) => selectedPrintedIds.includes(id));
 
     return (
-      <div
-        className="table-responsive"
-        style={{ overflowX: 'auto' }}
+      <TopSyncedScrollTable
         onScroll={handleTableHorizontalScroll('printed_archive')}
+        cardClassName={wrapCard ? 'glass-panel' : undefined}
+        cardStyle={
+          wrapCard
+            ? { overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }
+            : undefined
+        }
       >
         <table {...getPaymentsTableProps('printed_archive', '1200px')}>
           <thead>
-            <tr style={{ background: 'rgba(16, 185, 129, 0.08)', borderBottom: '1px solid var(--border-color)' }}>
+            <tr style={{ background: 'rgba(16, 185, 129, 0.12)', borderBottom: '1px solid var(--border-color)' }}>
               <th style={{ width: '42px', textAlign: 'center' }}>
                 <input
                   type="checkbox"
@@ -2084,12 +1985,13 @@ export default function PaymentsPage() {
                   }}
                 />
               </th>
+              <th style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>ជម្រើស</th>
               <th>{renderPaidHeader('printed_archive', 'លេខវិក្កយបត្រ', 'receiptNo', 'receiptNo')}</th>
               <th>{renderPaidHeader('printed_archive', 'ថ្ងៃ Print រួច', 'printedAt', 'printedAt', 'date')}</th>
               {renderStudentNameTh(
                 'printed_archive',
                 renderPaidHeader('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'fullName', 'fullName'),
-                'color-mix(in srgb, #10b981 9%, var(--modal-bg))'
+                'color-mix(in srgb, #10b981 13%, var(--modal-bg))'
               )}
               <th>{renderPaidHeader('printed_archive', 'ភេទ', 'gender', 'gender')}</th>
               <th>{renderPaidHeader('printed_archive', 'វគ្គ & វេន', 'levelShift', 'shift')}</th>
@@ -2097,7 +1999,6 @@ export default function PaymentsPage() {
               <th>{renderPaidHeader('printed_archive', 'ថ្ងៃបង់បន្ទាប់', 'dueDate', 'dueDate', 'date')}</th>
               <th>{renderPaidHeader('printed_archive', 'ទឹកប្រាក់', 'fee', 'fee', 'number')}</th>
               <th>{renderPaidHeader('printed_archive', 'បន្ទប់ & គ្រូ', 'roomAndTeacher', 'teacherName')}</th>
-              <th style={{ textAlign: 'right' }}>ជម្រើស</th>
             </tr>
           </thead>
           <tbody>
@@ -2107,9 +2008,9 @@ export default function PaymentsPage() {
               return (
                 <tr
                   key={idStr}
+                  className={isChecked ? 'pay-row-printed is-checked' : 'pay-row-printed'}
                   style={{
                     borderBottom: '1px solid var(--border-color)',
-                    background: isChecked ? 'rgba(16, 185, 129, 0.05)' : 'transparent',
                   }}
                 >
                   <td style={{ textAlign: 'center' }}>
@@ -2125,6 +2026,82 @@ export default function PaymentsPage() {
                       }
                     />
                   </td>
+                  <td className="actions-cell" style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center', flexWrap: 'nowrap' }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openStudentQuickEdit(
+                            row.student || row.payment.studentDocId || row.payment.studentId,
+                            row.roomAndTeacher
+                          )
+                        }
+                        className="btn btn-outline"
+                        style={{
+                          padding: '0.22rem 0.44rem',
+                          fontSize: '0.74rem',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.2rem',
+                          flexShrink: 0,
+                        }}
+                        title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
+                      >
+                        <AppIcon name="edit" size={12} />
+                        <span>កែ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintDoc({
+                            type: 'receipt',
+                            ...buildReceiptItem(row),
+                            roomAndTeacher: row.roomAndTeacher,
+                          })
+                        }
+                        className="btn btn-outline"
+                        style={{
+                          padding: '0.22rem 0.46rem',
+                          fontSize: '0.74rem',
+                          borderColor: '#3b82f6',
+                          color: '#3b82f6',
+                        }}
+                        title="Print វិក្កយបត្រម្តងទៀត"
+                      >
+                        Print
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isUpdatingPrintStatus}
+                        onClick={() => handleMovePaymentsToQueue([idStr])}
+                        className="btn btn-outline"
+                        style={{
+                          padding: '0.22rem 0.46rem',
+                          fontSize: '0.74rem',
+                          borderColor: '#f59e0b',
+                          color: '#d97706',
+                        }}
+                        title="ផ្ទេរត្រឡប់ទៅត្រូវ Print វិញ"
+                      >
+                        ផ្ទេរ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePayment(row.payment)}
+                        className="btn"
+                        style={{
+                          padding: '0.22rem 0.44rem',
+                          fontSize: '0.74rem',
+                          background: 'rgba(239, 68, 68, 0.12)',
+                          color: '#ef4444',
+                          border: 'none',
+                        }}
+                        title="លុបវិក្កយបត្រ"
+                      >
+                        លុប
+                      </button>
+                    </div>
+                  </td>
                   <td>
                     <strong style={{ color: '#059669' }}>{row.receiptNo}</strong>
                   </td>
@@ -2133,7 +2110,7 @@ export default function PaymentsPage() {
                       style={{
                         padding: '0.18rem 0.5rem',
                         borderRadius: '999px',
-                        background: 'rgba(16, 185, 129, 0.12)',
+                        background: 'rgba(16, 185, 129, 0.14)',
                         color: '#059669',
                         fontWeight: 700,
                         fontSize: '0.78rem',
@@ -2146,11 +2123,6 @@ export default function PaymentsPage() {
                   <td
                     className="pay-student-col"
                     title={row.studentName || ''}
-                    style={{
-                      background: isChecked
-                        ? 'color-mix(in srgb, #10b981 7%, var(--modal-bg))'
-                        : 'var(--modal-bg)',
-                    }}
                   >
                     <div className="pay-student-name" style={{ fontWeight: 700 }}>{row.studentName || '-'}</div>
                     <div className="pay-student-id-sub" style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
@@ -2169,7 +2141,7 @@ export default function PaymentsPage() {
                       style={{
                         padding: '0.2rem 0.55rem',
                         borderRadius: '8px',
-                        background: 'rgba(16, 185, 129, 0.12)',
+                        background: 'rgba(16, 185, 129, 0.14)',
                         color: '#059669',
                         fontWeight: 600,
                         fontSize: '0.84rem',
@@ -2181,81 +2153,6 @@ export default function PaymentsPage() {
                   <td style={{ fontWeight: 600 }}>{formatDMYSlash(row.validUntil) || '-'}</td>
                   <td style={{ fontWeight: 700 }}>{formatRiels(row.amount)}</td>
                   <td>{row.roomAndTeacher || '-'}</td>
-                  <td className="actions-cell" style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openStudentQuickEdit(
-                            row.student || row.payment.studentDocId || row.payment.studentId,
-                            row.roomAndTeacher
-                          )
-                        }
-                        className="btn btn-outline"
-                        style={{
-                          padding: '0.3rem 0.55rem',
-                          fontSize: '0.78rem',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          flexShrink: 0,
-                        }}
-                        title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
-                      >
-                        <AppIcon name="edit" size={13} />
-                        <span>ព័ត៌មាន</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPrintDoc({
-                            type: 'receipt',
-                            ...buildReceiptItem(row),
-                            roomAndTeacher: row.roomAndTeacher,
-                          })
-                        }
-                        className="btn btn-outline"
-                        style={{
-                          padding: '0.3rem 0.6rem',
-                          fontSize: '0.8rem',
-                          borderColor: '#3b82f6',
-                          color: '#3b82f6',
-                        }}
-                        title="Print វិក្កយបត្រម្តងទៀត"
-                      >
-                        Print ម្តងទៀត
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isUpdatingPrintStatus}
-                        onClick={() => handleMovePaymentsToQueue([idStr])}
-                        className="btn btn-outline"
-                        style={{
-                          padding: '0.3rem 0.55rem',
-                          fontSize: '0.8rem',
-                          borderColor: '#f59e0b',
-                          color: '#d97706',
-                        }}
-                        title="ផ្ទេរត្រឡប់ទៅត្រូវ Print វិញ"
-                      >
-                        ផ្ទេរវិញ
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePayment(row.payment)}
-                        className="btn"
-                        style={{
-                          padding: '0.3rem 0.55rem',
-                          fontSize: '0.8rem',
-                          background: 'rgba(239, 68, 68, 0.1)',
-                          color: '#ef4444',
-                          border: 'none',
-                        }}
-                      >
-                        លុប
-                      </button>
-                    </div>
-                  </td>
                 </tr>
               );
             })}
@@ -2268,7 +2165,7 @@ export default function PaymentsPage() {
             )}
           </tbody>
         </table>
-      </div>
+      </TopSyncedScrollTable>
     );
   };
 
@@ -2312,7 +2209,7 @@ export default function PaymentsPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 800 }}>ការបង់ប្រាក់សិស្ស</h1>
           <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            គណនាស្វ័យប្រវត្តិតាមថ្ងៃខួបចូលរៀនរបស់សិស្សម្នាក់ៗ ព្រមទាំងបញ្ជូនទៅ Google Sheets និង Print ក្នុងកម្មវិធី
+            គណនាស្វ័យប្រវត្តិតាមថ្ងៃខួបចូលរៀនរបស់សិស្សម្នាក់ៗ និង Print វិក្កយបត្រ/លិខិតជូនដំណឹងក្នុងកម្មវិធី
           </p>
         </div>
 
@@ -2397,66 +2294,28 @@ export default function PaymentsPage() {
 
           <button
             type="button"
-            onClick={handleSyncToGoogleSheets}
-            disabled={isSyncingSheets}
+            onClick={toggleSummaryCards}
             className="btn btn-outline"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.55rem 1rem',
-              borderColor: '#10b981',
-              color: '#10b981',
-              fontWeight: 600,
+              gap: '0.42rem',
+              padding: '0.55rem 0.9rem',
+              borderColor: showSummaryCards ? 'var(--border-color)' : '#0284c7',
+              color: showSummaryCards ? 'var(--text-secondary)' : '#0284c7',
+              background: showSummaryCards ? 'transparent' : 'rgba(2, 132, 199, 0.08)',
+              fontWeight: 700,
             }}
+            title={showSummaryCards ? 'លាក់កាតព័ត៌មានទាំង ៤ ខាងលើ' : 'បង្ហាញកាតព័ត៌មានទាំង ៤'}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-              <polyline points="17 2 22 7 17 12" />
-              <line x1="22" y1="7" x2="9" y2="7" />
-            </svg>
-            {isSyncingSheets ? 'កំពុង Sync...' : 'Sync ទៅ Google Sheets'}
-          </button>
-
-          {effectiveSheetUrl && (
-            <a
-              href={effectiveSheetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-outline"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.55rem 0.9rem',
-                textDecoration: 'none',
-              }}
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
-              បើក Sheet
-            </a>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setIsSyncSettingsOpen(true)}
-            className="btn btn-outline"
-            style={{ padding: '0.55rem 0.75rem', display: 'flex', alignItems: 'center' }}
-            title="ការកំណត់ Google Sheets & វិក្កយបត្រ"
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
+            <AppIcon name="eye" size={15} />
+            <span>{showSummaryCards ? 'លាក់កាត (៤)' : 'បង្ហាញកាត (៤)'}</span>
           </button>
         </div>
       </div>
 
-      {/* Summary Cards */}
+      {/* Summary Cards (Toggleable) */}
+      {showSummaryCards && (
       <div
         style={{
           display: 'grid',
@@ -2520,12 +2379,12 @@ export default function PaymentsPage() {
           style={{
             padding: '1.1rem 1.25rem',
             borderRadius: '16px',
-            border: '1px solid rgba(79, 70, 229, 0.25)',
-            background: 'rgba(79, 70, 229, 0.06)',
+            border: '1px solid rgba(217, 119, 6, 0.3)',
+            background: 'rgba(250, 204, 21, 0.08)',
             cursor: 'pointer',
           }}
         >
-          <div style={{ fontSize: '0.85rem', color: '#4f46e5', fontWeight: 700 }}>
+          <div style={{ fontSize: '0.85rem', color: '#b45309', fontWeight: 700 }}>
             វិក្កយបត្រត្រូវ Print / Print រួច
           </div>
           <div style={{ fontSize: '1.65rem', fontWeight: 800, margin: '0.25rem 0' }}>
@@ -2558,6 +2417,7 @@ export default function PaymentsPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Tabs & Filters Bar */}
       <div
@@ -2581,7 +2441,7 @@ export default function PaymentsPage() {
             {
               id: 'print_queue' as ActiveTab,
               label: `ត្រូវ Print (${printQueueEntries.length})`,
-              color: '#4f46e5',
+              color: '#d97706',
             },
             {
               id: 'printed_archive' as ActiveTab,
@@ -2591,7 +2451,7 @@ export default function PaymentsPage() {
             {
               id: 'all_students' as ActiveTab,
               label: `សិស្សទាំងអស់ (${filteredAllStudents.length})`,
-              color: 'var(--primary-color)',
+              color: '#0284c7',
             },
           ].map((tab) => {
             const active = activeTab === tab.id;
@@ -3307,8 +3167,11 @@ export default function PaymentsPage() {
             onClearAll={() => clearTabColFilters('due_overdue')}
           />
 
-          <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
-            <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('due_overdue')}>
+          <TopSyncedScrollTable
+            onScroll={handleTableHorizontalScroll('due_overdue')}
+            cardClassName="glass-panel"
+            cardStyle={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}
+          >
               <table {...getPaymentsTableProps('due_overdue', '1440px')}>
                 <thead>
                   <tr style={{ background: 'rgba(239, 68, 68, 0.06)', borderBottom: '1px solid var(--border-color)' }}>
@@ -3329,7 +3192,8 @@ export default function PaymentsPage() {
                         title="ជ្រើសរើសទាំងអស់"
                       />
                     </th>
-                    <th>លេខរៀង</th>
+                    <th>ល.រ</th>
+                    <th style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>ជម្រើស</th>
                     <th>{renderBillingHeader('due_overdue', 'អត្តលេខសិស្ស', 'studentId', 'studentId')}</th>
                     {renderStudentNameTh(
                       'due_overdue',
@@ -3346,7 +3210,6 @@ export default function PaymentsPage() {
                     <th>{renderBillingHeader('due_overdue', 'ចំនួនថ្ងៃដែលលើស', 'overdueDays', 'overdueDays', 'number')}</th>
                     <th style={{ textAlign: 'center' }}>ចំនួនព្រីនលិខិត</th>
                     <th>{renderBillingHeader('due_overdue', 'លេខបន្ទប់និងឈ្មោះគ្រូបង្រៀន', 'roomAndTeacher', 'teacherName')}</th>
-                    <th style={{ textAlign: 'right' }}>ជម្រើស</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3376,6 +3239,76 @@ export default function PaymentsPage() {
                         />
                       </td>
                       <td>{idx + 1}</td>
+                      <td className="actions-cell" style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center', flexWrap: 'nowrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => openStudentQuickEdit(item.student, item.roomAndTeacher)}
+                            className="btn btn-outline"
+                            style={{
+                              padding: '0.22rem 0.44rem',
+                              fontSize: '0.74rem',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.2rem',
+                              flexShrink: 0,
+                            }}
+                            title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
+                          >
+                            <AppIcon name="edit" size={12} />
+                            <span>កែ</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openRecordPaymentModal(item)}
+                            className="btn btn-primary"
+                            style={{ padding: '0.22rem 0.5rem', fontSize: '0.74rem' }}
+                            title="កត់ត្រាបង់ប្រាក់"
+                          >
+                            បង់ប្រាក់
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDueNoticeModalState({
+                                items: [buildDueNoticeItem(item)],
+                                mode: 'a4_6up',
+                                title: `លិខិតជូនដំណឹង — ${item.student.fullName}`,
+                              })
+                            }
+                            className="btn btn-outline"
+                            style={{
+                              padding: '0.22rem 0.46rem',
+                              fontSize: '0.74rem',
+                              borderColor: '#f59e0b',
+                              color: '#d97706',
+                            }}
+                            title="បង្កើត/បោះពុម្ព លិខិតដល់ថ្ងៃបង់ (10.5cm × 9.9cm)"
+                          >
+                            លិខិត
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDueNoticeModalState({
+                                items: [buildDueNoticeItem(item)],
+                                mode: 'online_a6',
+                                title: `លិខិតជូនដំណឹង Online — ${item.student.fullName}`,
+                              })
+                            }
+                            className="btn btn-outline"
+                            style={{
+                              padding: '0.22rem 0.46rem',
+                              fontSize: '0.74rem',
+                              borderColor: '#0284c7',
+                              color: '#0284c7',
+                            }}
+                            title="បង្កើតលិខិតជូនដំណឹង Online ទំហំ A6 ផ្ដេក ភ្ជាប់ QR Code សម្រាប់ផ្ញើតាមឆាត"
+                          >
+                            Online
+                          </button>
+                        </div>
+                      </td>
                       <td>
                         <code>{item.student.studentId || '-'}</code>
                       </td>
@@ -3631,75 +3564,6 @@ export default function PaymentsPage() {
                         })()}
                       </td>
                       <td>{item.roomAndTeacher || '-'}</td>
-                      <td className="actions-cell" style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: '0.4rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                          <button
-                            type="button"
-                            onClick={() => openStudentQuickEdit(item.student, item.roomAndTeacher)}
-                            className="btn btn-outline"
-                            style={{
-                              padding: '0.32rem 0.58rem',
-                              fontSize: '0.8rem',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.28rem',
-                              flexShrink: 0,
-                            }}
-                            title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
-                          >
-                            <AppIcon name="edit" size={13} />
-                            <span>ព័ត៌មាន</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openRecordPaymentModal(item)}
-                            className="btn btn-primary"
-                            style={{ padding: '0.32rem 0.7rem', fontSize: '0.82rem' }}
-                          >
-                            បង់ប្រាក់
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDueNoticeModalState({
-                                items: [buildDueNoticeItem(item)],
-                                mode: 'a4_6up',
-                                title: `លិខិតជូនដំណឹង — ${item.student.fullName}`,
-                              })
-                            }
-                            className="btn btn-outline"
-                            style={{
-                              padding: '0.32rem 0.65rem',
-                              fontSize: '0.82rem',
-                              borderColor: '#f59e0b',
-                              color: '#f59e0b',
-                            }}
-                            title="បង្កើត/បោះពុម្ព លិខិតដល់ថ្ងៃបង់ (10.5cm × 9.9cm)"
-                          >
-                            លិខិតដល់ថ្ងៃបង់
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDueNoticeModalState({
-                                items: [buildDueNoticeItem(item)],
-                                mode: 'online_a6',
-                                title: `លិខិតជូនដំណឹង Online — ${item.student.fullName}`,
-                              })
-                            }
-                            className="btn btn-outline"
-                            style={{
-                              padding: '0.32rem 0.62rem',
-                              fontSize: '0.8rem',
-                              borderColor: '#0284c7',
-                              color: '#0ea5e9',
-                            }}
-                            title="បង្កើតលិខិតជូនដំណឹង Online ទំហំ A6 ផ្ដេក ភ្ជាប់ QR Code សម្រាប់ផ្ញើតាមឆាត"
-                          >
-                            លិខិត Online
-                          </button>
-                        </div>
-                      </td>
                     </tr>
                     );
                   })}
@@ -3712,12 +3576,11 @@ export default function PaymentsPage() {
                   )}
                 </tbody>
               </table>
-            </div>
-          </div>
+            </TopSyncedScrollTable>
         </div>
       )}
 
-      {/* TAB 2: Print Queue (បញ្ជីត្រូវ Print — ដាច់ដោយឡែកពី Print រួច) */}
+      {/* TAB 2: Print Queue (បញ្ជីត្រូវ Print — Highlight ពណ៌លឿង) */}
       {activeTab === 'print_queue' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           {/* Batch Action Bar */}
@@ -3726,8 +3589,8 @@ export default function PaymentsPage() {
             style={{
               padding: '0.9rem 1.15rem',
               borderRadius: '14px',
-              border: '1px solid rgba(79, 70, 229, 0.28)',
-              background: 'rgba(79, 70, 229, 0.06)',
+              border: '1px solid rgba(217, 119, 6, 0.35)',
+              background: 'rgba(250, 204, 21, 0.1)',
               display: 'flex',
               flexWrap: 'wrap',
               alignItems: 'center',
@@ -3736,7 +3599,7 @@ export default function PaymentsPage() {
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#6366f1' }}>
+              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#b45309' }}>
                 បញ្ជីវិក្កយបត្រត្រូវ Print ({printQueueEntries.length} វិក្កយបត្រ •{' '}
                 {Math.max(1, Math.ceil((selectedQueueIds.length || printQueueEntries.length || 1) / 4))}{' '}
                 ទំព័រ A4 ផ្ដេក)
@@ -3757,8 +3620,8 @@ export default function PaymentsPage() {
                   alignItems: 'center',
                   gap: '0.45rem',
                   padding: '0.52rem 1.05rem',
-                  background: '#4f46e5',
-                  borderColor: '#4f46e5',
+                  background: '#d97706',
+                  borderColor: '#d97706',
                   fontWeight: 700,
                 }}
               >
@@ -3807,11 +3670,14 @@ export default function PaymentsPage() {
             onClearAll={() => clearTabColFilters('print_queue')}
           />
 
-          <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
-            <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('print_queue')}>
+          <TopSyncedScrollTable
+            onScroll={handleTableHorizontalScroll('print_queue')}
+            cardClassName="glass-panel"
+            cardStyle={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}
+          >
               <table {...getPaymentsTableProps('print_queue', '1150px')}>
                 <thead>
-                  <tr style={{ background: 'rgba(79, 70, 229, 0.08)', borderBottom: '1px solid var(--border-color)' }}>
+                  <tr style={{ background: 'rgba(250, 204, 21, 0.16)', borderBottom: '1px solid var(--border-color)' }}>
                     <th style={{ width: '42px', textAlign: 'center' }}>
                       <input
                         type="checkbox"
@@ -3828,12 +3694,13 @@ export default function PaymentsPage() {
                         }
                       />
                     </th>
+                    <th style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>ជម្រើស</th>
                     <th>{renderPaidHeader('print_queue', 'លេខវិក្កយបត្រ', 'receiptNo', 'receiptNo')}</th>
                     <th>{renderPaidHeader('print_queue', 'ថ្ងៃបង់ប្រាក់', 'paymentDate', 'paymentDate', 'date')}</th>
                     {renderStudentNameTh(
                       'print_queue',
                       renderPaidHeader('print_queue', 'អត្តលេខ & ឈ្មោះសិស្ស', 'fullName', 'fullName'),
-                      'color-mix(in srgb, #4f46e5 9%, var(--modal-bg))'
+                      'color-mix(in srgb, #facc15 18%, var(--modal-bg))'
                     )}
                     <th>{renderPaidHeader('print_queue', 'ភេទ', 'gender', 'gender')}</th>
                     <th>{renderPaidHeader('print_queue', 'វគ្គ & វេន', 'levelShift', 'shift')}</th>
@@ -3841,7 +3708,6 @@ export default function PaymentsPage() {
                     <th>{renderPaidHeader('print_queue', 'ថ្ងៃបង់បន្ទាប់', 'dueDate', 'dueDate', 'date')}</th>
                     <th>{renderPaidHeader('print_queue', 'ទឹកប្រាក់', 'fee', 'fee', 'number')}</th>
                     <th>{renderPaidHeader('print_queue', 'បន្ទប់ & គ្រូ', 'roomAndTeacher', 'teacherName')}</th>
-                    <th style={{ textAlign: 'right' }}>ជម្រើស</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3851,9 +3717,9 @@ export default function PaymentsPage() {
                     return (
                       <tr
                         key={idStr}
+                        className={isChecked ? 'pay-row-print-queue is-checked' : 'pay-row-print-queue'}
                         style={{
                           borderBottom: '1px solid var(--border-color)',
-                          background: isChecked ? 'rgba(79, 70, 229, 0.04)' : 'transparent',
                         }}
                       >
                         <td style={{ textAlign: 'center' }}>
@@ -3869,18 +3735,89 @@ export default function PaymentsPage() {
                             }
                           />
                         </td>
+                        <td className="actions-cell" style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
+                          <div style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center', flexWrap: 'nowrap' }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openStudentQuickEdit(
+                                  row.student || row.payment.studentDocId || row.payment.studentId,
+                                  row.roomAndTeacher
+                                )
+                              }
+                              className="btn btn-outline"
+                              style={{
+                                padding: '0.22rem 0.44rem',
+                                fontSize: '0.74rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.2rem',
+                                flexShrink: 0,
+                              }}
+                              title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
+                            >
+                              <AppIcon name="edit" size={12} />
+                              <span>កែ</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrintDoc({
+                                  type: 'receipt',
+                                  ...buildReceiptItem(row),
+                                  roomAndTeacher: row.roomAndTeacher,
+                                })
+                              }
+                              className="btn btn-outline"
+                              style={{
+                                padding: '0.22rem 0.46rem',
+                                fontSize: '0.74rem',
+                                borderColor: '#d97706',
+                                color: '#b45309',
+                              }}
+                              title="មើល & Print វិក្កយបត្រ"
+                            >
+                              មើល
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingPrintStatus}
+                              onClick={() => handleMarkPaymentsPrinted([idStr])}
+                              className="btn btn-outline"
+                              style={{
+                                padding: '0.22rem 0.46rem',
+                                fontSize: '0.74rem',
+                                borderColor: '#10b981',
+                                color: '#059669',
+                              }}
+                              title="ផ្ទេរទៅ Print រួច"
+                            >
+                              រួច
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePayment(row.payment)}
+                              className="btn"
+                              style={{
+                                padding: '0.22rem 0.44rem',
+                                fontSize: '0.74rem',
+                                background: 'rgba(239, 68, 68, 0.12)',
+                                color: '#ef4444',
+                                border: 'none',
+                              }}
+                              title="លុបវិក្កយបត្រ"
+                            >
+                              លុប
+                            </button>
+                          </div>
+                        </td>
                         <td>
-                          <strong style={{ color: '#ef4444' }}>{row.receiptNo}</strong>
+                          <strong style={{ color: '#b45309' }}>{row.receiptNo}</strong>
                         </td>
                         <td>{formatDMYSlash(row.paymentDate) || '-'}</td>
                         <td
                           className="pay-student-col"
                           title={row.studentName || ''}
-                          style={{
-                            background: isChecked
-                              ? 'color-mix(in srgb, #4f46e5 7%, var(--modal-bg))'
-                              : 'var(--modal-bg)',
-                          }}
                         >
                           <div className="pay-student-name" style={{ fontWeight: 700 }}>{row.studentName || '-'}</div>
                           <div className="pay-student-id-sub" style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
@@ -3899,8 +3836,8 @@ export default function PaymentsPage() {
                             style={{
                               padding: '0.2rem 0.55rem',
                               borderRadius: '8px',
-                              background: 'rgba(79, 70, 229, 0.1)',
-                              color: '#6366f1',
+                              background: 'rgba(217, 119, 6, 0.14)',
+                              color: '#b45309',
                               fontWeight: 600,
                               fontSize: '0.84rem',
                             }}
@@ -3911,81 +3848,6 @@ export default function PaymentsPage() {
                         <td style={{ fontWeight: 600 }}>{formatDMYSlash(row.validUntil) || '-'}</td>
                         <td style={{ fontWeight: 700 }}>{formatRiels(row.amount)}</td>
                         <td>{row.roomAndTeacher || '-'}</td>
-                        <td className="actions-cell" style={{ textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openStudentQuickEdit(
-                                  row.student || row.payment.studentDocId || row.payment.studentId,
-                                  row.roomAndTeacher
-                                )
-                              }
-                              className="btn btn-outline"
-                              style={{
-                                padding: '0.3rem 0.55rem',
-                                fontSize: '0.78rem',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.25rem',
-                                flexShrink: 0,
-                              }}
-                              title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
-                            >
-                              <AppIcon name="edit" size={13} />
-                              <span>ព័ត៌មាន</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPrintDoc({
-                                  type: 'receipt',
-                                  ...buildReceiptItem(row),
-                                  roomAndTeacher: row.roomAndTeacher,
-                                })
-                              }
-                              className="btn btn-outline"
-                              style={{
-                                padding: '0.3rem 0.6rem',
-                                fontSize: '0.8rem',
-                                borderColor: '#4f46e5',
-                                color: '#4f46e5',
-                              }}
-                              title="មើល & Print វិក្កយបត្រ"
-                            >
-                              មើល
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isUpdatingPrintStatus}
-                              onClick={() => handleMarkPaymentsPrinted([idStr])}
-                              className="btn btn-outline"
-                              style={{
-                                padding: '0.3rem 0.6rem',
-                                fontSize: '0.8rem',
-                                borderColor: '#10b981',
-                                color: '#059669',
-                              }}
-                              title="ផ្ទេរទៅ Print រួច"
-                            >
-                              Print រួច
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePayment(row.payment)}
-                              className="btn"
-                              style={{
-                                padding: '0.3rem 0.55rem',
-                                fontSize: '0.8rem',
-                                background: 'rgba(239, 68, 68, 0.1)',
-                                color: '#ef4444',
-                                border: 'none',
-                              }}
-                            >
-                              លុប
-                            </button>
-                          </div>
-                        </td>
                       </tr>
                     );
                   })}
@@ -3998,8 +3860,7 @@ export default function PaymentsPage() {
                   )}
                 </tbody>
               </table>
-            </div>
-          </div>
+            </TopSyncedScrollTable>
         </div>
       )}
 
@@ -4114,14 +3975,13 @@ export default function PaymentsPage() {
             </div>
           </div>
 
-          <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
-            {renderPrintedArchiveTable(
-              primaryPrintedArchiveEntries,
-              isPrintedArchiveExplicitlyFiltered
-                ? 'មិនមានវិក្កយបត្រដែលត្រូវនឹងការច្រោះនេះទេ។'
-                : `មិនទាន់មានវិក្កយបត្រដែលបាន Print រួចក្នុង${currentMonthLabelKh}ទេ។`
-            )}
-          </div>
+          {renderPrintedArchiveTable(
+            primaryPrintedArchiveEntries,
+            isPrintedArchiveExplicitlyFiltered
+              ? 'មិនមានវិក្កយបត្រដែលត្រូវនឹងការច្រោះនេះទេ។'
+              : `មិនទាន់មានវិក្កយបត្រដែលបាន Print រួចក្នុង${currentMonthLabelKh}ទេ។`,
+            true
+          )}
 
           {/* Collapsible Previous Months Archive (Hidden by Default) */}
           {!isPrintedArchiveExplicitlyFiltered && previousMonthsPrintedCount > 0 && (
@@ -4274,7 +4134,7 @@ export default function PaymentsPage() {
         </div>
       )}
 
-      {/* TAB 3: All Students Overview */}
+      {/* TAB 4: All Students Overview (Highlight ពណ៌ទឹកសមុទ្រ) */}
       {activeTab === 'all_students' && (
         <div>
           <ActiveColumnFiltersBar
@@ -4283,17 +4143,21 @@ export default function PaymentsPage() {
             onRemoveKey={(key) => setTabColFilter('all_students', key, [])}
             onClearAll={() => clearTabColFilters('all_students')}
           />
-          <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}>
-            <div className="table-responsive" style={{ overflowX: 'auto' }} onScroll={handleTableHorizontalScroll('all_students')}>
+          <TopSyncedScrollTable
+            onScroll={handleTableHorizontalScroll('all_students')}
+            cardClassName="glass-panel"
+            cardStyle={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}
+          >
               <table {...getPaymentsTableProps('all_students', '1050px')}>
                 <thead>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.03)', borderBottom: '1px solid var(--border-color)' }}>
-                    <th>លេខរៀង</th>
+                  <tr style={{ background: 'rgba(2, 132, 199, 0.11)', borderBottom: '1px solid var(--border-color)' }}>
+                    <th>ល.រ</th>
+                    <th style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>ជម្រើស</th>
                     <th>{renderBillingHeader('all_students', 'អត្តលេខសិស្ស', 'studentId', 'studentId')}</th>
                     {renderStudentNameTh(
                       'all_students',
                       renderBillingHeader('all_students', 'ឈ្មោះសិស្ស', 'fullName', 'fullName'),
-                      'color-mix(in srgb, var(--text-primary) 4%, var(--modal-bg))'
+                      'color-mix(in srgb, #0284c7 13%, var(--modal-bg))'
                     )}
                     <th>{renderBillingHeader('all_students', 'វគ្គ & វេន', 'levelShift', 'shift')}</th>
                     <th>{renderBillingHeader('all_students', 'លេខបន្ទប់និងគ្រូ', 'roomAndTeacher', 'teacherName')}</th>
@@ -4301,7 +4165,6 @@ export default function PaymentsPage() {
                     <th>{renderBillingHeader('all_students', 'ថ្ងៃខួបចូលរៀន', 'enrollDate', 'enrollDate', 'date')}</th>
                     <th>{renderBillingHeader('all_students', 'ថ្ងៃត្រូវបង់បន្ទាប់', 'dueDate', 'dueDate', 'date')}</th>
                     <th>{renderBillingHeader('all_students', 'ស្ថានភាព', 'status', 'status')}</th>
-                    <th style={{ textAlign: 'right' }}>ជម្រើស</th>
                   </tr>
                 </thead>
               <tbody>
@@ -4310,10 +4173,65 @@ export default function PaymentsPage() {
                   return (
                   <tr
                     key={b.student.id}
-                    className={getPaymentRowHighlightClass(b, effectiveUpcomingDays, false)}
+                    className={getPaymentRowHighlightClass(b, effectiveUpcomingDays, false, 'pay-row-all-ocean')}
                     style={{ borderBottom: '1px solid var(--border-color)' }}
                   >
                     <td>{idx + 1}</td>
+                    <td className="actions-cell" style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center', flexWrap: 'nowrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => openStudentQuickEdit(b.student, b.roomAndTeacher)}
+                          className="btn btn-outline"
+                          style={{
+                            padding: '0.22rem 0.44rem',
+                            fontSize: '0.74rem',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            flexShrink: 0,
+                          }}
+                          title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
+                        >
+                          <AppIcon name="edit" size={12} />
+                          <span>កែ</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openRecordPaymentModal(b)}
+                          className="btn btn-primary"
+                          style={{ padding: '0.22rem 0.5rem', fontSize: '0.74rem' }}
+                          title="កត់ត្រាបង់ប្រាក់"
+                        >
+                          បង់ប្រាក់
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryStudentBilling(b)}
+                          className="btn btn-outline"
+                          style={{ padding: '0.22rem 0.46rem', fontSize: '0.74rem' }}
+                          title="ប្រវត្តិបង់ប្រាក់"
+                        >
+                          ប្រវត្តិ ({b.studentPayments.length})
+                        </button>
+                        {(b.statusKey === 'due' || b.statusKey === 'overdue') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDueNoticeModalState({
+                                items: [buildDueNoticeItem(b)],
+                                title: `លិខិតជូនដំណឹង — ${b.student.fullName}`,
+                              })
+                            }
+                            className="btn btn-outline"
+                            style={{ padding: '0.22rem 0.46rem', fontSize: '0.74rem', borderColor: '#f59e0b', color: '#d97706' }}
+                            title="លិខិតជូនដំណឹងដល់ថ្ងៃបង់"
+                          >
+                            លិខិត
+                          </button>
+                        )}
+                      </div>
+                    </td>
                     <td>
                       <code>{b.student.studentId || '-'}</code>
                     </td>
@@ -4368,58 +4286,6 @@ export default function PaymentsPage() {
                         </span>
                       )}
                     </td>
-                    <td className="actions-cell" style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.4rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => openStudentQuickEdit(b.student, b.roomAndTeacher)}
-                          className="btn btn-outline"
-                          style={{
-                            padding: '0.3rem 0.58rem',
-                            fontSize: '0.8rem',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.25rem',
-                            flexShrink: 0,
-                          }}
-                          title="មើល ឬកែប្រែព័ត៌មានសិស្ស"
-                        >
-                          <AppIcon name="edit" size={13} />
-                          <span>ព័ត៌មាន</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openRecordPaymentModal(b)}
-                          className="btn btn-primary"
-                          style={{ padding: '0.3rem 0.65rem', fontSize: '0.82rem' }}
-                        >
-                          បង់ប្រាក់
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setHistoryStudentBilling(b)}
-                          className="btn btn-outline"
-                          style={{ padding: '0.3rem 0.6rem', fontSize: '0.82rem' }}
-                        >
-                          ប្រវត្តិ ({b.studentPayments.length})
-                        </button>
-                        {(b.statusKey === 'due' || b.statusKey === 'overdue') && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDueNoticeModalState({
-                                items: [buildDueNoticeItem(b)],
-                                title: `លិខិតជូនដំណឹង — ${b.student.fullName}`,
-                              })
-                            }
-                            className="btn btn-outline"
-                            style={{ padding: '0.3rem 0.6rem', fontSize: '0.82rem', borderColor: '#f59e0b', color: '#f59e0b' }}
-                          >
-                            លិខិត
-                          </button>
-                        )}
-                      </div>
-                    </td>
                   </tr>
                   );
                 })}
@@ -4432,8 +4298,7 @@ export default function PaymentsPage() {
                 )}
               </tbody>
             </table>
-          </div>
-        </div>
+            </TopSyncedScrollTable>
         </div>
       )}
 
@@ -5053,299 +4918,6 @@ export default function PaymentsPage() {
                 </div>
               )}
             </div>
-          </div>,
-          document.body
-        )}
-
-      {/* Modal: Google Sheets & Print Settings */}
-      {isSyncSettingsOpen &&
-        typeof window !== 'undefined' &&
-        createPortal(
-          <div
-            onClick={() => setIsSyncSettingsOpen(false)}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.55)',
-              backdropFilter: 'blur(4px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '1rem',
-              zIndex: 20000,
-            }}
-          >
-            <form
-              onSubmit={handleSaveSettings}
-              onClick={(e) => e.stopPropagation()}
-              className="glass-panel"
-              style={{
-                background: 'var(--modal-bg)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '20px',
-                padding: '1.5rem',
-                width: '100%',
-                maxWidth: '540px',
-                maxHeight: '90vh',
-                overflowY: 'auto',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.9rem',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0, fontWeight: 800 }}>ការកំណត់ Google Sheets & វិក្កយបត្រ</h3>
-                <button
-                  type="button"
-                  onClick={() => setIsSyncSettingsOpen(false)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0.25rem' }}
-                >
-                  <AppIcon name="x" size={20} />
-                </button>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.88rem' }}>
-                  Link ឯកសារ Google Sheets (ដែលមាន Template Print របស់អ្នក)
-                </label>
-                <input
-                  type="text"
-                  value={syncSettings.googleSheetUrl}
-                  onChange={(e) =>
-                    setSyncSettings((s) => ({ ...s, googleSheetUrl: e.target.value }))
-                  }
-                  placeholder={fallbackStudentSheetUrl || 'https://docs.google.com/spreadsheets/d/...'}
-                  style={{
-                    width: '100%',
-                    padding: '0.55rem 0.75rem',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--bg-secondary)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                    ឈ្មោះ Tab ដល់ថ្ងៃ & លើសថ្ងៃ
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={syncSettings.dueSheetName}
-                    onChange={(e) =>
-                      setSyncSettings((s) => ({ ...s, dueSheetName: e.target.value }))
-                    }
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                    ឈ្មោះ Tab សិស្សបង់រួច
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={syncSettings.paidSheetName}
-                    onChange={(e) =>
-                      setSyncSettings((s) => ({ ...s, paidSheetName: e.target.value }))
-                    }
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                    ដាស់តឿនជិតដល់ថ្ងៃ (ថ្ងៃមុន)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="365"
-                    value={syncSettings.upcomingDays}
-                    onChange={(e) =>
-                      setSyncSettings((s) => ({
-                        ...s,
-                        upcomingDays:
-                          parseInt(e.target.value, 10) || DEFAULT_UPCOMING_PAYMENT_DAYS,
-                      }))
-                    }
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                    លេខទូរស័ព្ទសាលា (លើវិក្កយបត្រ)
-                  </label>
-                  <input
-                    type="text"
-                    value={syncSettings.schoolPhone}
-                    onChange={(e) =>
-                      setSyncSettings((s) => ({ ...s, schoolPhone: e.target.value }))
-                    }
-                    placeholder="012 345 678"
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                    ឈ្មោះអ្នកទទួលប្រាក់ (លើវិក្កយបត្រ)
-                  </label>
-                  <input
-                    type="text"
-                    value={syncSettings.cashierName}
-                    onChange={(e) =>
-                      setSyncSettings((s) => ({ ...s, cashierName: e.target.value }))
-                    }
-                    placeholder={DEFAULT_RECEIPT_CASHIER}
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                    Link Logo & ផ្លាកសាលា (Google Drive)
-                  </label>
-                  <input
-                    type="text"
-                    value={syncSettings.headerLogoUrl}
-                    onChange={(e) =>
-                      setSyncSettings((s) => ({ ...s, headerLogoUrl: e.target.value }))
-                    }
-                    placeholder={DEFAULT_RECEIPT_HEADER_DRIVE_URL}
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                  Link រូបភាពហត្ថលេខាអ្នកទទួលប្រាក់ (PNG ពី Google Drive — ទុកទទេដើម្បីប្រើហត្ថលេខាលំនាំដើម)
-                </label>
-                <input
-                  type="text"
-                  value={syncSettings.cashierSignatureUrl}
-                  onChange={(e) =>
-                    setSyncSettings((s) => ({ ...s, cashierSignatureUrl: e.target.value }))
-                  }
-                  placeholder="https://drive.google.com/file/d/... (ជាជម្រើស)"
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--bg-secondary)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                  អាសយដ្ឋានសាលា (លើវិក្កយបត្រ & លិខិតជូនដំណឹង)
-                </label>
-                <textarea
-                  rows={2}
-                  value={syncSettings.schoolAddress}
-                  onChange={(e) =>
-                    setSyncSettings((s) => ({ ...s, schoolAddress: e.target.value }))
-                  }
-                  placeholder={DEFAULT_RECEIPT_ADDRESS}
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--bg-secondary)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.85rem' }}>
-                  កំណត់សម្គាល់បន្ថែម / ព័ត៌មានគណនីធនាគារ (លើវិក្កយបត្រ & លិខិត)
-                </label>
-                <textarea
-                  rows={2}
-                  value={syncSettings.paymentNote}
-                  onChange={(e) =>
-                    setSyncSettings((s) => ({ ...s, paymentNote: e.target.value }))
-                  }
-                  placeholder="ឧ. ABA: 001 234 567 (School Name)"
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--bg-secondary)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.35rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsSyncSettingsOpen(false)}
-                  className="btn btn-outline"
-                  style={{ padding: '0.5rem 1rem' }}
-                >
-                  បិទ
-                </button>
-                <button type="submit" className="btn btn-primary" style={{ padding: '0.5rem 1.25rem' }}>
-                  រក្សាទុក
-                </button>
-              </div>
-            </form>
           </div>,
           document.body
         )}

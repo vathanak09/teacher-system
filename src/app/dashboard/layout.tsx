@@ -15,6 +15,7 @@ import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { ConfirmProvider } from '@/components/ConfirmDialog';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import DashboardStickyTableHeaders from '@/components/DashboardStickyTableHeaders';
+import GlobalTableColumnResizer from '@/components/table/GlobalTableColumnResizer';
 import AdminRoleSwitchModal from '@/components/AdminRoleSwitchModal';
 import DesktopHeaderNavBar from '@/components/DesktopHeaderNavBar';
 import NavBookmarkCustomizeModal from '@/components/NavBookmarkCustomizeModal';
@@ -1074,6 +1075,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             )}
             <div className="dashboard-content">
               <DashboardStickyTableHeaders />
+              <GlobalTableColumnResizer />
               <React.Fragment key={sessionVersion}>{children}</React.Fragment>
             </div>
           </main>
