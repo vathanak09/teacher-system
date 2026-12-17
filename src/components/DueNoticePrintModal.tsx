@@ -30,7 +30,10 @@ import {
   PrintSinglePageNavBar,
   PrintSinglePageToggle,
 } from '@/components/print/PrintSinglePageControls';
-import { collectPrintSheetElements } from '@/utils/printExport';
+import {
+  collectPrintSheetElements,
+  copyPrintElementAsPngToClipboard,
+} from '@/utils/printExport';
 import PrintStyleSidebar, { usePrintSidebarFocus } from '@/components/print/PrintStyleSidebar';
 import PrintInteractiveSheet, {
   PrintSelectedArea,
@@ -160,6 +163,67 @@ export default function DueNoticePrintModal({
     createDefaultMailMergeLayout(isOnlineMode ? 'due_notice_online' : 'due_notice')
   );
   const [selectedMailMergeBoxId, setSelectedMailMergeBoxId] = useState<string | null>(null);
+  const [copyingCardKey, setCopyingCardKey] = useState<string | null>(null);
+  const [copiedCardKeys, setCopiedCardKeys] = useState<Record<string, boolean>>({});
+  const [copyToast, setCopyToast] = useState<{
+    text: string;
+    tone: 'success' | 'info' | 'error';
+  } | null>(null);
+  const copyToastTimerRef = useRef<number | null>(null);
+
+  const showCopyToast = useCallback(
+    (text: string, tone: 'success' | 'info' | 'error' = 'success') => {
+      setCopyToast({ text, tone });
+      if (copyToastTimerRef.current) window.clearTimeout(copyToastTimerRef.current);
+      copyToastTimerRef.current = window.setTimeout(() => {
+        setCopyToast(null);
+        copyToastTimerRef.current = null;
+      }, 3200);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyToastTimerRef.current) window.clearTimeout(copyToastTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyOnlineNoticeImage = async (
+    cardKey: string,
+    targetEl: HTMLElement | null,
+    studentName?: string
+  ) => {
+    if (!targetEl || copyingCardKey) return;
+    setCopyingCardKey(cardKey);
+    if (selectedMailMergeBoxId) {
+      setSelectedMailMergeBoxId(null);
+      await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
+    }
+    try {
+      const outcome = await copyPrintElementAsPngToClipboard(targetEl, {
+        scale: 3,
+        fallbackFileName: `online-notice-${studentName || 'student'}`,
+      });
+      setCopiedCardKeys((prev) => ({ ...prev, [cardKey]: true }));
+      if (outcome === 'copied') {
+        showCopyToast(
+          `បាន Copy រូបភាព${studentName ? ` «${studentName}»` : ''} ចូល Clipboard រួច! ចុច Ctrl+V ផ្ញើតាមឆាតបានភ្លាម`,
+          'success'
+        );
+      } else {
+        showCopyToast(
+          'Browser បិទ Clipboard លើ HTTP LAN — បានទាញយករូប PNG ជំនួសរួច!',
+          'info'
+        );
+      }
+    } catch (err) {
+      console.error('Copy online due notice failed:', err);
+      showCopyToast('មិនអាច Copy រូបភាពបានទេ សូមសាកល្បងម្តងទៀត!', 'error');
+    } finally {
+      setCopyingCardKey(null);
+    }
+  };
 
   const printStyle = usePrintDocumentStyle(isOnlineMode ? 'due_notice_online' : 'due_notice', isOpen);
   const tableSelection = useTableSelection(isOpen);
@@ -966,6 +1030,58 @@ export default function DueNoticePrintModal({
               <AppIcon name="sliders" size={14} />
               <span>{isSidebarOpen ? 'លាក់ការកំណត់' : 'ការកំណត់ & Font'}</span>
             </button>
+
+            {isOnlineMode && (
+              <button
+                type="button"
+                disabled={filteredItems.length === 0 || Boolean(copyingCardKey)}
+                onClick={() => {
+                  const activeIdx = singlePageView
+                    ? Math.min(activePageIdx, Math.max(0, filteredItems.length - 1))
+                    : 0;
+                  const targetItem = filteredItems[activeIdx];
+                  const targetKey = String(targetItem?.student?.id || activeIdx);
+                  const targetEl = singlePageView
+                    ? (portalRootRef.current?.querySelector('#single-item-export-card') as HTMLElement | null)
+                    : (portalRootRef.current?.querySelector(
+                        `[data-online-notice-card="${targetKey}"]`
+                      ) as HTMLElement | null) ||
+                      (portalRootRef.current?.querySelector(
+                        '.receipt-a4-sheets-container .receipt-a4-sheet'
+                      ) as HTMLElement | null);
+                  void handleCopyOnlineNoticeImage(
+                    targetKey,
+                    targetEl,
+                    targetItem?.student?.fullName
+                  );
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  padding: '0.46rem 0.85rem',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background:
+                    filteredItems.length === 0
+                      ? '#475569'
+                      : 'linear-gradient(135deg, #059669, #0d9488)',
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  fontSize: '0.8rem',
+                  cursor:
+                    filteredItems.length === 0 || Boolean(copyingCardKey)
+                      ? 'not-allowed'
+                      : 'pointer',
+                  boxShadow:
+                    filteredItems.length === 0 ? 'none' : '0 2px 10px rgba(5, 150, 105, 0.35)',
+                }}
+                title="Copy រូបភាពលិខិតជូនដំណឹង Online ចូល Clipboard សម្រាប់ចុច Ctrl+V ផ្ញើតាម Telegram/Messenger"
+              >
+                <AppIcon name="copy" size={14} style={{ color: '#ffffff' }} />
+                <span>{copyingCardKey ? 'កំពុង Copy...' : 'Copy រូបភាព'}</span>
+              </button>
+            )}
 
             <PrintExportControls
               getExportElements={() =>
@@ -2321,15 +2437,70 @@ export default function DueNoticePrintModal({
                 <div
                   className="no-print"
                   style={{
-                    alignSelf: 'flex-start',
+                    width: `${ONLINE_A6_LANDSCAPE_W_PX * previewScale}px`,
                     marginBottom: '0.35rem',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    color: '#94a3b8',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
                   }}
                 >
-                  លិខិតទី {itemIdx + 1} / {filteredItems.length} —{' '}
-                  {slotItem.student?.fullName || 'សិស្ស'} (A6 ផ្ដេក 14.85cm × 10.5cm)
+                  <span
+                    style={{
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      color: '#94a3b8',
+                    }}
+                  >
+                    លិខិតទី {itemIdx + 1} / {filteredItems.length} —{' '}
+                    {slotItem.student?.fullName || 'សិស្ស'} (A6 ផ្ដេក 14.85cm × 10.5cm)
+                  </span>
+
+                  {(() => {
+                    const cardKey = String(slotItem.student?.id || itemIdx);
+                    const isBusy = copyingCardKey === cardKey;
+                    const isCopied = Boolean(copiedCardKeys[cardKey]);
+                    return (
+                      <button
+                        type="button"
+                        disabled={Boolean(copyingCardKey)}
+                        onClick={() => {
+                          const el = portalRootRef.current?.querySelector(
+                            `[data-online-notice-card="${cardKey}"]`
+                          ) as HTMLElement | null;
+                          void handleCopyOnlineNoticeImage(
+                            cardKey,
+                            el,
+                            slotItem.student?.fullName
+                          );
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.32rem',
+                          padding: '0.26rem 0.65rem',
+                          borderRadius: '999px',
+                          borderWidth: '1px',
+                          borderStyle: 'solid',
+                          borderColor: isCopied ? '#10b981' : 'rgba(56, 189, 248, 0.55)',
+                          background: isCopied
+                            ? 'rgba(16, 185, 129, 0.22)'
+                            : 'rgba(14, 165, 233, 0.16)',
+                          color: isCopied ? '#6ee7b7' : '#7dd3fc',
+                          fontSize: '0.73rem',
+                          fontWeight: 800,
+                          cursor: copyingCardKey ? 'wait' : 'pointer',
+                        }}
+                        title="Copy រូបភាពលិខិតសិស្សនេះចូល Clipboard (Ctrl+V ផ្ញើតាមឆាត)"
+                      >
+                        <AppIcon name={isCopied ? 'check' : 'copy'} size={12} />
+                        <span>
+                          {isBusy ? 'កំពុង Copy...' : isCopied ? 'បាន Copy ✓' : 'Copy រូបភាព'}
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 <div
@@ -2358,6 +2529,7 @@ export default function DueNoticePrintModal({
                       onAreaSelected={handleAreaSelected}
                       className="receipt-a4-sheet"
                       data-print-grid="true"
+                      data-online-notice-card={String(slotItem.student?.id || itemIdx)}
                       style={{
                         width: ONLINE_A6_LANDSCAPE_W_CM,
                         height: ONLINE_A6_LANDSCAPE_H_CM,
@@ -2546,6 +2718,41 @@ export default function DueNoticePrintModal({
       </div>
       </div>
       </div>
+
+      {copyToast && (
+        <div
+          className="no-print"
+          style={{
+            position: 'fixed',
+            right: '1.25rem',
+            bottom: '1.25rem',
+            zIndex: 100050,
+            padding: '0.7rem 1.05rem',
+            borderRadius: '12px',
+            background:
+              copyToast.tone === 'error'
+                ? '#dc2626'
+                : copyToast.tone === 'info'
+                ? '#0284c7'
+                : '#059669',
+            color: '#ffffff',
+            fontWeight: 700,
+            fontSize: '0.84rem',
+            boxShadow: '0 14px 32px rgba(0, 0, 0, 0.35)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            maxWidth: '92vw',
+          }}
+        >
+          <AppIcon
+            name={copyToast.tone === 'error' ? 'alert-triangle' : 'check-circle'}
+            size={16}
+            style={{ color: '#ffffff', flexShrink: 0 }}
+          />
+          <span>{copyToast.text}</span>
+        </div>
+      )}
     </div>,
     document.body
   );

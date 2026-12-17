@@ -2817,34 +2817,47 @@ h1, h2, h3, h4, h5, h6, p, span, div, input, select, textarea, button, a {
   background-color: color-mix(in srgb, #0284c7 22%, var(--modal-bg));
 }
 
-/* Synced Top Horizontal Scrollbar for Wide Tables */
+/* Synced Below-Header Horizontal Scrollbar (Tracks Frozen Header Automatically) */
 .top-sync-scrollbar {
-  height: 15px;
+  height: 14px;
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.55) transparent;
+  scrollbar-color: rgba(100, 116, 139, 0.65) transparent;
+}
+.below-header-sync-scrollbar {
+  background: color-mix(in srgb, var(--modal-bg, #ffffff) 94%, var(--border-color));
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(6px);
+}
+.has-below-header-scrollbar table tbody tr:first-child td {
+  padding-top: calc(0.65rem + 14px) !important;
 }
 .top-sync-scrollbar::-webkit-scrollbar {
-  height: 11px;
+  height: 10px;
 }
 .top-sync-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
 .top-sync-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.5);
+  background: rgba(100, 116, 139, 0.58);
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 .top-sync-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(59, 130, 246, 0.78);
+  background: rgba(59, 130, 246, 0.85);
   border: 2px solid transparent;
   background-clip: content-box;
 }
 [data-theme="dark"] .top-sync-scrollbar {
-  scrollbar-color: rgba(148, 163, 184, 0.55) transparent;
+  scrollbar-color: rgba(148, 163, 184, 0.6) transparent;
+}
+[data-theme="dark"] .below-header-sync-scrollbar {
+  background: color-mix(in srgb, var(--modal-bg, #0f172a) 94%, #334155);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 [data-theme="dark"] .top-sync-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.55);
 }
 
 /* Universal Table Column Width Resizer (App Tables & Print Modal Tables) */

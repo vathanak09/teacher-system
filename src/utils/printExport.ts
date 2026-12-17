@@ -215,6 +215,66 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 }
 
 /**
+ * Captures a single printable card/sheet element as a high-resolution PNG and
+ * copies it straight into the system clipboard (for instant Ctrl+V pasting into
+ * Telegram/Messenger). Falls back cleanly to triggering a PNG download when the
+ * browser restricts Clipboard image writes (e.g. non-HTTPS LAN origins).
+ */
+export async function copyPrintElementAsPngToClipboard(
+  element: HTMLElement,
+  options?: {
+    scale?: ExportQualityScale;
+    fallbackFileName?: string;
+  }
+): Promise<'copied' | 'downloaded'> {
+  if (!element) {
+    throw new Error('រកមិនឃើញទិន្នន័យរូបភាពសម្រាប់ Copy ទេ');
+  }
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore font wait errors
+    }
+  }
+  await nextFrame();
+
+  const scale = options?.scale ?? 3;
+  const fetchCache = new Map<string, string>();
+  const fetchFn = createProxiedImageFetchFn(fetchCache);
+  const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b: Blob | null) => (b ? resolve(b) : reject(new Error('បង្កើតរូបភាព PNG បរាជ័យ'))),
+      'image/png',
+      1
+    );
+  });
+
+  const canWriteClipboard =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.clipboard?.write) &&
+    typeof window !== 'undefined' &&
+    typeof window.ClipboardItem !== 'undefined';
+
+  if (canWriteClipboard) {
+    try {
+      await navigator.clipboard.write([
+        new window.ClipboardItem({ 'image/png': blob }),
+      ]);
+      return 'copied';
+    } catch {
+      // Fall through to PNG download fallback
+    }
+  }
+
+  const base = sanitizeFileNameBase(options?.fallbackFileName || 'online-due-notice');
+  triggerBlobDownload(blob, `${base}.png`);
+  return 'downloaded';
+}
+
+/**
  * Collect printable sheet elements inside a modal/section container.
  */
 export function collectPrintSheetElements(

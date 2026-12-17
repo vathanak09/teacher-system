@@ -2437,21 +2437,37 @@ export default function PaymentsPage() {
               id: 'due_overdue' as ActiveTab,
               label: `ដល់ថ្ងៃបង់ និងលើសថ្ងៃ (${dueOverdueList.length})`,
               color: '#ef4444',
+              textColor: '#dc2626',
+              softBg: 'rgba(239, 68, 68, 0.11)',
+              softBorder: 'rgba(239, 68, 68, 0.38)',
+              shadow: '0 4px 12px rgba(239, 68, 68, 0.28)',
             },
             {
               id: 'print_queue' as ActiveTab,
               label: `ត្រូវ Print (${printQueueEntries.length})`,
               color: '#d97706',
+              textColor: '#b45309',
+              softBg: 'rgba(250, 204, 21, 0.18)',
+              softBorder: 'rgba(217, 119, 6, 0.44)',
+              shadow: '0 4px 12px rgba(217, 119, 6, 0.28)',
             },
             {
               id: 'printed_archive' as ActiveTab,
               label: `Print រួច (${primaryPrintedArchiveEntries.length})`,
               color: '#10b981',
+              textColor: '#059669',
+              softBg: 'rgba(16, 185, 129, 0.12)',
+              softBorder: 'rgba(16, 185, 129, 0.4)',
+              shadow: '0 4px 12px rgba(16, 185, 129, 0.28)',
             },
             {
               id: 'all_students' as ActiveTab,
               label: `សិស្សទាំងអស់ (${filteredAllStudents.length})`,
               color: '#0284c7',
+              textColor: '#0284c7',
+              softBg: 'rgba(14, 165, 233, 0.12)',
+              softBorder: 'rgba(2, 132, 199, 0.4)',
+              shadow: '0 4px 12px rgba(2, 132, 199, 0.28)',
             },
           ].map((tab) => {
             const active = activeTab === tab.id;
@@ -2463,12 +2479,16 @@ export default function PaymentsPage() {
                 style={{
                   padding: '0.55rem 1.1rem',
                   borderRadius: '10px',
-                  border: active ? `1px solid ${tab.color}` : '1px solid var(--border-color)',
-                  background: active ? tab.color : 'transparent',
-                  color: active ? '#ffffff' : 'var(--text-primary)',
+                  borderWidth: '1px',
+                  borderStyle: 'solid',
+                  borderColor: active ? tab.color : tab.softBorder,
+                  background: active ? tab.color : tab.softBg,
+                  color: active ? '#ffffff' : tab.textColor,
+                  boxShadow: active ? tab.shadow : 'none',
                   fontWeight: 700,
                   fontSize: '0.9rem',
                   cursor: 'pointer',
+                  transition: 'all 0.16s ease',
                 }}
               >
                 {tab.label}

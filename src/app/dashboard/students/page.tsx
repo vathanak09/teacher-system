@@ -17,6 +17,7 @@ import ImageUploadBox from '@/components/ImageUploadBox';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
+import TopSyncedScrollTable from '@/components/table/TopSyncedScrollTable';
 import {
   applyColumnFilters,
   extractCascadingColumnOptions,
@@ -1653,10 +1654,12 @@ export default function StudentsPage() {
         onClearAll={() => setStudentColFilters({})}
       />
 
-      {/* Table Container (Horizontal Scrollable) */}
-      <div className="glass-panel" style={{ overflow: 'hidden', border: '1px solid var(--border-color)' }}>
-        <div className="table-responsive" style={{ overflowX: 'auto' }}>
-          <table className="compact-student-table">
+      {/* Table Container (Horizontal Scrollable + Below-Header Synced Scrollbar) */}
+      <TopSyncedScrollTable
+        cardClassName="glass-panel"
+        cardStyle={{ overflow: 'hidden', border: '1px solid var(--border-color)' }}
+      >
+        <table className="compact-student-table">
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.025)' }}>
                 <th style={{ width: '32px', textAlign: 'center' }}>
@@ -2096,8 +2099,7 @@ export default function StudentsPage() {
             )}
           </tbody>
         </table>
-</div>
-      </div>
+      </TopSyncedScrollTable>
 
       </div>
 
