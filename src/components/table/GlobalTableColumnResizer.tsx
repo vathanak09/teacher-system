@@ -3,7 +3,11 @@
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 
-const STORAGE_KEY = 'bsis_global_table_col_widths_v1';
+export const BSIS_TABLE_WIDTHS_STORAGE_KEY = 'bsis_global_table_col_widths_v1';
+export const BSIS_TABLE_WIDTHS_EVENT = 'bsis-table-widths-changed';
+export const TABLE_MIN_WIDTH_KEY = '__tableMinWidth';
+
+const STORAGE_KEY = BSIS_TABLE_WIDTHS_STORAGE_KEY;
 
 const EXCLUDED_CONTAINER_SELECTOR = [
   '[contenteditable="true"]',
@@ -22,7 +26,8 @@ const PRINT_SCOPE_SELECTOR = [
   '.bsis-print-sheet',
 ].join(',');
 
-type PersistedWidthsMap = Record<string, Record<string, number>>;
+export type PersistedTableWidthsMap = Record<string, Record<string, number>>;
+type PersistedWidthsMap = PersistedTableWidthsMap;
 
 function readPersistedWidths(): PersistedWidthsMap {
   if (typeof window === 'undefined') return {};
@@ -36,10 +41,17 @@ function readPersistedWidths(): PersistedWidthsMap {
   }
 }
 
-function writePersistedWidths(map: PersistedWidthsMap): void {
+function writePersistedWidths(map: PersistedWidthsMap, changedSig?: string): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    if (changedSig !== undefined) {
+      window.dispatchEvent(
+        new CustomEvent(BSIS_TABLE_WIDTHS_EVENT, {
+          detail: { signature: changedSig, widths: map[changedSig] || null, allWidths: map },
+        })
+      );
+    }
   } catch {
     // ignore quota errors
   }
@@ -94,6 +106,47 @@ function getMatchingColElement(
   return null;
 }
 
+function syncBodyColumnCells(
+  table: HTMLTableElement,
+  colIndex: number,
+  widthPx: number | null,
+  lockMax: boolean
+): void {
+  const px = widthPx !== null ? `${Math.round(widthPx)}px` : null;
+  const bodies = Array.from(table.tBodies);
+  bodies.forEach((tbody) => {
+    Array.from(tbody.rows).forEach((tr) => {
+      let cursor = 0;
+      for (const cell of Array.from(tr.cells)) {
+        const span = Math.max(1, cell.colSpan || 1);
+        if (cursor === colIndex && span === 1) {
+          // Dedicated sticky student-name column on Payments uses CSS custom property width
+          if (
+            !cell.classList.contains('pay-student-col') &&
+            !cell.classList.contains('pay-col-student')
+          ) {
+            if (px) {
+              if (cell.style.width !== px) cell.style.width = px;
+              if (cell.style.minWidth !== px) cell.style.minWidth = px;
+              const targetMax = lockMax ? px : 'none';
+              if (cell.style.maxWidth !== targetMax) cell.style.maxWidth = targetMax;
+              if (cell.dataset.bsisResizedTd !== '1') cell.dataset.bsisResizedTd = '1';
+            } else if (cell.dataset.bsisResizedTd === '1') {
+              cell.style.removeProperty('width');
+              cell.style.removeProperty('min-width');
+              cell.style.removeProperty('max-width');
+              delete cell.dataset.bsisResizedTd;
+            }
+          }
+          break;
+        }
+        cursor += span;
+        if (cursor > colIndex) break;
+      }
+    });
+  });
+}
+
 function applyColumnWidth(
   table: HTMLTableElement,
   th: HTMLTableCellElement,
@@ -101,20 +154,25 @@ function applyColumnWidth(
   widthPx: number,
   lockMax: boolean
 ): void {
-  const px = `${Math.round(widthPx)}px`;
-  th.style.width = px;
-  th.style.minWidth = px;
+  const rounded = Math.round(widthPx);
+  const px = `${rounded}px`;
+  if (th.style.width !== px) th.style.width = px;
+  if (th.style.minWidth !== px) th.style.minWidth = px;
   if (lockMax) {
-    th.style.maxWidth = px;
-  } else {
+    if (th.style.maxWidth !== px) th.style.maxWidth = px;
+  } else if (th.style.maxWidth) {
     th.style.removeProperty('max-width');
   }
-  th.dataset.bsisResizedWidth = String(Math.round(widthPx));
+  if (th.dataset.bsisResizedWidth !== String(rounded)) {
+    th.dataset.bsisResizedWidth = String(rounded);
+  }
 
   const colEl = getMatchingColElement(table, colIndex);
-  if (colEl) {
+  if (colEl && colEl.style.width !== px) {
     colEl.style.width = px;
   }
+
+  syncBodyColumnCells(table, colIndex, rounded, lockMax);
 }
 
 function clearColumnWidth(
@@ -130,6 +188,7 @@ function clearColumnWidth(
   if (colEl) {
     colEl.style.removeProperty('width');
   }
+  syncBodyColumnCells(table, colIndex, null, false);
 }
 
 function getLogicalColIndex(row: HTMLTableRowElement, targetTh: HTMLTableCellElement): number {
@@ -167,15 +226,17 @@ export default function GlobalTableColumnResizer() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
     let rafId: number | null = null;
-    const persisted = readPersistedWidths();
+    let activeDragTable: HTMLTableElement | null = null;
 
     const enhanceAllTables = () => {
       rafId = null;
+      const persisted = readPersistedWidths();
       const tables = document.body.querySelectorAll<HTMLTableElement>('table');
 
       tables.forEach((table) => {
         if (!table.isConnected) return;
         if (table.closest(EXCLUDED_CONTAINER_SELECTOR)) return;
+        if (activeDragTable === table) return;
 
         const headerRows = getHeaderRows(table);
         if (headerRows.length === 0) return;
@@ -184,41 +245,63 @@ export default function GlobalTableColumnResizer() {
         const sig = !isPrintTable ? getTableSignature(table, pathname) : '';
         const savedForTable = sig ? persisted[sig] : undefined;
 
+        if (!isPrintTable) {
+          const explicitDefaultMin = table.getAttribute('data-default-min-width');
+          if (explicitDefaultMin !== null) {
+            table.dataset.bsisDefaultMinWidth = explicitDefaultMin;
+          } else if (table.dataset.bsisDefaultMinWidth === undefined) {
+            table.dataset.bsisDefaultMinWidth = table.style.minWidth || '';
+          }
+          const savedMinW = savedForTable?.[TABLE_MIN_WIDTH_KEY];
+          if (typeof savedMinW === 'number' && Number.isFinite(savedMinW) && savedMinW >= 300) {
+            const minPx = `${Math.round(savedMinW)}px`;
+            if (table.style.minWidth !== minPx) {
+              table.style.minWidth = minPx;
+            }
+            table.dataset.bsisResizedMin = '1';
+          } else if (table.dataset.bsisResizedMin === '1') {
+            const orig = explicitDefaultMin ?? table.dataset.bsisDefaultMinWidth;
+            if (orig) table.style.minWidth = orig;
+            else table.style.removeProperty('min-width');
+            delete table.dataset.bsisResizedMin;
+          }
+        }
+
         headerRows.forEach((row) => {
           const leafThs = getLeafHeaderCells(row);
           if (leafThs.length < 2) return;
 
           leafThs.forEach((th) => {
+            const hasDedicatedHandle = Boolean(th.querySelector(':scope > .pay-col-resize-handle'));
+            const hasOwnHandle = Boolean(th.querySelector(':scope > .bsis-col-resize-handle'));
+
             // Do not double-inject if Payments' dedicated sticky column resizer or our handle already exists
-            if (
-              th.querySelector(':scope > .pay-col-resize-handle') ||
-              th.querySelector(':scope > .bsis-col-resize-handle')
-            ) {
-              return;
-            }
-
-            const cs = window.getComputedStyle(th);
-            if (cs.position === 'static') {
-              th.classList.add('bsis-resizable-th');
-            }
-
-            const handle = document.createElement('span');
-            handle.className = 'bsis-col-resize-handle no-print';
-            handle.setAttribute('data-bsis-col-resize', '1');
-            handle.setAttribute(
-              'title',
-              'អូសដើម្បីប្ដូរទទឹងជួរឈរ (ចុច ២ ដង ដើម្បីកំណត់លំនាំដើម)'
-            );
-            th.appendChild(handle);
-
-            // Restore persisted width for dashboard tables (once per mount)
-            if (savedForTable && !th.dataset.bsisRestored) {
-              const colIdx = getLogicalColIndex(row, th);
-              const savedW = savedForTable[String(colIdx)];
-              if (typeof savedW === 'number' && Number.isFinite(savedW) && savedW >= 36) {
-                applyColumnWidth(table, th, colIdx, savedW, true);
+            if (!hasDedicatedHandle && !hasOwnHandle) {
+              const cs = window.getComputedStyle(th);
+              if (cs.position === 'static') {
+                th.classList.add('bsis-resizable-th');
               }
-              th.dataset.bsisRestored = '1';
+
+              const handle = document.createElement('span');
+              handle.className = 'bsis-col-resize-handle no-print';
+              handle.setAttribute('data-bsis-col-resize', '1');
+              handle.setAttribute(
+                'title',
+                'អូសដើម្បីប្ដូរទទឹងជួរឈរ (ចុច ២ ដង ដើម្បីកំណត់លំនាំដើម)'
+              );
+              th.appendChild(handle);
+            }
+
+            if (isPrintTable || hasDedicatedHandle) return;
+
+            const colIdx = getLogicalColIndex(row, th);
+            if (colIdx < 0) return;
+
+            const savedW = savedForTable?.[String(colIdx)];
+            if (typeof savedW === 'number' && Number.isFinite(savedW) && savedW >= 36) {
+              applyColumnWidth(table, th, colIdx, savedW, true);
+            } else if (th.dataset.bsisResizedWidth) {
+              clearColumnWidth(table, th, colIdx);
             }
           });
         });
@@ -234,13 +317,25 @@ export default function GlobalTableColumnResizer() {
 
     const mo = new MutationObserver((mutations) => {
       for (const m of mutations) {
-        if (m.addedNodes.length > 0) {
+        if (m.type === 'childList' && m.addedNodes.length > 0) {
           scheduleEnhance();
           return;
         }
+        if (m.type === 'attributes') {
+          const target = m.target as HTMLElement | null;
+          if (target && (target.tagName === 'TABLE' || target.tagName === 'TH')) {
+            scheduleEnhance();
+            return;
+          }
+        }
       }
     });
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    });
 
     // Prevent clicks on resize handles from triggering sort/filter headers
     const onDocumentClick = (e: MouseEvent) => {
@@ -283,16 +378,37 @@ export default function GlobalTableColumnResizer() {
           t.style.removeProperty('table-layout');
         });
       } else {
+        const prevWidth = Number.parseInt(th.dataset.bsisResizedWidth || '', 10) || th.offsetWidth;
         clearColumnWidth(table, th, colIdx);
+        const afterWidth = th.offsetWidth || prevWidth;
         const sig = getTableSignature(table, pathname);
         if (sig) {
           const currentMap = readPersistedWidths();
           if (currentMap[sig]) {
             delete currentMap[sig][String(colIdx)];
-            if (Object.keys(currentMap[sig]).length === 0) {
+            const remainingCols = Object.keys(currentMap[sig]).filter(
+              (k) => k !== TABLE_MIN_WIDTH_KEY
+            );
+            if (remainingCols.length === 0) {
               delete currentMap[sig];
+              const origMinW = table.dataset.bsisDefaultMinWidth;
+              if (origMinW !== undefined) {
+                if (origMinW) table.style.minWidth = origMinW;
+                else table.style.removeProperty('min-width');
+              }
+              delete table.dataset.bsisResizedMin;
+            } else if (
+              typeof currentMap[sig][TABLE_MIN_WIDTH_KEY] === 'number' &&
+              prevWidth > afterWidth
+            ) {
+              const nextMinW = Math.max(
+                300,
+                Math.round(currentMap[sig][TABLE_MIN_WIDTH_KEY] - (prevWidth - afterWidth))
+              );
+              currentMap[sig][TABLE_MIN_WIDTH_KEY] = nextMinW;
+              table.style.minWidth = `${nextMinW}px`;
             }
-            writePersistedWidths(currentMap);
+            writePersistedWidths(currentMap, sig);
           }
         }
       }
@@ -316,11 +432,22 @@ export default function GlobalTableColumnResizer() {
       const colIdx = getLogicalColIndex(row, th);
       if (colIdx < 0) return;
 
+      if (!isPrintTable) {
+        const explicitDefaultMin = table.getAttribute('data-default-min-width');
+        if (explicitDefaultMin !== null) {
+          table.dataset.bsisDefaultMinWidth = explicitDefaultMin;
+        } else if (table.dataset.bsisDefaultMinWidth === undefined) {
+          table.dataset.bsisDefaultMinWidth = table.style.minWidth || '';
+        }
+      }
+      activeDragTable = table;
+
       const thRect = th.getBoundingClientRect();
       const scaleX = th.offsetWidth > 0 ? thRect.width / th.offsetWidth : 1;
       const startClientX = e.clientX;
       const startWidth = th.offsetWidth || thRect.width;
       const startTableWidth = table.offsetWidth;
+      let latestTableMinWidth = startTableWidth;
 
       // For Print Modal tables, keep table strictly inside A4 page by pairing with adjacent column
       const rowCells = Array.from(row.cells).filter(
@@ -409,8 +536,8 @@ export default function GlobalTableColumnResizer() {
           guide.style.left = `${updatedRect.right}px`;
           badge.textContent = `${nextW}px`;
         } else {
-          const minCol = 44;
-          const maxCol = 640;
+          const minCol = 36;
+          const maxCol = 720;
           const nextW = Math.max(minCol, Math.min(maxCol, Math.round(startWidth + rawDelta)));
           const appliedDelta = nextW - startWidth;
           latestWidth = nextW;
@@ -419,7 +546,9 @@ export default function GlobalTableColumnResizer() {
 
           if (startTableWidth > 0) {
             const nextTableW = Math.max(300, Math.round(startTableWidth + appliedDelta));
+            latestTableMinWidth = nextTableW;
             table.style.minWidth = `${nextTableW}px`;
+            table.dataset.bsisResizedMin = '1';
           }
 
           const updatedRect = th.getBoundingClientRect();
@@ -429,6 +558,7 @@ export default function GlobalTableColumnResizer() {
       };
 
       const cleanup = () => {
+        if (activeDragTable === table) activeDragTable = null;
         handle.classList.remove('is-dragging');
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
@@ -444,7 +574,10 @@ export default function GlobalTableColumnResizer() {
             const currentMap = readPersistedWidths();
             if (!currentMap[sig]) currentMap[sig] = {};
             currentMap[sig][String(colIdx)] = Math.round(latestWidth);
-            writePersistedWidths(currentMap);
+            if (latestTableMinWidth >= 300) {
+              currentMap[sig][TABLE_MIN_WIDTH_KEY] = Math.round(latestTableMinWidth);
+            }
+            writePersistedWidths(currentMap, sig);
           }
         }
       };
@@ -454,9 +587,14 @@ export default function GlobalTableColumnResizer() {
       window.addEventListener('pointercancel', cleanup);
     };
 
+    const onExternalWidthsChanged = () => {
+      scheduleEnhance();
+    };
+
     document.addEventListener('click', onDocumentClick, true);
     document.addEventListener('dblclick', onDocumentDblClick, true);
     document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    window.addEventListener(BSIS_TABLE_WIDTHS_EVENT, onExternalWidthsChanged);
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
@@ -464,6 +602,7 @@ export default function GlobalTableColumnResizer() {
       document.removeEventListener('click', onDocumentClick, true);
       document.removeEventListener('dblclick', onDocumentDblClick, true);
       document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+      window.removeEventListener(BSIS_TABLE_WIDTHS_EVENT, onExternalWidthsChanged);
     };
   }, [pathname]);
 

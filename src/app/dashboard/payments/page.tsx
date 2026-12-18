@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
@@ -69,10 +69,49 @@ import {
   toISODateString,
   UPCOMING_PAYMENT_DAYS_STORAGE_KEY,
 } from '@/utils/paymentBilling';
+import {
+  BSIS_TABLE_WIDTHS_EVENT,
+  BSIS_TABLE_WIDTHS_STORAGE_KEY,
+  TABLE_MIN_WIDTH_KEY,
+} from '@/components/table/GlobalTableColumnResizer';
+import {
+  getPaymentDateTone,
+  mergePaymentsTableWidths,
+  PAYMENTS_TABLE_SIG_PREFIX,
+  PaymentDateTone,
+  sanitizePaymentsTableWidths,
+  splitDateForHighlight,
+  TableWidthsRecord,
+} from '@/utils/paymentDateHighlight';
 
 type ActiveTab = 'due_overdue' | 'print_queue' | 'printed_archive' | 'all_students';
 
 const PAYMENT_STUDENT_COL_WIDTHS_STORAGE_KEY = 'bsis_payment_student_col_widths_v1';
+
+const readLocalGlobalWidths = (): TableWidthsRecord => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(BSIS_TABLE_WIDTHS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as TableWidthsRecord) : {};
+  } catch {
+    return {};
+  }
+};
+
+const sanitizeStudentWidths = (raw: unknown): Partial<Record<ActiveTab, number>> => {
+  const sanitized: Partial<Record<ActiveTab, number>> = {};
+  if (!raw || typeof raw !== 'object') return sanitized;
+  const obj = raw as Record<string, unknown>;
+  (['due_overdue', 'print_queue', 'printed_archive', 'all_students'] as ActiveTab[]).forEach((tab) => {
+    const val = Number(obj[tab]);
+    if (Number.isFinite(val) && val >= 84 && val <= 360) {
+      sanitized[tab] = Math.round(val);
+    }
+  });
+  return sanitized;
+};
 
 const PAYMENT_SORT_OPTIONS: MultiSortOption[] = [
   { value: 'classCode', label: 'ថ្នាក់រៀន / បន្ទប់' },
@@ -246,7 +285,7 @@ export default function PaymentsPage() {
           : setAllStudentsSortRules;
   const [dueSubFilter, setDueSubFilter] = useState<
     'all' | 'due_only' | 'overdue_only' | 'include_upcoming' | 'upcoming_only' | 'date_range' | 'select_days'
-  >('all');
+  >('include_upcoming');
   const [dueDateFrom, setDueDateFrom] = useState<string>(() => toISODateString(new Date()));
   const [dueDateTo, setDueDateTo] = useState<string>(() =>
     toISODateString(new Date(Date.now() + 7 * 86400000))
@@ -357,30 +396,17 @@ export default function PaymentsPage() {
   useBackClose(Boolean(editingStudentModal), () => setEditingStudentModal(null), 'payments:edit-student');
   useBackClose(isBatchPrintCountOpen, () => setIsBatchPrintCountOpen(false), 'payments:batch-print-count');
 
-  // Sticky & auto-compact / manually resizable Student Name column across all payment tabs
+  // Sticky & auto-compact / manually resizable Student Name & table column widths (localStorage + Firestore synced)
   const [scrolledRightTabs, setScrolledRightTabs] = useState<Partial<Record<ActiveTab, boolean>>>({});
   const [customStudentColWidths, setCustomStudentColWidths] = useState<Partial<Record<ActiveTab, number>>>({});
+  const [paymentsGlobalWidths, setPaymentsGlobalWidths] = useState<TableWidthsRecord>({});
   const [resizingTab, setResizingTab] = useState<ActiveTab | null>(null);
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(PAYMENT_STUDENT_COL_WIDTHS_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        const sanitized: Partial<Record<ActiveTab, number>> = {};
-        (['due_overdue', 'print_queue', 'printed_archive', 'all_students'] as ActiveTab[]).forEach((tab) => {
-          const val = Number(parsed[tab]);
-          if (Number.isFinite(val) && val >= 84 && val <= 360) {
-            sanitized[tab] = Math.round(val);
-          }
-        });
-        setCustomStudentColWidths(sanitized);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const customStudentWidthsRef = useRef<Partial<Record<ActiveTab, number>>>({});
+  const paymentsGlobalWidthsRef = useRef<TableWidthsRecord>({});
+  const widthSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasLocalWidthEditRef = useRef(false);
+  const lastLocalWidthWriteAtRef = useRef('');
+  const lastSavedWidthsJsonRef = useRef('');
 
   const persistStudentColWidths = (next: Partial<Record<ActiveTab, number>>) => {
     try {
@@ -389,6 +415,150 @@ export default function PaymentsPage() {
       // ignore storage errors
     }
   };
+
+  const scheduleSyncWidthsToDb = useCallback(
+    (
+      nextStudentWidths: Partial<Record<ActiveTab, number>>,
+      fullGlobalWidths: TableWidthsRecord
+    ) => {
+      const cleanPaymentsGlobal = sanitizePaymentsTableWidths(fullGlobalWidths);
+      const cleanStudent = sanitizeStudentWidths(nextStudentWidths);
+      const payloadObj = {
+        tableWidths: cleanPaymentsGlobal,
+        studentColWidths: cleanStudent,
+      };
+      const jsonKey = JSON.stringify(payloadObj);
+      if (jsonKey === lastSavedWidthsJsonRef.current) return;
+
+      hasLocalWidthEditRef.current = true;
+      const updatedAt = new Date().toISOString();
+      lastLocalWidthWriteAtRef.current = updatedAt;
+      lastSavedWidthsJsonRef.current = jsonKey;
+
+      if (widthSyncTimerRef.current) {
+        clearTimeout(widthSyncTimerRef.current);
+      }
+      widthSyncTimerRef.current = setTimeout(() => {
+        settingsService
+          .add(
+            {
+              tableWidths: cleanPaymentsGlobal,
+              studentColWidths: cleanStudent,
+              updatedAt,
+            },
+            'paymentTableColumnWidths'
+          )
+          .catch(() => {
+            // ignore network errors; localStorage remains persisted
+          });
+      }, 450);
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let initialStudentWidths: Partial<Record<ActiveTab, number>> = {};
+    try {
+      const rawStudent = window.localStorage.getItem(PAYMENT_STUDENT_COL_WIDTHS_STORAGE_KEY);
+      if (rawStudent) {
+        initialStudentWidths = sanitizeStudentWidths(JSON.parse(rawStudent));
+        customStudentWidthsRef.current = initialStudentWidths;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const initialPaymentsGlobal = sanitizePaymentsTableWidths(readLocalGlobalWidths());
+    paymentsGlobalWidthsRef.current = initialPaymentsGlobal;
+    lastSavedWidthsJsonRef.current = JSON.stringify({
+      tableWidths: initialPaymentsGlobal,
+      studentColWidths: customStudentWidthsRef.current,
+    });
+
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (Object.keys(initialStudentWidths).length > 0) {
+        setCustomStudentColWidths(initialStudentWidths);
+      }
+      if (Object.keys(initialPaymentsGlobal).length > 0) {
+        setPaymentsGlobalWidths(initialPaymentsGlobal);
+      }
+    });
+
+    const onTableWidthsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ signature?: string }>)?.detail;
+      if (detail?.signature === '__remote_hydrate__') return;
+      const latestAll = readLocalGlobalWidths();
+      const latestPayments = sanitizePaymentsTableWidths(latestAll);
+      paymentsGlobalWidthsRef.current = latestPayments;
+      setPaymentsGlobalWidths(latestPayments);
+      scheduleSyncWidthsToDb(customStudentWidthsRef.current, latestAll);
+    };
+    window.addEventListener(BSIS_TABLE_WIDTHS_EVENT, onTableWidthsChanged);
+
+    const unsubWidths = settingsService.subscribeOne('paymentTableColumnWidths', (doc: unknown) => {
+      if (!doc || typeof doc !== 'object') return;
+      const docObj = doc as Record<string, unknown>;
+      const remoteGlobal = sanitizePaymentsTableWidths(docObj.tableWidths);
+      const remoteStudent = sanitizeStudentWidths(docObj.studentColWidths);
+      const remoteKey = JSON.stringify({
+        tableWidths: remoteGlobal,
+        studentColWidths: remoteStudent,
+      });
+
+      if (remoteKey === lastSavedWidthsJsonRef.current) return;
+      if (
+        hasLocalWidthEditRef.current &&
+        typeof docObj.updatedAt === 'string' &&
+        docObj.updatedAt <= lastLocalWidthWriteAtRef.current
+      ) {
+        return;
+      }
+
+      const currentLocalAll = readLocalGlobalWidths();
+      const mergedAll = mergePaymentsTableWidths(
+        currentLocalAll,
+        remoteGlobal,
+        !hasLocalWidthEditRef.current
+      );
+      const nextPaymentsGlobal = sanitizePaymentsTableWidths(mergedAll);
+
+      const nextStudent =
+        Object.keys(remoteStudent).length > 0 || !hasLocalWidthEditRef.current
+          ? { ...customStudentWidthsRef.current, ...remoteStudent }
+          : customStudentWidthsRef.current;
+
+      lastSavedWidthsJsonRef.current = JSON.stringify({
+        tableWidths: nextPaymentsGlobal,
+        studentColWidths: nextStudent,
+      });
+
+      customStudentWidthsRef.current = nextStudent;
+      setCustomStudentColWidths(nextStudent);
+      persistStudentColWidths(nextStudent);
+
+      paymentsGlobalWidthsRef.current = nextPaymentsGlobal;
+      setPaymentsGlobalWidths(nextPaymentsGlobal);
+      try {
+        window.localStorage.setItem(BSIS_TABLE_WIDTHS_STORAGE_KEY, JSON.stringify(mergedAll));
+        window.dispatchEvent(
+          new CustomEvent(BSIS_TABLE_WIDTHS_EVENT, {
+            detail: { signature: '__remote_hydrate__', allWidths: mergedAll },
+          })
+        );
+      } catch {
+        // ignore quota errors
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(BSIS_TABLE_WIDTHS_EVENT, onTableWidthsChanged);
+      if (widthSyncTimerRef.current) clearTimeout(widthSyncTimerRef.current);
+      if (typeof unsubWidths === 'function') unsubWidths();
+    };
+  }, [scheduleSyncWidthsToDb]);
 
   useEffect(() => {
     setScrolledRightTabs({});
@@ -419,6 +589,7 @@ export default function PaymentsPage() {
           Math.min(360, Math.max(84, startWidth + (ev.clientX - startX)))
         );
         latestWidths = { ...latestWidths, [tab]: nextWidth };
+        customStudentWidthsRef.current = latestWidths;
         setCustomStudentColWidths(latestWidths);
       };
 
@@ -427,7 +598,9 @@ export default function PaymentsPage() {
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
         setResizingTab(null);
+        customStudentWidthsRef.current = latestWidths;
         persistStudentColWidths(latestWidths);
+        scheduleSyncWidthsToDb(latestWidths, readLocalGlobalWidths());
       };
 
       window.addEventListener('pointermove', onMove);
@@ -436,16 +609,55 @@ export default function PaymentsPage() {
     };
 
   const resetStudentColWidth = (tab: ActiveTab) => {
-    setCustomStudentColWidths((prev) => {
-      const next = { ...prev };
-      delete next[tab];
-      persistStudentColWidths(next);
-      return next;
-    });
+    const next = { ...customStudentWidthsRef.current };
+    delete next[tab];
+    customStudentWidthsRef.current = next;
+    setCustomStudentColWidths(next);
+    persistStudentColWidths(next);
+    scheduleSyncWidthsToDb(next, readLocalGlobalWidths());
   };
+
+  const resetActiveTabTableWidths = () => {
+    const nextStudent = { ...customStudentWidthsRef.current };
+    delete nextStudent[activeTab];
+    customStudentWidthsRef.current = nextStudent;
+    setCustomStudentColWidths(nextStudent);
+    persistStudentColWidths(nextStudent);
+
+    const sig = `${PAYMENTS_TABLE_SIG_PREFIX}${activeTab}`;
+    const fullMap = readLocalGlobalWidths();
+    delete fullMap[sig];
+    const nextPayments = sanitizePaymentsTableWidths(fullMap);
+    paymentsGlobalWidthsRef.current = nextPayments;
+    setPaymentsGlobalWidths(nextPayments);
+    try {
+      window.localStorage.setItem(BSIS_TABLE_WIDTHS_STORAGE_KEY, JSON.stringify(fullMap));
+      window.dispatchEvent(
+        new CustomEvent(BSIS_TABLE_WIDTHS_EVENT, {
+          detail: { signature: sig, widths: null, allWidths: fullMap },
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    scheduleSyncWidthsToDb(nextStudent, fullMap);
+    showToast('បានកំណត់ទទឹងជួរតារាងទៅលំនាំដើមវិញហើយ');
+  };
+
+  const hasCustomWidthsOnActiveTab = useMemo(() => {
+    if (customStudentColWidths[activeTab]) return true;
+    const sig = `${PAYMENTS_TABLE_SIG_PREFIX}${activeTab}`;
+    const cols = paymentsGlobalWidths[sig];
+    if (!cols) return false;
+    return Object.keys(cols).some((k) => k !== TABLE_MIN_WIDTH_KEY);
+  }, [activeTab, customStudentColWidths, paymentsGlobalWidths]);
 
   const getPaymentsTableProps = (tab: ActiveTab, minWidth: string) => {
     const customW = customStudentColWidths[tab];
+    const sig = `${PAYMENTS_TABLE_SIG_PREFIX}${tab}`;
+    const savedMinW = paymentsGlobalWidths[sig]?.[TABLE_MIN_WIDTH_KEY];
+    const effectiveMinWidth =
+      typeof savedMinW === 'number' && savedMinW >= 300 ? `${Math.round(savedMinW)}px` : minWidth;
     const isScrolledRight = Boolean(scrolledRightTabs[tab]);
     const isResizing = resizingTab === tab;
     const classes = [
@@ -460,11 +672,31 @@ export default function PaymentsPage() {
     const style: React.CSSProperties & { '--pay-student-col-w'?: string } = {
       width: '100%',
       borderCollapse: 'collapse',
-      minWidth,
+      minWidth: effectiveMinWidth,
       textAlign: 'left',
       ...(customW ? { '--pay-student-col-w': `${customW}px` } : {}),
     };
-    return { className: classes, style };
+    return {
+      className: classes,
+      style,
+      'data-resize-key': `payments_${tab}`,
+      'data-default-min-width': minWidth,
+    };
+  };
+
+  const renderHighlightedDateCell = (
+    dateInput?: string | Date | null,
+    tone: PaymentDateTone = 'neutral',
+    fallbackText = '-'
+  ) => {
+    const parts = splitDateForHighlight(dateInput);
+    if (!parts) return fallbackText;
+    return (
+      <span className={`pay-date-cell is-${tone}`} title={parts.full}>
+        <span className="pay-date-day">{parts.day}</span>
+        <span className="pay-date-rest">{parts.rest}</span>
+      </span>
+    );
   };
 
   const renderStudentNameTh = (tab: ActiveTab, label: React.ReactNode, headerBg: string) => (
@@ -1971,7 +2203,7 @@ export default function PaymentsPage() {
         <table {...getPaymentsTableProps('printed_archive', '1200px')}>
           <thead>
             <tr style={{ background: 'rgba(16, 185, 129, 0.12)', borderBottom: '1px solid var(--border-color)' }}>
-              <th style={{ width: '42px', textAlign: 'center' }}>
+              <th className="pay-col-checkbox">
                 <input
                   type="checkbox"
                   checked={allInGroupSelected}
@@ -2117,7 +2349,7 @@ export default function PaymentsPage() {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {row.printedDateKey ? formatDMYSlash(row.printedDateKey) : 'Print រួច'}
+                      {row.printedDateKey ? renderHighlightedDateCell(row.printedDateKey, 'printed', 'Print រួច') : 'Print រួច'}
                     </span>
                   </td>
                   <td
@@ -2150,7 +2382,7 @@ export default function PaymentsPage() {
                       {row.validityPeriod || '-'}
                     </span>
                   </td>
-                  <td style={{ fontWeight: 600 }}>{formatDMYSlash(row.validUntil) || '-'}</td>
+                  <td style={{ fontWeight: 600 }}>{renderHighlightedDateCell(row.validUntil, getPaymentDateTone(row.validUntil, { upcomingWindowDays: customUpcomingDays, futureTone: 'neutral' }))}</td>
                   <td style={{ fontWeight: 700 }}>{formatRiels(row.amount)}</td>
                   <td>{row.roomAndTeacher || '-'}</td>
                 </tr>
@@ -2750,7 +2982,8 @@ export default function PaymentsPage() {
                     (activeTab === 'due_overdue' &&
                       (dueSubFilter === 'all' ||
                         dueSubFilter === 'due_only' ||
-                        dueSubFilter === 'overdue_only'))
+                        dueSubFilter === 'overdue_only' ||
+                        dueSubFilter === 'include_upcoming'))
                       ? '1.5px solid rgba(239, 68, 68, 0.7)'
                       : '1px solid rgba(239, 68, 68, 0.28)',
                   background: 'rgba(239, 68, 68, 0.1)',
@@ -2871,6 +3104,17 @@ export default function PaymentsPage() {
                   style={{ padding: '0.24rem 0.58rem', fontSize: '0.76rem', borderRadius: '999px' }}
                 >
                   បង្ហាញទាំងអស់ ({filteredHighlightCounts.total})
+                </button>
+              )}
+
+              {hasCustomWidthsOnActiveTab && (
+                <button
+                  type="button"
+                  onClick={resetActiveTabTableWidths}
+                  className="pay-reset-widths-btn"
+                  title="កំណត់ទទឹងជួរតារាងដែលបានទាញរួច ទៅទំហំដើមវិញ"
+                >
+                  ↺ កំណត់ទទឹងដើម
                 </button>
               )}
             </div>
@@ -3195,7 +3439,7 @@ export default function PaymentsPage() {
               <table {...getPaymentsTableProps('due_overdue', '1440px')}>
                 <thead>
                   <tr style={{ background: 'rgba(239, 68, 68, 0.06)', borderBottom: '1px solid var(--border-color)' }}>
-                    <th style={{ width: '40px', textAlign: 'center' }}>
+                    <th className="pay-col-checkbox">
                       <input
                         type="checkbox"
                         checked={
@@ -3347,7 +3591,7 @@ export default function PaymentsPage() {
                       <td style={{ textAlign: 'center', fontWeight: 700 }}>
                         {item.dueDateStr ? Math.max(1, item.monthsDue || 1) : 0} ខែ
                       </td>
-                      <td style={{ fontWeight: 600 }}>{formatDMYSlash(item.dueDateStr) || '-'}</td>
+                      <td style={{ fontWeight: 600 }}>{renderHighlightedDateCell(item.dueDateStr, getPaymentDateTone(item.dueDateStr, { upcomingWindowDays: customUpcomingDays, futureTone: 'paid' }))}</td>
                       <td
                         className="no-clip-cell"
                         style={{
@@ -3698,7 +3942,7 @@ export default function PaymentsPage() {
               <table {...getPaymentsTableProps('print_queue', '1150px')}>
                 <thead>
                   <tr style={{ background: 'rgba(250, 204, 21, 0.16)', borderBottom: '1px solid var(--border-color)' }}>
-                    <th style={{ width: '42px', textAlign: 'center' }}>
+                    <th className="pay-col-checkbox">
                       <input
                         type="checkbox"
                         checked={
@@ -3834,7 +4078,7 @@ export default function PaymentsPage() {
                         <td>
                           <strong style={{ color: '#b45309' }}>{row.receiptNo}</strong>
                         </td>
-                        <td>{formatDMYSlash(row.paymentDate) || '-'}</td>
+                        <td>{renderHighlightedDateCell(row.paymentDate, 'paid')}</td>
                         <td
                           className="pay-student-col"
                           title={row.studentName || ''}
@@ -3865,7 +4109,7 @@ export default function PaymentsPage() {
                             {row.validityPeriod || '-'}
                           </span>
                         </td>
-                        <td style={{ fontWeight: 600 }}>{formatDMYSlash(row.validUntil) || '-'}</td>
+                        <td style={{ fontWeight: 600 }}>{renderHighlightedDateCell(row.validUntil, getPaymentDateTone(row.validUntil, { upcomingWindowDays: customUpcomingDays, futureTone: 'neutral' }))}</td>
                         <td style={{ fontWeight: 700 }}>{formatRiels(row.amount)}</td>
                         <td>{row.roomAndTeacher || '-'}</td>
                       </tr>
@@ -4267,8 +4511,8 @@ export default function PaymentsPage() {
                     </td>
                     <td>{b.roomAndTeacher || '-'}</td>
                     <td style={{ fontWeight: 600 }}>{formatRiels(b.monthlyFee)}</td>
-                    <td>{formatDMYSlash(b.enrollDateStr) || '-'}</td>
-                    <td style={{ fontWeight: 600 }}>{formatDMYSlash(b.dueDateStr) || '-'}</td>
+                    <td>{renderHighlightedDateCell(b.enrollDateStr, 'neutral')}</td>
+                    <td style={{ fontWeight: 600 }}>{renderHighlightedDateCell(b.dueDateStr, getPaymentDateTone(b.dueDateStr, { upcomingWindowDays: customUpcomingDays, futureTone: 'paid' }))}</td>
                     <td>
                       {b.statusKey === 'overdue' ? (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>

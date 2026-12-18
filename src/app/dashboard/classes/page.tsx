@@ -29,6 +29,7 @@ import { AppIcon } from '@/components/AppIcons';
 import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
 import StudentInfoVerifyPrintModal from '@/components/classes/StudentInfoVerifyPrintModal';
 import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
+import ClassStudentPickerModal from '@/components/classes/ClassStudentPickerModal';
 import { HomeworkWeekCellList } from '@/components/classes/HomeworkWeekCellList';
 import {
   normalizeTaskTracker,
@@ -100,6 +101,7 @@ export default function ClassesPage() {
   const [isInfoVerifyPrintOpen, setIsInfoVerifyPrintOpen] = useState(false);
   const [infoVerifyInitialStudentId, setInfoVerifyInitialStudentId] = useState<string | null>(null);
   const [isStudentTaskTrackerOpen, setIsStudentTaskTrackerOpen] = useState(false);
+  const [isStudentPickerOpen, setIsStudentPickerOpen] = useState(false);
   const [allTrackers, setAllTrackers] = useState<ClassStudentTaskTracker[]>([]);
   const [trackerModalOptions, setTrackerModalOptions] = useState<{
     initialTrackerId?: string | null;
@@ -229,6 +231,7 @@ export default function ClassesPage() {
     'classes:info-verify-print'
   );
   useBackClose(isStudentTaskTrackerOpen, () => setIsStudentTaskTrackerOpen(false), 'classes:student-task-tracker');
+  useBackClose(isStudentPickerOpen, () => setIsStudentPickerOpen(false), 'classes:student-picker');
   useBackClose(
     isEditStudentModalOpen,
     () => {
@@ -954,6 +957,32 @@ export default function ClassesPage() {
               </button>
 
               <button
+                type="button"
+                onClick={() => setIsStudentPickerOpen(true)}
+                disabled={classes.length === 0}
+                style={{
+                  padding: '0.48rem 0.9rem',
+                  background: 'rgba(236, 72, 153, 0.12)',
+                  color: '#db2777',
+                  border: '1px solid rgba(236, 72, 153, 0.38)',
+                  borderRadius: '10px',
+                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  whiteSpace: 'nowrap',
+                  opacity: classes.length === 0 ? 0.5 : 1,
+                }}
+                title="កង់រង្វិល ក្រឡុកឈ្មោះ ប្រណាំង និងចែកក្រុមសិស្សក្នុងថ្នាក់"
+              >
+                <AppIcon name="disc" size={16} />
+                <span className="class-btn-full">ហៅឈ្មោះសិស្ស និងចែកក្រុម</span>
+                <span className="class-btn-short">ហៅ & ចែកក្រុម</span>
+              </button>
+
+              <button
                 onClick={handleOpenAddClass}
                 style={{
                   padding: '0.48rem 0.95rem',
@@ -1412,6 +1441,31 @@ export default function ClassesPage() {
                     <AppIcon name="clipboard-check" size={14} />
                     <span className="class-btn-full">តាមដានការងារសិស្ស</span>
                     <span className="class-btn-short">តាមដាន</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsStudentPickerOpen(true)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      padding: '0.45rem 0.78rem',
+                      background: 'rgba(236, 72, 153, 0.13)',
+                      color: '#db2777',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(236, 72, 153, 0.38)',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title="ហៅឈ្មោះសិស្ស (កង់រង្វិល ក្រឡុកឈ្មោះ ប្រណាំង) និងចែកក្រុមថ្នាក់នេះ"
+                  >
+                    <AppIcon name="disc" size={14} />
+                    <span className="class-btn-full">ហៅឈ្មោះសិស្ស និងចែកក្រុម</span>
+                    <span className="class-btn-short">ហៅ & ចែកក្រុម</span>
                   </button>
                   <button
                     type="button"
@@ -3153,6 +3207,14 @@ export default function ClassesPage() {
         defaultOpenCreateForm={Boolean(trackerModalOptions.defaultOpenCreateForm)}
         defaultTaskKind={trackerModalOptions.defaultTaskKind || 'task'}
         currentUserName={userName}
+      />
+
+      <ClassStudentPickerModal
+        isOpen={isStudentPickerOpen}
+        onClose={() => setIsStudentPickerOpen(false)}
+        classes={classes}
+        allStudents={allStudents}
+        initialClassId={viewingClass?.id || null}
       />
 
       {fullScreenPhoto && typeof window !== 'undefined' && createPortal(

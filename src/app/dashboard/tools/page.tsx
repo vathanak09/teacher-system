@@ -6,24 +6,6 @@ export default function ToolsMenuPage() {
 
   const tools = [
     {
-      id: 'randomizer',
-      title: 'កង់រង្វិល និងបែងចែកក្រុម',
-      description: 'ឧបករណ៍ជ្រើសរើសសិស្សដោយចៃដន្យតាមរយៈកង់រង្វិល និងបែងចែកសិស្សជាក្រុមដោយស្វ័យប្រវត្តិ។',
-      icon: (
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ color: 'var(--primary-color)' }}>
-          <circle cx="12" cy="12" r="10"></circle>
-          <path d="M12 2v20"></path>
-          <path d="M2 12h20"></path>
-          <path d="M4.93 4.93l14.14 14.14"></path>
-          <path d="M4.93 19.07L19.07 4.93"></path>
-          <circle cx="12" cy="12" r="3" fill="var(--main-bg)"></circle>
-        </svg>
-      ),
-      path: '/dashboard/tools/randomizer',
-      color: 'rgba(99, 102, 241, 0.1)',
-      border: 'rgba(99, 102, 241, 0.3)'
-    },
-    {
       id: 'gemini-tts',
       title: 'អានអក្សរ (Gemini AI)',
       description: 'បំប្លែងអត្ថបទទៅជាសំឡេងដ៏រស់រវើកដូចមនុស្សពិតៗ ប្រើប្រាស់សេវាកម្ម Google Gemini (ឥតគិតថ្លៃ)។',
