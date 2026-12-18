@@ -23,7 +23,11 @@ import {
   normalizeEntry,
   resolveCurrentWeekForMonth,
 } from '@/components/teacher-tracking/trackingModel';
-import { updateTeacherTrackingWeekEntry, topicPrintRequestService } from '@/services/db';
+import {
+  classStudentTaskTrackerService,
+  topicPrintRequestService,
+  updateTeacherTrackingWeekEntry,
+} from '@/services/db';
 import {
   ADMIN_PARTICIPANT_ID,
   CommentThreadsMap,
@@ -33,6 +37,14 @@ import {
 import CommentThreadButton from '@/components/communication/CommentThreadPopover';
 import type { EnrichedClassSummary } from './dashboardMetrics';
 import { TopicPrintCellList, TopicPrintRequestModal } from '@/components/teacher-tracking/TopicPrintRequestModal';
+import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
+import { HomeworkWeekCellList } from '@/components/classes/HomeworkWeekCellList';
+import {
+  filterHomeworksForTeacherWeek,
+  normalizeTaskTracker,
+  sortTrackersNewestFirst,
+  type ClassStudentTaskTracker,
+} from '@/components/classes/studentTaskTrackerModel';
 import {
   TeacherClassCopyOption,
   TopicPrintRequest,
@@ -96,22 +108,59 @@ export default function TeacherWeeklyTrackingCard({
   isAdminInspecting = false,
 }: TeacherWeeklyTrackingCardProps) {
   const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [allTrackers, setAllTrackers] = useState<ClassStudentTaskTracker[]>([]);
   const [commentThreads, setCommentThreads] = useState<CommentThreadsMap>({});
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [editingPrintRequest, setEditingPrintRequest] = useState<TopicPrintRequest | null>(null);
+  const [homeworkModalState, setHomeworkModalState] = useState<{
+    open: boolean;
+    createNew?: boolean;
+    classId?: string | null;
+    trackerId?: string | null;
+  }>({ open: false });
 
   useEffect(() => {
     const unsub = topicPrintRequestService.subscribeAll((list) => {
       setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
+    });
+    const unsubTrackers = classStudentTaskTrackerService.subscribeAll((list) => {
+      setAllTrackers(
+        sortTrackersNewestFirst(
+          (list || [])
+            .map(normalizeTaskTracker)
+            .filter((it): it is ClassStudentTaskTracker => Boolean(it))
+        )
+      );
     });
     const unsubComments = subscribeAllCommentThreads((map) => {
       setCommentThreads(map);
     });
     return () => {
       unsub();
+      unsubTrackers();
       unsubComments();
     };
   }, []);
+
+  const modalClasses = useMemo(
+    () => (Array.isArray(classes) ? classes.map((ec) => ec.cls).filter(Boolean) : []),
+    [classes]
+  );
+
+  const modalAllStudents = useMemo(() => {
+    const map = new Map<string, any>();
+    (Array.isArray(classes) ? classes : []).forEach((ec) => {
+      (Array.isArray(ec.activeStudents) ? ec.activeStudents : []).forEach((st) => {
+        if (st?.id && !map.has(String(st.id))) map.set(String(st.id), st);
+      });
+    });
+    return Array.from(map.values());
+  }, [classes]);
+
+  const teacherClassIds = useMemo(
+    () => new Set(modalClasses.map((c) => String(c.id || '')).filter(Boolean)),
+    [modalClasses]
+  );
 
   const classOptions = useMemo<TeacherClassCopyOption[]>(() => {
     if (!Array.isArray(classes) || classes.length === 0) return [];
@@ -157,6 +206,17 @@ export default function TeacherWeeklyTrackingCard({
           r.teacherId === teacherId
       ),
     [allPrintRequests, trackingMonth, selectedWeek, teacherId]
+  );
+
+  const weekHomeworks = useMemo(
+    () =>
+      filterHomeworksForTeacherWeek(allTrackers, {
+        monthKey: trackingMonth,
+        weekKey: selectedWeek,
+        teacherId,
+        teacherClassIds,
+      }),
+    [allTrackers, trackingMonth, selectedWeek, teacherId, teacherClassIds]
   );
 
   const hasPrintedWeekRequest = useMemo(
@@ -952,26 +1012,59 @@ export default function TeacherWeeklyTrackingCard({
               <AppIcon name="file-text" size={15} style={{ color: '#4f46e5' }} />
               កិច្ចការផ្ទះ (Homework)
             </span>
-            <CommentThreadButton
-              threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'homework')}
-              title={`មតិលើ កិច្ចការផ្ទះ (${currentWeekMeta?.label || selectedWeek})`}
-              subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
-              actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
-              actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
-              actorRole={isAdminInspecting ? 'admin' : 'teacher'}
-              notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
-              notifyHref={
-                isAdminInspecting
-                  ? '/dashboard'
-                  : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
-              }
-              prefetchedComments={
-                commentThreads[
-                  buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'homework')
-                ] || []
-              }
-              compact
-            />
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() =>
+                  setHomeworkModalState({
+                    open: true,
+                    createNew: true,
+                    classId: modalClasses[0]?.id || null,
+                    trackerId: null,
+                  })
+                }
+                style={{
+                  minHeight: '34px',
+                  padding: '0.35rem 0.78rem',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(16, 185, 129, 0.5)',
+                  background: 'linear-gradient(135deg, #059669 0%, #2563eb 100%)',
+                  color: '#ffffff',
+                  fontSize: '0.79rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.32rem',
+                  whiteSpace: 'nowrap',
+                  boxShadow: '0 3px 10px rgba(37, 99, 235, 0.25)',
+                }}
+                title="បន្ថែមកិច្ចការផ្ទះដាក់ឱ្យថ្នាក់ (Title, រូបភាព/R2, មេរៀនក្នុង App, បញ្ជីសិស្ស & Screenshot មាតាបិតា)"
+              >
+                <AppIcon name="plus" size={14} />
+                <span>Add Homework</span>
+              </button>
+              <CommentThreadButton
+                threadKey={buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'homework')}
+                title={`មតិលើ កិច្ចការផ្ទះ (${currentWeekMeta?.label || selectedWeek})`}
+                subtitle={`${teacherName || 'គ្រូបង្រៀន'} • ខែ ${trackingMonthKh}`}
+                actorId={isAdminInspecting ? ADMIN_PARTICIPANT_ID : teacherId}
+                actorName={isAdminInspecting ? 'Admin' : teacherName || 'គ្រូបង្រៀន'}
+                actorRole={isAdminInspecting ? 'admin' : 'teacher'}
+                notifyRecipientId={isAdminInspecting ? teacherId : ADMIN_PARTICIPANT_ID}
+                notifyHref={
+                  isAdminInspecting
+                    ? '/dashboard'
+                    : `/dashboard/teacher-tracking?month=${trackingMonth}&teacherId=${teacherId}`
+                }
+                prefetchedComments={
+                  commentThreads[
+                    buildTrackingTaskThreadKey(trackingMonth, teacherId, selectedWeek, 'homework')
+                  ] || []
+                }
+                compact
+              />
+            </div>
           </div>
 
           <StatusCountNoteCell
@@ -991,6 +1084,22 @@ export default function TeacherWeeklyTrackingCard({
             }
             onNoteChange={(text) =>
               applyMutation((prev) => ({ ...prev, homeworkNote: text }), false)
+            }
+          />
+
+          <HomeworkWeekCellList
+            items={weekHomeworks}
+            allTrackers={allTrackers}
+            classes={modalClasses}
+            allStudents={modalAllStudents}
+            compact={false}
+            onOpenTracker={(hw) =>
+              setHomeworkModalState({
+                open: true,
+                createNew: false,
+                classId: hw.classId,
+                trackerId: hw.id,
+              })
             }
           />
         </div>
@@ -1335,6 +1444,42 @@ export default function TeacherWeeklyTrackingCard({
                   saved.postCode,
                   saved.topicTitle
                 ),
+              }),
+              true
+            );
+          }
+        }}
+      />
+
+      <StudentTaskTrackerModal
+        isOpen={homeworkModalState.open}
+        onClose={() => setHomeworkModalState({ open: false })}
+        classes={modalClasses}
+        allStudents={modalAllStudents}
+        initialClassId={homeworkModalState.classId || modalClasses[0]?.id || null}
+        initialTrackerId={homeworkModalState.trackerId || null}
+        currentUserName={teacherName || 'គ្រូបង្រៀន'}
+        defaultOpenCreateForm={Boolean(homeworkModalState.createNew)}
+        defaultTaskKind="homework"
+        weekContext={{
+          monthKey: trackingMonth,
+          weekKey: selectedWeek,
+          weekLabel: currentWeekMeta?.label || selectedWeek,
+          teacherId,
+          teacherName: teacherName || 'គ្រូបង្រៀន',
+        }}
+        onTrackersSaved={(savedList, isNew) => {
+          const hwSaved = savedList.filter((s) => s.taskKind === 'homework');
+          if (isNew && hwSaved.length > 0) {
+            applyMutation(
+              (prev) => ({
+                ...prev,
+                homeworkDone: true,
+                homeworkStatus: prev.homeworkStatus === 'none' ? 'done' : prev.homeworkStatus,
+                homeworkCount: Math.max(1, prev.homeworkCount, weekHomeworks.length + hwSaved.length),
+                homeworkNote: prev.homeworkNote?.trim()
+                  ? prev.homeworkNote
+                  : Array.from(new Set(hwSaved.map((s) => s.title).filter(Boolean))).join(' · '),
               }),
               true
             );

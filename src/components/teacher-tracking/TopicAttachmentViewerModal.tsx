@@ -20,12 +20,21 @@ export interface TopicAttachmentViewerModalProps {
 
 function getProxyImageSrc(att: TopicPrintAttachment): string {
   const src = att.viewUrl || (att.fileId ? `https://drive.google.com/file/d/${att.fileId}/view` : '');
-  return src ? `/api/proxy-image?url=${encodeURIComponent(src)}` : '';
+  if (!src) return '';
+  if (src.startsWith('/') || src.startsWith('data:') || src.startsWith('blob:')) {
+    return src;
+  }
+  return `/api/proxy-image?url=${encodeURIComponent(src)}`;
 }
 
 function getProxyPdfSrc(att: TopicPrintAttachment, download = false): string {
   const src = att.viewUrl || (att.fileId ? `https://drive.google.com/file/d/${att.fileId}/view` : '');
   if (!src) return '';
+  if (src.startsWith('/') || src.startsWith('data:') || src.startsWith('blob:')) {
+    if (!download) return src;
+    if (att.downloadUrl) return att.downloadUrl;
+    return src.includes('?') ? `${src}&download=1` : `${src}?download=1`;
+  }
   const qs = new URLSearchParams({
     url: src,
     name: att.fileName || att.originalName || 'topic.pdf',

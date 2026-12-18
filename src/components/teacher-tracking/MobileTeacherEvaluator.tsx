@@ -30,6 +30,12 @@ import {
 import { CustomColumnCell } from './CustomColumnCell';
 import { TopicPrintCellList } from './TopicPrintRequestModal';
 import type { TopicPrintRequest } from './topicPrintModel';
+import { HomeworkWeekCellList } from '@/components/classes/HomeworkWeekCellList';
+import {
+  filterHomeworksForTeacherWeek,
+  getClassesForTeacher,
+  type ClassStudentTaskTracker,
+} from '@/components/classes/studentTaskTrackerModel';
 
 export interface MobileTeacherWeeklyEvaluatorProps {
   teachers: any[];
@@ -46,6 +52,9 @@ export interface MobileTeacherWeeklyEvaluatorProps {
   visibleWeekCustomCols: CustomTrackingColumn[];
   showCol: (colId: BuiltinColumnKey) => boolean;
   allPrintRequests: TopicPrintRequest[];
+  allTrackers?: ClassStudentTaskTracker[];
+  allClasses?: any[];
+  allStudents?: any[];
   adminName: string;
   saveState: 'idle' | 'saving' | 'saved' | 'error';
   onUpdateTeacherWeek: (
@@ -67,6 +76,14 @@ export interface MobileTeacherWeeklyEvaluatorProps {
     weekKey: WeekKey;
     editingRequest?: TopicPrintRequest | null;
   }) => void;
+  onOpenHomeworkModal?: (target: {
+    teacherId: string;
+    teacherName: string;
+    weekKey: WeekKey;
+    classId?: string | null;
+    trackerId?: string | null;
+    createNew?: boolean;
+  }) => void;
 }
 
 export function MobileTeacherWeeklyEvaluator({
@@ -84,11 +101,15 @@ export function MobileTeacherWeeklyEvaluator({
   visibleWeekCustomCols,
   showCol,
   allPrintRequests,
+  allTrackers = [],
+  allClasses = [],
+  allStudents = [],
   adminName,
   saveState,
   onUpdateTeacherWeek,
   onUpdateCustomCellValue,
   onOpenPrintModal,
+  onOpenHomeworkModal,
 }: MobileTeacherWeeklyEvaluatorProps) {
   const cardTopRef = useRef<HTMLDivElement | null>(null);
 
@@ -140,6 +161,26 @@ export function MobileTeacherWeeklyEvaluator({
       cardTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  const teacherClassIds = useMemo(
+    () =>
+      new Set(
+        teacher ? getClassesForTeacher(allClasses, teacher).map((c) => String(c.id)) : []
+      ),
+    [allClasses, teacher]
+  );
+  const teacherHomeworks = useMemo(
+    () =>
+      teacher
+        ? filterHomeworksForTeacherWeek(allTrackers, {
+            monthKey,
+            weekKey: currentWeekKey,
+            teacherId: teacher.id,
+            teacherClassIds,
+          })
+        : [],
+    [allTrackers, monthKey, currentWeekKey, teacher, teacherClassIds]
+  );
 
   if (!teacher) {
     return (
@@ -521,8 +562,34 @@ export function MobileTeacherWeeklyEvaluator({
 
       {showCol('homework') && (
         <div style={sectionCardStyle}>
-          <div style={sectionTitleStyle}>
+          <div style={{ ...sectionTitleStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
             <span>២. កិច្ចការផ្ទះសិស្ស</span>
+            {onOpenHomeworkModal && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenHomeworkModal({
+                    teacherId: teacher.id,
+                    teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                    weekKey: currentWeekKey,
+                    classId: Array.from(teacherClassIds)[0] || null,
+                    createNew: true,
+                  })
+                }
+                style={{
+                  padding: '0.2rem 0.52rem',
+                  borderRadius: '7px',
+                  border: '1px solid rgba(37, 99, 235, 0.4)',
+                  background: 'rgba(37, 99, 235, 0.12)',
+                  color: '#2563eb',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                + Add Homework
+              </button>
+            )}
           </div>
           <StatusCountNoteCell
             status={entry.homeworkStatus}
@@ -555,6 +622,25 @@ export function MobileTeacherWeeklyEvaluator({
               )
             }
           />
+          {onOpenHomeworkModal && (
+            <HomeworkWeekCellList
+              items={teacherHomeworks}
+              allTrackers={allTrackers}
+              classes={allClasses}
+              allStudents={allStudents}
+              compact={false}
+              onOpenTracker={(hw) =>
+                onOpenHomeworkModal({
+                  teacherId: teacher.id,
+                  teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                  weekKey: currentWeekKey,
+                  classId: hw.classId,
+                  trackerId: hw.id,
+                  createNew: false,
+                })
+              }
+            />
+          )}
         </div>
       )}
 

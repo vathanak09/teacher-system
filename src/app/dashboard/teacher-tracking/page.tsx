@@ -2,7 +2,25 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { patchTeacherTrackingMonth, settingsService, teacherService, teacherTrackingService, topicPrintRequestService } from '@/services/db';
+import {
+  classService,
+  classStudentTaskTrackerService,
+  patchTeacherTrackingMonth,
+  settingsService,
+  studentService,
+  teacherService,
+  teacherTrackingService,
+  topicPrintRequestService,
+} from '@/services/db';
+import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
+import { HomeworkWeekCellList } from '@/components/classes/HomeworkWeekCellList';
+import {
+  filterHomeworksForTeacherWeek,
+  getClassesForTeacher,
+  normalizeTaskTracker,
+  sortTrackersNewestFirst,
+  type ClassStudentTaskTracker,
+} from '@/components/classes/studentTaskTrackerModel';
 import MultiSelectDropdown from '@/components/MultiSelectDropdown';
 import MultiSortDropdown from '@/components/MultiSortDropdown';
 import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
@@ -237,6 +255,9 @@ export default function TeacherTrackingPage() {
   };
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [allPrintRequests, setAllPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [allTrackers, setAllTrackers] = useState<ClassStudentTaskTracker[]>([]);
+  const [allClasses, setAllClasses] = useState<any[]>([]);
+  const [allStudents, setAllStudents] = useState<any[]>([]);
   const [commentThreads, setCommentThreads] = useState<CommentThreadsMap>({});
   const [printModalTarget, setPrintModalTarget] = useState<{
     teacherId: string;
@@ -244,8 +265,17 @@ export default function TeacherTrackingPage() {
     weekKey: WeekKey;
     editingRequest?: TopicPrintRequest | null;
   } | null>(null);
+  const [homeworkModalTarget, setHomeworkModalTarget] = useState<{
+    teacherId: string;
+    teacherName: string;
+    weekKey: WeekKey;
+    classId?: string | null;
+    trackerId?: string | null;
+    createNew?: boolean;
+  } | null>(null);
   const [isExamNoticeOpen, setIsExamNoticeOpen] = useState(false);
 
+  useBackClose(Boolean(homeworkModalTarget), () => setHomeworkModalTarget(null), 'teacher-tracking:homework-modal');
   useBackClose(isColEditorOpen, () => setIsColEditorOpen(false), 'teacher-tracking:col-editor');
   useBackClose(isExamNoticeOpen, () => setIsExamNoticeOpen(false), 'teacher-tracking:exam-notice');
   useBackClose(isFullscreenShot, () => setIsFullscreenShot(false), 'teacher-tracking:fullscreen-shot');
@@ -357,6 +387,19 @@ export default function TeacherTrackingPage() {
       setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
     });
 
+    const unsubTrackers = classStudentTaskTrackerService.subscribeAll((list) => {
+      setAllTrackers(
+        sortTrackersNewestFirst(
+          (list || [])
+            .map(normalizeTaskTracker)
+            .filter((it): it is ClassStudentTaskTracker => Boolean(it))
+        )
+      );
+    });
+
+    const unsubClasses = classService.subscribeAll(setAllClasses);
+    const unsubStudents = studentService.subscribeAll(setAllStudents);
+
     const unsubComments = subscribeAllCommentThreads((map) => {
       setCommentThreads(map);
     });
@@ -388,6 +431,9 @@ export default function TeacherTrackingPage() {
       unsubTeachers();
       unsubSettings();
       unsubPrintRequests();
+      unsubTrackers();
+      unsubClasses();
+      unsubStudents();
       unsubComments();
       unsubTemplate();
     };
@@ -2466,11 +2512,15 @@ export default function TeacherTrackingPage() {
               visibleWeekCustomCols={visibleWeekCustomCols}
               showCol={showCol}
               allPrintRequests={allPrintRequests}
+              allTrackers={allTrackers}
+              allClasses={allClasses}
+              allStudents={allStudents}
               adminName={adminName || 'Admin'}
               saveState={saveState}
               onUpdateTeacherWeek={updateTeacherWeek}
               onUpdateCustomCellValue={updateCustomCellValue}
               onOpenPrintModal={(target) => setPrintModalTarget(target)}
+              onOpenHomeworkModal={(target) => setHomeworkModalTarget(target)}
             />
           ) : (
             <div style={{ overflowX: 'auto' }}>
@@ -2995,8 +3045,18 @@ export default function TeacherTrackingPage() {
                           </td>
                           )}
 
-                          {/* Col 2: កិច្ចការផ្ទះ (Dropdown + Stepper + Comment Note) */}
-                          {showCol('homework') && (
+                          {/* Col 2: កិច្ចការផ្ទះ (Dropdown + Stepper + Homework Cards + Comment Note) */}
+                          {showCol('homework') && (() => {
+                            const teacherClassIds = new Set(
+                              getClassesForTeacher(allClasses, teacher).map((c) => String(c.id))
+                            );
+                            const teacherWeekHws = filterHomeworksForTeacherWeek(allTrackers, {
+                              monthKey,
+                              weekKey: currentWeekKey,
+                              teacherId: teacher.id,
+                              teacherClassIds,
+                            });
+                            return (
                           <td style={{ padding: '0.65rem 0.55rem' }}>
                             <StatusCountNoteCell
                               status={entry.homeworkStatus}
@@ -3029,7 +3089,58 @@ export default function TeacherTrackingPage() {
                                 )
                               }
                             />
-                            <div style={{ marginTop: '0.32rem' }}>
+                            {teacherWeekHws.length > 0 && (
+                              <div style={{ marginTop: '0.35rem' }}>
+                                <HomeworkWeekCellList
+                                  items={teacherWeekHws}
+                                  allTrackers={allTrackers}
+                                  classes={allClasses}
+                                  allStudents={allStudents}
+                                  compact={true}
+                                  onOpenTracker={(hw) =>
+                                    setHomeworkModalTarget({
+                                      teacherId: teacher.id,
+                                      teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                                      weekKey: currentWeekKey,
+                                      classId: hw.classId,
+                                      trackerId: hw.id,
+                                      createNew: false,
+                                    })
+                                  }
+                                />
+                              </div>
+                            )}
+                            <div style={{ marginTop: '0.32rem', display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHomeworkModalTarget({
+                                    teacherId: teacher.id,
+                                    teacherName: teacher.fullName || teacher.name || 'គ្រូបង្រៀន',
+                                    weekKey: currentWeekKey,
+                                    classId: Array.from(teacherClassIds)[0] || null,
+                                    createNew: true,
+                                  })
+                                }
+                                style={{
+                                  height: '24px',
+                                  padding: '0 0.45rem',
+                                  borderRadius: '6px',
+                                  border: '1px dashed rgba(37, 99, 235, 0.5)',
+                                  background: 'rgba(37, 99, 235, 0.08)',
+                                  color: '#2563eb',
+                                  fontSize: '0.69rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.2rem',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                <AppIcon name="plus" size={11} />
+                                <span>Add Homework</span>
+                              </button>
                               <CommentThreadButton
                                 threadKey={buildTrackingTaskThreadKey(monthKey, teacher.id, currentWeekKey, 'homework')}
                                 title={`មតិលើ កិច្ចការផ្ទះ (${currentWeekKey.toUpperCase()})`}
@@ -3048,7 +3159,8 @@ export default function TeacherTrackingPage() {
                               />
                             </div>
                           </td>
-                          )}
+                            );
+                          })()}
 
                           {/* Col 3: ថតវីដេអូ Topic (Dropdown + Stepper + Video URL + Comment Note) */}
                           {showCol('video') && (
@@ -4595,6 +4707,58 @@ export default function TeacherTrackingPage() {
                     saved.postCode,
                     saved.topicTitle
                   ),
+                }),
+                true
+              );
+            }
+          }}
+        />
+      )}
+
+      {homeworkModalTarget && (
+        <StudentTaskTrackerModal
+          isOpen={Boolean(homeworkModalTarget)}
+          onClose={() => setHomeworkModalTarget(null)}
+          classes={(() => {
+            const matchedTeacher = allTeachers.find((t) => t.id === homeworkModalTarget.teacherId);
+            const tClasses = getClassesForTeacher(
+              allClasses,
+              matchedTeacher || {
+                id: homeworkModalTarget.teacherId,
+                fullName: homeworkModalTarget.teacherName,
+              }
+            );
+            return tClasses.length > 0 ? tClasses : allClasses;
+          })()}
+          allStudents={allStudents}
+          initialClassId={homeworkModalTarget.classId || null}
+          initialTrackerId={homeworkModalTarget.trackerId || null}
+          currentUserName={adminName || 'Admin'}
+          defaultOpenCreateForm={Boolean(homeworkModalTarget.createNew)}
+          defaultTaskKind="homework"
+          weekContext={{
+            monthKey,
+            weekKey: homeworkModalTarget.weekKey,
+            weekLabel:
+              WEEK_META.find((w) => w.key === homeworkModalTarget.weekKey)?.label ||
+              homeworkModalTarget.weekKey,
+            teacherId: homeworkModalTarget.teacherId,
+            teacherName: homeworkModalTarget.teacherName,
+          }}
+          onTrackersSaved={(savedList, isNew) => {
+            const hwSaved = savedList.filter((s) => s.taskKind === 'homework');
+            if (isNew && hwSaved.length > 0 && homeworkModalTarget) {
+              updateTeacherWeek(
+                homeworkModalTarget.teacherId,
+                homeworkModalTarget.weekKey,
+                (prev) => ({
+                  ...prev,
+                  homeworkDone: true,
+                  homeworkStatus: prev.homeworkStatus === 'none' ? 'done' : prev.homeworkStatus,
+                  homeworkCount: Math.max(1, prev.homeworkCount + hwSaved.length),
+                  homeworkNote: prev.homeworkNote?.trim()
+                    ? prev.homeworkNote
+                    : Array.from(new Set(hwSaved.map((s) => s.title).filter(Boolean))).join(' · '),
                 }),
                 true
               );
