@@ -182,7 +182,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 alignItems: 'center',
                 justifyContent: 'center',
                 padding: '1rem',
-                zIndex: 30000,
+                zIndex: 200000,
               }}
             >
               <div

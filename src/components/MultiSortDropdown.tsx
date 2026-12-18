@@ -94,6 +94,7 @@ export default function MultiSortDropdown({
   const menuNode = isOpen && (
     <div
       ref={menuRef}
+      data-toolbar-nested-portal="true"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       style={{

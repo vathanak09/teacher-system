@@ -24,6 +24,7 @@ import AssignScoreLevelModal, { AssignableScoreStudent } from '@/components/scor
 import ScoreEvalDropdown from '@/components/scores/ScoreEvalDropdown';
 import AdminDefaultColumnsModal from '@/components/scores/AdminDefaultColumnsModal';
 import ScoreMobileClipboardBar from '@/components/scores/ScoreMobileClipboardBar';
+import CustomizableActionToolbar from '@/components/toolbar/CustomizableActionToolbar';
 import {
   ScoreCellRange,
   computeTargetPasteBounds,
@@ -3306,11 +3307,22 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           
           
           
-          <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            {role === 'admin' && (
-              <>
-                <button 
-                  onClick={async () => {
+          <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <CustomizableActionToolbar
+              toolbarKey="scores_top"
+              title="របារខាងលើ (ទំព័រពិន្ទុ)"
+              isAdmin={role === 'admin'}
+              leadingContent={examSessionSelectorBar}
+              items={[
+                {
+                  id: 'sync_sheets',
+                  label: 'Sync Selected to Sheets',
+                  hidden: role !== 'admin',
+                  accentColor: '#10b981',
+                  icon: <AppIcon name="file-text" size={14} />,
+                  renderButton: () => (
+                    <button
+                      onClick={async () => {
                     if (isSyncingSheets) return;
                     
                     const data = filteredDisplayClasses.map(c => {
@@ -3561,156 +3573,210 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                   ) : (
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                   )}
-                  {isSyncingSheets ? 'កំពុងភ្ជាប់...' : 'Sync Selected to Sheets'}
-                </button>
-                <button 
-                  onClick={() => setIsExtraDataModalOpen(true)}
-                  style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}
-                  title="ទិន្នន័យបន្ថែមសម្រាប់របាយការណ៍ (ឈ្មោះខែ និងថ្ងៃចេញ Sync ចូល AA1...)"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line><path d="M12 14v4"></path><path d="M10 16h4"></path></svg>
-                  ទិន្នន័យបន្ថែម
-                </button>
-                <button 
-                  onClick={() => setIsSettingsModalOpen(true)}
-                  style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}
-                  title="កំណត់ Link Google Sheets និងការគណនាពិន្ទុ"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V15a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                  ការកំណត់
-                </button>
-              </>
-            )}
-            {/* Filter Dropdown to tick class names */}
-            <div style={{ position: 'relative' }} ref={classFilterPortal.containerRef}>
-              <button 
-                ref={classFilterPortal.triggerRef}
-                type="button"
-                onClick={() => setIsClassFilterOpen(!isClassFilterOpen)}
-                className="btn"
-                style={{ 
-                  padding: '0.5rem 1rem', 
-                  background: 'var(--card-bg)', 
-                  border: '1px solid var(--border-color)', 
-                  borderRadius: '8px', 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '0.5rem', 
-                  color: 'var(--text-primary)', 
-                  cursor: 'pointer',
-                  fontWeight: 500
-                }}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
-                <span>ជ្រើសរើសថ្នាក់ ({activeFilterIds.length}/{displayClasses.length})</span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ transform: isClassFilterOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}><polyline points="6 9 12 15 18 9"></polyline></svg>
-              </button>
-
-              {isClassFilterOpen && typeof document !== 'undefined' && createPortal(
-                <div ref={classFilterPortal.menuRef} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} style={{
-                  ...classFilterPortal.menuStyle,
-                  background: 'var(--modal-bg, var(--main-bg))',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '12px',
-                  boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
-                  maxHeight: `${classFilterPortal.maxListHeight}px`,
-                  padding: '0.75rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.5rem',
-                  animation: 'fadeIn 0.15s ease-out'
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border-color)' }}>
-                    <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>តម្រងថ្នាក់រៀន</span>
-                    <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.8rem' }}>
+                      {isSyncingSheets ? 'កំពុងភ្ជាប់...' : 'Sync Selected to Sheets'}
+                    </button>
+                  ),
+                },
+                {
+                  id: 'extra_data',
+                  label: 'ទិន្នន័យបន្ថែម',
+                  hidden: role !== 'admin',
+                  accentColor: 'var(--primary-color)',
+                  icon: <AppIcon name="calendar" size={14} />,
+                  renderButton: () => (
+                    <button 
+                      onClick={() => setIsExtraDataModalOpen(true)}
+                      style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}
+                      title="ទិន្នន័យបន្ថែមសម្រាប់របាយការណ៍ (ឈ្មោះខែ និងថ្ងៃចេញ Sync ចូល AA1...)"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line><path d="M12 14v4"></path><path d="M10 16h4"></path></svg>
+                      ទិន្នន័យបន្ថែម
+                    </button>
+                  ),
+                },
+                {
+                  id: 'score_settings',
+                  label: 'ការកំណត់',
+                  hidden: role !== 'admin',
+                  accentColor: '#64748b',
+                  icon: <AppIcon name="sliders" size={14} />,
+                  renderButton: () => (
+                    <button 
+                      onClick={() => setIsSettingsModalOpen(true)}
+                      style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}
+                      title="កំណត់ Link Google Sheets និងការគណនាពិន្ទុ"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V15a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                      ការកំណត់
+                    </button>
+                  ),
+                },
+                {
+                  id: 'class_filter',
+                  label: `ជ្រើសរើសថ្នាក់ (${activeFilterIds.length}/${displayClasses.length})`,
+                  accentColor: '#3b82f6',
+                  hasNestedDropdown: true,
+                  icon: <AppIcon name="sliders" size={14} />,
+                  renderButton: () => (
+                    <div style={{ position: 'relative', width: '100%' }} ref={classFilterPortal.containerRef}>
                       <button 
-                        type="button" 
-                        onClick={() => setSelectedClassIdsFilter(displayClasses.map(c => c.id))}
-                        style={{ background: 'none', border: 'none', color: 'var(--primary-color)', cursor: 'pointer', padding: 0, fontWeight: 500 }}
+                        ref={classFilterPortal.triggerRef}
+                        type="button"
+                        onClick={() => setIsClassFilterOpen(!isClassFilterOpen)}
+                        className="btn"
+                        style={{ 
+                          padding: '0.5rem 1rem', 
+                          background: 'var(--card-bg)', 
+                          border: '1px solid var(--border-color)', 
+                          borderRadius: '8px', 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          gap: '0.5rem', 
+                          color: 'var(--text-primary)', 
+                          cursor: 'pointer',
+                          fontWeight: 500
+                        }}
                       >
-                        ជ្រើសរើសទាំងអស់
-                      </button>
-                      <span style={{ color: 'var(--text-secondary)' }}>|</span>
-                      <button 
-                        type="button" 
-                        onClick={() => setSelectedClassIdsFilter([])}
-                        style={{ background: 'none', border: 'none', color: 'var(--danger, #ef4444)', cursor: 'pointer', padding: 0, fontWeight: 500 }}
-                      >
-                        បោះបង់
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                        <span>ជ្រើសរើសថ្នាក់ ({activeFilterIds.length}/{displayClasses.length})</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ transform: isClassFilterOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}><polyline points="6 9 12 15 18 9"></polyline></svg>
                       </button>
                     </div>
-                  </div>
+                  ),
+                },
+                {
+                  id: 'monthly_result',
+                  label: 'លទ្ធផលប្រចាំខែ',
+                  accentColor: '#2563eb',
+                  icon: <AppIcon name="printer" size={14} />,
+                  renderButton: () => monthlyResultButton,
+                },
+                {
+                  id: 'student_report',
+                  label: 'លទ្ធផលសិស្សម្នាក់ៗ',
+                  accentColor: '#0d9488',
+                  icon: <AppIcon name="file-text" size={14} />,
+                  renderButton: () => studentReportButton,
+                },
+                {
+                  id: 'honor_roll',
+                  label: 'តារាងកិត្តិយស',
+                  accentColor: '#1d4ed8',
+                  icon: <AppIcon name="star" size={14} />,
+                  renderButton: () => honorRollButton,
+                },
+                {
+                  id: 'certificate',
+                  label: 'ប័ណ្ណសរសើរ & វិញ្ញាបនបត្រ',
+                  accentColor: '#d97706',
+                  icon: <AppIcon name="award" size={14} />,
+                  renderButton: () => certificateButton,
+                },
+                {
+                  id: 'guide',
+                  label: 'ការណែនាំ',
+                  accentColor: '#d97706',
+                  icon: <AppIcon name="bell" size={14} />,
+                  renderButton: () => guideButton,
+                },
+              ]}
+            />
 
-                  <div style={{ position: 'relative' }}>
-                    <input 
-                      type="text" 
-                      placeholder="ស្វែងរកឈ្មោះថ្នាក់..." 
-                      value={classSearchFilter}
-                      onChange={e => setClassSearchFilter(e.target.value)}
-                      style={{ width: '100%', padding: '0.4rem 1.8rem 0.4rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.85rem', outline: 'none' }}
-                    />
-                    <SearchClearButton
-                      visible={Boolean(classSearchFilter)}
-                      onClear={() => setClassSearchFilter('')}
-                      size={18}
-                      rightOffset="0.35rem"
-                      title="សម្អាតការស្វែងរក"
-                    />
+            {isClassFilterOpen && typeof document !== 'undefined' && createPortal(
+              <div ref={classFilterPortal.menuRef} data-toolbar-nested-portal="true" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} style={{
+                ...classFilterPortal.menuStyle,
+                background: 'var(--modal-bg, var(--main-bg))',
+                border: '1px solid var(--border-color)',
+                borderRadius: '12px',
+                boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
+                maxHeight: `${classFilterPortal.maxListHeight}px`,
+                padding: '0.75rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                animation: 'fadeIn 0.15s ease-out'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border-color)' }}>
+                  <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>តម្រងថ្នាក់រៀន</span>
+                  <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.8rem' }}>
+                    <button 
+                      type="button" 
+                      onClick={() => setSelectedClassIdsFilter(displayClasses.map(c => c.id))}
+                      style={{ background: 'none', border: 'none', color: 'var(--primary-color)', cursor: 'pointer', padding: 0, fontWeight: 500 }}
+                    >
+                      ជ្រើសរើសទាំងអស់
+                    </button>
+                    <span style={{ color: 'var(--text-secondary)' }}>|</span>
+                    <button 
+                      type="button" 
+                      onClick={() => setSelectedClassIdsFilter([])}
+                      style={{ background: 'none', border: 'none', color: 'var(--danger, #ef4444)', cursor: 'pointer', padding: 0, fontWeight: 500 }}
+                    >
+                      បោះបង់
+                    </button>
                   </div>
+                </div>
 
-                  <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                    {displayClasses
-                      .filter(c => (c.className || '').toLowerCase().includes(classSearchFilter.toLowerCase()))
-                      .map(c => {
-                        const isChecked = activeFilterIds.includes(c.id);
-                        return (
-                          <label 
-                            key={c.id} 
-                            style={{ 
-                              display: 'flex', 
-                              alignItems: 'center', 
-                              gap: '0.6rem', 
-                              padding: '0.4rem 0.5rem', 
-                              borderRadius: '6px', 
-                              cursor: 'pointer',
-                              fontSize: '0.9rem',
-                              color: 'var(--text-primary)',
-                              background: isChecked ? 'var(--bg-secondary)' : 'transparent',
-                              transition: 'background 0.15s'
+                <div style={{ position: 'relative' }}>
+                  <input 
+                    type="text" 
+                    placeholder="ស្វែងរកឈ្មោះថ្នាក់..." 
+                    value={classSearchFilter}
+                    onChange={e => setClassSearchFilter(e.target.value)}
+                    style={{ width: '100%', padding: '0.4rem 1.8rem 0.4rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.85rem', outline: 'none' }}
+                  />
+                  <SearchClearButton
+                    visible={Boolean(classSearchFilter)}
+                    onClear={() => setClassSearchFilter('')}
+                    size={18}
+                    rightOffset="0.35rem"
+                    title="សម្អាតការស្វែងរក"
+                  />
+                </div>
+
+                <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                  {displayClasses
+                    .filter(c => (c.className || '').toLowerCase().includes(classSearchFilter.toLowerCase()))
+                    .map(c => {
+                      const isChecked = activeFilterIds.includes(c.id);
+                      return (
+                        <label 
+                          key={c.id} 
+                          style={{ 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            gap: '0.6rem', 
+                            padding: '0.4rem 0.5rem', 
+                            borderRadius: '6px', 
+                            cursor: 'pointer',
+                            fontSize: '0.9rem',
+                            color: 'var(--text-primary)',
+                            background: isChecked ? 'var(--bg-secondary)' : 'transparent',
+                            transition: 'background 0.15s'
+                          }}
+                        >
+                          <input 
+                            type="checkbox" 
+                            checked={isChecked}
+                            onChange={(e) => {
+                              let currentSelected = [...activeFilterIds];
+                              if (e.target.checked) {
+                                if (!currentSelected.includes(c.id)) currentSelected.push(c.id);
+                              } else {
+                                currentSelected = currentSelected.filter(id => id !== c.id);
+                              }
+                              setSelectedClassIdsFilter(currentSelected);
                             }}
-                          >
-                            <input 
-                              type="checkbox" 
-                              checked={isChecked}
-                              onChange={(e) => {
-                                let currentSelected = [...activeFilterIds];
-                                if (e.target.checked) {
-                                  if (!currentSelected.includes(c.id)) currentSelected.push(c.id);
-                                } else {
-                                  currentSelected = currentSelected.filter(id => id !== c.id);
-                                }
-                                setSelectedClassIdsFilter(currentSelected);
-                              }}
-                              style={{ width: '16px', height: '16px', accentColor: 'var(--primary-color)', cursor: 'pointer' }}
-                            />
-                            <span style={{ fontWeight: isChecked ? 600 : 400, flex: 1, whiteSpace: 'normal', wordBreak: 'break-word' }}>{c.className}</span>
-                          </label>
-                        );
-                      })}
-                  </div>
-                </div>,
-                document.body
-              )}
-            </div>
-
-            {/* Exam Mode & Month / Final Exam Session Selector */}
-            {examSessionSelectorBar}
-
-            {monthlyResultButton}
-            {studentReportButton}
-            {honorRollButton}
-            {certificateButton}
-            {guideButton}
+                            style={{ width: '16px', height: '16px', accentColor: 'var(--primary-color)', cursor: 'pointer' }}
+                          />
+                          <span style={{ fontWeight: isChecked ? 600 : 400, flex: 1, whiteSpace: 'normal', wordBreak: 'break-word' }}>{c.className}</span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>,
+              document.body
+            )}
           </div>
         </div>
         
@@ -4034,14 +4100,49 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           <h1 style={{ margin: 0, fontSize: '1.5rem' }}>ថ្នាក់៖ {selectedClass?.className}</h1>
         </div>
         
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          {examSessionSelectorBar}
-          {monthlyResultButton}
-          {studentReportButton}
-          {honorRollButton}
-          {certificateButton}
-          {guideButton}
-        </div>
+        <CustomizableActionToolbar
+          toolbarKey="scores_detail_reports"
+          title="របាររបាយការណ៍ & ព្រីន (ក្នុងថ្នាក់ពិន្ទុ)"
+          isAdmin={role === 'admin'}
+          leadingContent={examSessionSelectorBar}
+          items={[
+            {
+              id: 'monthly_result',
+              label: 'លទ្ធផលប្រចាំខែ',
+              accentColor: '#2563eb',
+              icon: <AppIcon name="printer" size={14} />,
+              renderButton: () => monthlyResultButton,
+            },
+            {
+              id: 'student_report',
+              label: 'លទ្ធផលសិស្សម្នាក់ៗ',
+              accentColor: '#0d9488',
+              icon: <AppIcon name="file-text" size={14} />,
+              renderButton: () => studentReportButton,
+            },
+            {
+              id: 'honor_roll',
+              label: 'តារាងកិត្តិយស',
+              accentColor: '#1d4ed8',
+              icon: <AppIcon name="star" size={14} />,
+              renderButton: () => honorRollButton,
+            },
+            {
+              id: 'certificate',
+              label: 'ប័ណ្ណសរសើរ & វិញ្ញាបនបត្រ',
+              accentColor: '#d97706',
+              icon: <AppIcon name="award" size={14} />,
+              renderButton: () => certificateButton,
+            },
+            {
+              id: 'guide',
+              label: 'ការណែនាំ',
+              accentColor: '#d97706',
+              icon: <AppIcon name="bell" size={14} />,
+              renderButton: () => guideButton,
+            },
+          ]}
+        />
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
@@ -4054,149 +4155,337 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button 
-            onClick={importStudentsFromClass}
-            style={{ width: '40px', height: '40px', borderRadius: '50%', background: '#3b82f6', color: 'white', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
-            title="ទាញយកបញ្ជីឈ្មោះសិស្សពីថ្នាក់ចូលក្នុងខែនេះ"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-          </button>
-
-          <button 
-            onClick={() => openCoeffModal(null)}
-            style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: activeClassCoeff.isCustomSavedForMonth ? 'rgba(139, 92, 246, 0.12)' : 'var(--bg-secondary)', border: activeClassCoeff.isCustomSavedForMonth ? '1px solid rgba(139, 92, 246, 0.35)' : '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 600 }}
-            title="កំណត់មេគុណសម្រាប់មធ្យមភាគនៃថ្នាក់ និងខែនេះ"
-          >
-            <AppIcon name="hash" size={16} style={{ color: activeClassCoeff.isCustomSavedForMonth ? '#7c3aed' : 'var(--primary-color, #3b82f6)' }} />
-            <span>
-              {computedScores.isSplitByLevel
-                ? `មេគុណលំនាំដើម (${selectedMonth})`
-                : `មេគុណ (${selectedMonth}): ${Number(computedScores.currentCoeff.toFixed(2))}`}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isTogglingSplit}
-            onClick={handleToggleSplitByLevel}
-            style={{
-              padding: '0.5rem 0.95rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              background: computedScores.isSplitByLevel
-                ? 'linear-gradient(135deg, #4f46e5, #7c3aed)'
-                : 'var(--bg-secondary)',
-              border: computedScores.isSplitByLevel
-                ? '1px solid #6366f1'
-                : '1px solid var(--border-color)',
-              borderRadius: '8px',
-              color: computedScores.isSplitByLevel ? '#ffffff' : 'var(--text-primary)',
-              cursor: isTogglingSplit ? 'wait' : 'pointer',
-              fontWeight: 600,
-              boxShadow: computedScores.isSplitByLevel ? '0 3px 10px rgba(99, 102, 241, 0.28)' : 'none',
-            }}
-            title="បំបែកតារាងបញ្ជីពិន្ទុតាមវគ្គនីមួយៗក្នុងថ្នាក់តែមួយ ដើម្បីគណនាមេគុណ មធ្យមភាគ និងចំណាត់ថ្នាក់ដាច់ដោយឡែក"
-          >
-            <AppIcon name="layers" size={16} />
-            <span>
-              {computedScores.isSplitByLevel ? 'កំពុងបំបែកតាមវគ្គ' : 'បំបែកតារាងតាមវគ្គ'}
-            </span>
-            {computedScores.uniqueLevels.length > 0 && (
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  padding: '0.08rem 0.42rem',
-                  borderRadius: '999px',
-                  background: computedScores.isSplitByLevel
-                    ? 'rgba(255, 255, 255, 0.22)'
-                    : computedScores.uniqueLevels.length > 1
-                      ? 'rgba(79, 70, 229, 0.14)'
-                      : 'rgba(148, 163, 184, 0.2)',
-                  color: computedScores.isSplitByLevel
-                    ? '#ffffff'
-                    : computedScores.uniqueLevels.length > 1
-                      ? '#4f46e5'
-                      : 'var(--text-secondary)',
-                }}
-              >
-                {computedScores.uniqueLevels.length} វគ្គ
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openAssignLevelModal('', [])}
-            disabled={scores.length === 0}
-            style={{
-              padding: '0.5rem 0.95rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              background: 'rgba(14, 165, 233, 0.12)',
-              border: '1px solid rgba(14, 165, 233, 0.35)',
-              borderRadius: '8px',
-              color: '#0284c7',
-              cursor: scores.length === 0 ? 'not-allowed' : 'pointer',
-              fontWeight: 600,
-              opacity: scores.length === 0 ? 0.55 : 1,
-            }}
-            title="ជ្រើសឈ្មោះសិស្សបញ្ចូលវគ្គណាមួយក្នុងថ្នាក់សម្រាប់ចេញលទ្ធផលខែនេះ ដោយមិនប៉ះពាល់ទិន្នន័យដើម"
-          >
-            <AppIcon name="users" size={16} />
-            <span>ជ្រើសសិស្សចូលវគ្គ</span>
-          </button>
-
-          {/* Subject Columns Checkbox Dropdown + Add Custom Column */}
-          <div style={{ position: 'relative' }} ref={columnsPortal.containerRef}>
-            <button
-              ref={columnsPortal.triggerRef}
-              type="button"
-              onClick={() => setIsColumnsDropdownOpen(!isColumnsDropdownOpen)}
-              className="btn"
-              style={{
-                padding: '0.5rem 0.95rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                background: isColumnsDropdownOpen ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.09)',
-                border: '1px solid rgba(16, 185, 129, 0.38)',
-                borderRadius: '8px',
-                color: '#10b981',
-                cursor: 'pointer',
-                fontWeight: 600,
-              }}
-              title="ជ្រើសរើស ឬបន្ថែមជួរឈរពិន្ទុ / វាយតម្លៃ (Reading, Writing, Speaking, Listening, Spelling, Dictation, Presentation, Homework...)"
-            >
-              <AppIcon name="sliders" size={16} />
-              <span>ជួរឈរពិន្ទុ ({activeColumnsConfig.enabledKeys.length})</span>
-              <AppIcon
-                name="chevron-down"
-                size={14}
-                style={{
-                  transform: isColumnsDropdownOpen ? 'rotate(180deg)' : 'none',
-                  transition: 'transform 0.18s',
-                }}
-              />
-            </button>
-
-            {isColumnsDropdownOpen &&
-              typeof document !== 'undefined' &&
-              createPortal(
-                <div
-                  ref={columnsPortal.menuRef}
-                  onClick={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
+        <CustomizableActionToolbar
+          toolbarKey="scores_detail_tools"
+          title="របារឧបករណ៍បញ្ចូលពិន្ទុ (ក្នុងថ្នាក់ពិន្ទុ)"
+          isAdmin={role === 'admin'}
+          style={{ gap: '0.75rem' }}
+          items={[
+            {
+              id: 'import_students',
+              label: 'ទាញសិស្សចូលខែនេះ',
+              accentColor: '#3b82f6',
+              icon: <AppIcon name="plus" size={14} />,
+              renderButton: ({ inFolder }) => (
+                <button
+                  type="button"
+                  onClick={importStudentsFromClass}
+                  style={
+                    inFolder
+                      ? {
+                          padding: '0.5rem 0.9rem',
+                          borderRadius: '8px',
+                          background: '#3b82f6',
+                          color: 'white',
+                          border: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          cursor: 'pointer',
+                          fontWeight: 600,
+                        }
+                      : {
+                          width: '40px',
+                          height: '40px',
+                          borderRadius: '50%',
+                          background: '#3b82f6',
+                          color: 'white',
+                          border: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)',
+                        }
+                  }
+                  title="ទាញយកបញ្ជីឈ្មោះសិស្សពីថ្នាក់ចូលក្នុងខែនេះ"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg>
+                  {inFolder && <span>ទាញសិស្សចូលខែនេះ</span>}
+                </button>
+              ),
+            },
+            {
+              id: 'coeff_settings',
+              label: `មេគុណ (${selectedMonth})`,
+              accentColor: '#7c3aed',
+              icon: <AppIcon name="hash" size={14} />,
+              renderButton: () => (
+                <button 
+                  onClick={() => openCoeffModal(null)}
+                  style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: activeClassCoeff.isCustomSavedForMonth ? 'rgba(139, 92, 246, 0.12)' : 'var(--bg-secondary)', border: activeClassCoeff.isCustomSavedForMonth ? '1px solid rgba(139, 92, 246, 0.35)' : '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 600 }}
+                  title="កំណត់មេគុណសម្រាប់មធ្យមភាគនៃថ្នាក់ និងខែនេះ"
+                >
+                  <AppIcon name="hash" size={16} style={{ color: activeClassCoeff.isCustomSavedForMonth ? '#7c3aed' : 'var(--primary-color, #3b82f6)' }} />
+                  <span>
+                    {computedScores.isSplitByLevel
+                      ? `មេគុណលំនាំដើម (${selectedMonth})`
+                      : `មេគុណ (${selectedMonth}): ${Number(computedScores.currentCoeff.toFixed(2))}`}
+                  </span>
+                </button>
+              ),
+            },
+            {
+              id: 'split_by_level',
+              label: 'បំបែកតារាងតាមវគ្គ',
+              accentColor: '#4f46e5',
+              icon: <AppIcon name="layers" size={14} />,
+              badgeText: computedScores.uniqueLevels.length > 0 ? `${computedScores.uniqueLevels.length} វគ្គ` : undefined,
+              renderButton: () => (
+                <button
+                  type="button"
+                  disabled={isTogglingSplit}
+                  onClick={handleToggleSplitByLevel}
                   style={{
-                    ...columnsPortal.menuStyle,
-                    background: 'var(--modal-bg, var(--main-bg))',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '12px',
-                    boxShadow: '0 14px 36px rgba(15, 23, 42, 0.25)',
-                    maxHeight: `${columnsPortal.maxListHeight}px`,
+                    padding: '0.5rem 0.95rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    background: computedScores.isSplitByLevel
+                      ? 'linear-gradient(135deg, #4f46e5, #7c3aed)'
+                      : 'var(--bg-secondary)',
+                    border: computedScores.isSplitByLevel
+                      ? '1px solid #6366f1'
+                      : '1px solid var(--border-color)',
+                    borderRadius: '8px',
+                    color: computedScores.isSplitByLevel ? '#ffffff' : 'var(--text-primary)',
+                    cursor: isTogglingSplit ? 'wait' : 'pointer',
+                    fontWeight: 600,
+                    boxShadow: computedScores.isSplitByLevel ? '0 3px 10px rgba(99, 102, 241, 0.28)' : 'none',
+                  }}
+                  title="បំបែកតារាងបញ្ជីពិន្ទុតាមវគ្គនីមួយៗក្នុងថ្នាក់តែមួយ ដើម្បីគណនាមេគុណ មធ្យមភាគ និងចំណាត់ថ្នាក់ដាច់ដោយឡែក"
+                >
+                  <AppIcon name="layers" size={16} />
+                  <span>
+                    {computedScores.isSplitByLevel ? 'កំពុងបំបែកតាមវគ្គ' : 'បំបែកតារាងតាមវគ្គ'}
+                  </span>
+                  {computedScores.uniqueLevels.length > 0 && (
+                    <span
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        padding: '0.08rem 0.42rem',
+                        borderRadius: '999px',
+                        background: computedScores.isSplitByLevel
+                          ? 'rgba(255, 255, 255, 0.22)'
+                          : computedScores.uniqueLevels.length > 1
+                            ? 'rgba(79, 70, 229, 0.14)'
+                            : 'rgba(148, 163, 184, 0.2)',
+                        color: computedScores.isSplitByLevel
+                          ? '#ffffff'
+                          : computedScores.uniqueLevels.length > 1
+                            ? '#4f46e5'
+                            : 'var(--text-secondary)',
+                      }}
+                    >
+                      {computedScores.uniqueLevels.length} វគ្គ
+                    </span>
+                  )}
+                </button>
+              ),
+            },
+            {
+              id: 'assign_level',
+              label: 'ជ្រើសសិស្សចូលវគ្គ',
+              accentColor: '#0284c7',
+              icon: <AppIcon name="users" size={14} />,
+              renderButton: () => (
+                <button
+                  type="button"
+                  onClick={() => openAssignLevelModal('', [])}
+                  disabled={scores.length === 0}
+                  style={{
+                    padding: '0.5rem 0.95rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    background: 'rgba(14, 165, 233, 0.12)',
+                    border: '1px solid rgba(14, 165, 233, 0.35)',
+                    borderRadius: '8px',
+                    color: '#0284c7',
+                    cursor: scores.length === 0 ? 'not-allowed' : 'pointer',
+                    fontWeight: 600,
+                    opacity: scores.length === 0 ? 0.55 : 1,
+                  }}
+                  title="ជ្រើសឈ្មោះសិស្សបញ្ចូលវគ្គណាមួយក្នុងថ្នាក់សម្រាប់ចេញលទ្ធផលខែនេះ ដោយមិនប៉ះពាល់ទិន្នន័យដើម"
+                >
+                  <AppIcon name="users" size={16} />
+                  <span>ជ្រើសសិស្សចូលវគ្គ</span>
+                </button>
+              ),
+            },
+            {
+              id: 'score_columns',
+              label: `ជួរឈរពិន្ទុ (${activeColumnsConfig.enabledKeys.length})`,
+              accentColor: '#10b981',
+              hasNestedDropdown: true,
+              icon: <AppIcon name="sliders" size={14} />,
+              renderButton: () => (
+                <div style={{ position: 'relative', width: '100%' }} ref={columnsPortal.containerRef}>
+                  <button
+                    ref={columnsPortal.triggerRef}
+                    type="button"
+                    onClick={() => setIsColumnsDropdownOpen(!isColumnsDropdownOpen)}
+                    className="btn"
+                    style={{
+                      padding: '0.5rem 0.95rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      background: isColumnsDropdownOpen ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.09)',
+                      border: '1px solid rgba(16, 185, 129, 0.38)',
+                      borderRadius: '8px',
+                      color: '#10b981',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                    }}
+                    title="ជ្រើសរើស ឬបន្ថែមជួរឈរពិន្ទុ / វាយតម្លៃ (Reading, Writing, Speaking, Listening, Spelling, Dictation, Presentation, Homework...)"
+                  >
+                    <AppIcon name="sliders" size={16} />
+                    <span>ជួរឈរពិន្ទុ ({activeColumnsConfig.enabledKeys.length})</span>
+                    <AppIcon
+                      name="chevron-down"
+                      size={14}
+                      style={{
+                        transform: isColumnsDropdownOpen ? 'rotate(180deg)' : 'none',
+                        transition: 'transform 0.18s',
+                      }}
+                    />
+                  </button>
+                </div>
+              ),
+            },
+            {
+              id: 'score_sort',
+              label: 'តម្រៀបបញ្ជី (Sort)',
+              accentColor: 'var(--primary-color)',
+              hasNestedDropdown: true,
+              icon: <AppIcon name="sliders" size={14} />,
+              renderButton: () => (
+                <MultiSortDropdown
+                  options={[
+                    { value: 'studentIdCode', label: 'អត្តលេខ' },
+                    { value: 'fullName', label: 'ឈ្មោះសិស្ស' },
+                    { value: 'gender', label: 'ភេទ' },
+                    { value: 'effectiveLevel', label: 'វគ្គ' },
+                    { value: 'totalScore', label: 'ពិន្ទុសរុប' },
+                    { value: 'average', label: 'មធ្យមភាគ' },
+                    { value: 'rank', label: 'ចំណាត់ថ្នាក់' }
+                  ]}
+                  rules={scoreSortRules}
+                  defaultRules={[{ field: 'fullName', order: 'asc' }]}
+                  onChange={setScoreSortRules}
+                />
+              ),
+            },
+            {
+              id: 'clear_scores',
+              label: 'លុបទិន្នន័យ',
+              accentColor: '#ef4444',
+              hasNestedDropdown: true,
+              icon: <AppIcon name="trash" size={14} />,
+              renderButton: () => (
+                <div style={{ position: 'relative', width: '100%' }} ref={clearPortal.containerRef}>
+                  <button 
+                    ref={clearPortal.triggerRef}
+                    type="button"
+                    onClick={() => setIsClearDropdownOpen(!isClearDropdownOpen)} 
+                    className="btn" 
+                    style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}
+                    title="លុបទិន្នន័យតាមជួរឈរ"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
+                    លុបទិន្នន័យ
+                  </button>
+                </div>
+              ),
+            },
+            {
+              id: 'touch_select',
+              label: 'ជ្រើស Copy/Paste',
+              accentColor: '#4f46e5',
+              icon: <AppIcon name="copy" size={14} />,
+              renderButton: () => (
+                <button
+                  type="button"
+                  data-score-select-toggle="true"
+                  onClick={() => {
+                    const next = !touchSelectMode;
+                    setTouchSelectMode(next);
+                    if (next) {
+                      setMobileBarOpen(true);
+                    } else {
+                      setTapExtendPending(false);
+                      setMobileBarOpen(false);
+                      setCellSelection(null);
+                    }
+                  }}
+                  style={{
+                    padding: '0.5rem 0.9rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    background: touchSelectMode ? '#4f46e5' : 'var(--bg-secondary)',
+                    border: touchSelectMode ? '1px solid #6366f1' : '1px solid var(--border-color)',
+                    borderRadius: '8px',
+                    color: touchSelectMode ? '#ffffff' : 'var(--text-primary)',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                  }}
+                  title="បើក ឬបិទរបៀបជ្រើសប្រអប់ដើម្បី Copy / Paste លើទូរស័ព្ទ (មិនលោត Keyboard)"
+                >
+                  <AppIcon name="copy" size={15} />
+                  <span>{touchSelectMode ? '✓ កំពុងជ្រើស Copy/Paste' : 'ជ្រើស Copy/Paste'}</span>
+                </button>
+              ),
+            },
+            {
+              id: 'import_csv',
+              label: 'បញ្ចូល (Import)',
+              accentColor: '#10b981',
+              icon: <AppIcon name="upload" size={14} />,
+              renderButton: () => (
+                <button onClick={() => fileInputRef.current?.click()} style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#10b981', border: 'none', borderRadius: '8px', color: 'white', cursor: 'pointer', fontWeight: '500' }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                  បញ្ចូល (Import)
+                </button>
+              ),
+            },
+            {
+              id: 'export_excel',
+              label: 'ទាញយក Excel',
+              accentColor: '#64748b',
+              icon: <AppIcon name="download" size={14} />,
+              renderButton: () => (
+                <button onClick={exportToCSV} style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                  ទាញយក Excel
+                </button>
+              ),
+            },
+          ]}
+        />
+
+        <input type="file" accept=".csv" ref={fileInputRef} style={{ display: 'none' }} onChange={handleImportCSV} />
+
+        {isColumnsDropdownOpen &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={columnsPortal.menuRef}
+              data-toolbar-nested-portal="true"
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{
+                ...columnsPortal.menuStyle,
+                background: 'var(--modal-bg, var(--main-bg))',
+                border: '1px solid var(--border-color)',
+                borderRadius: '12px',
+                boxShadow: '0 14px 36px rgba(15, 23, 42, 0.25)',
+                maxHeight: `${columnsPortal.maxListHeight}px`,
                     padding: '0.8rem',
                     display: 'flex',
                     flexDirection: 'column',
@@ -4514,161 +4803,87 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                       <span>កំណត់ Default & លេខរៀង Col (Admin)</span>
                     </button>
                   )}
-                </div>,
-                document.body
-              )}
-          </div>
+            </div>,
+            document.body
+          )}
 
-          <MultiSortDropdown
-            options={[
-              { value: 'studentIdCode', label: 'អត្តលេខ' },
-              { value: 'fullName', label: 'ឈ្មោះសិស្ស' },
-              { value: 'gender', label: 'ភេទ' },
-              { value: 'effectiveLevel', label: 'វគ្គ' },
-              { value: 'totalScore', label: 'ពិន្ទុសរុប' },
-              { value: 'average', label: 'មធ្យមភាគ' },
-              { value: 'rank', label: 'ចំណាត់ថ្នាក់' }
-            ]}
-            rules={scoreSortRules}
-            defaultRules={[{ field: 'fullName', order: 'asc' }]}
-            onChange={setScoreSortRules}
-          />
+        {isClearDropdownOpen && typeof document !== 'undefined' && createPortal(
+          <div ref={clearPortal.menuRef} data-toolbar-nested-portal="true" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} style={{
+            ...clearPortal.menuStyle,
+            background: 'var(--modal-bg, var(--main-bg))', border: '1px solid var(--border-color)', borderRadius: '10px',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.22)', maxHeight: `${clearPortal.maxListHeight}px`, overflowY: 'auto', padding: '0.5rem 0',
+            animation: 'fadeIn 0.15s ease-out'
+          }}>
+            <div style={{ padding: '0.5rem 1rem', fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ជ្រើសរើសជួរឈរត្រូវលុប</div>
+            {activeSubjectColumns.map(col => (
+              <div 
+                key={col.key}
+                onClick={() => handleClearColumn(col.key, col.label, col.inputMode)}
+                style={{
+                  padding: '0.45rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
+                  color: 'var(--danger)', transition: 'background 0.2s', fontSize: '0.86rem'
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+                  លុប {col.label}
+                </span>
+                <span style={{ fontSize: '0.7rem', opacity: 0.75 }}>
+                  {col.inputMode === 'evaluation' ? 'វាយតម្លៃ' : 'លេខ'}
+                </span>
+              </div>
+            ))}
 
-          <div style={{ position: 'relative' }} ref={clearPortal.containerRef}>
-            <button 
-              ref={clearPortal.triggerRef}
-              type="button"
-              onClick={() => setIsClearDropdownOpen(!isClearDropdownOpen)} 
-              className="btn" 
-              style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}
-              title="លុបទិន្នន័យតាមជួរឈរ"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
-              លុបទិន្នន័យ
-            </button>
+            <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.4rem 0' }}></div>
+            <div style={{ padding: '0.3rem 1rem', fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ជួរឈរវាយតម្លៃ ៣ (ខែនេះ)</div>
+            {TRAIT_EVALUATION_COLUMNS.map(trait => (
+              <div
+                key={trait.key}
+                onClick={() => handleClearColumn(trait.key, `${trait.labelKh} (${trait.labelEn})`, 'trait')}
+                style={{
+                  padding: '0.42rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.45rem',
+                  color: '#d97706', transition: 'background 0.2s', fontSize: '0.83rem'
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+                លុប {trait.labelKh}
+              </div>
+            ))}
+
+            <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.5rem 0' }}></div>
             
-            {isClearDropdownOpen && typeof document !== 'undefined' && createPortal(
-              <div ref={clearPortal.menuRef} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} style={{
-                ...clearPortal.menuStyle,
-                background: 'var(--modal-bg, var(--main-bg))', border: '1px solid var(--border-color)', borderRadius: '10px',
-                boxShadow: '0 10px 30px rgba(0,0,0,0.22)', maxHeight: `${clearPortal.maxListHeight}px`, overflowY: 'auto', padding: '0.5rem 0',
-                animation: 'fadeIn 0.15s ease-out'
-              }}>
-                <div style={{ padding: '0.5rem 1rem', fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ជ្រើសរើសជួរឈរត្រូវលុប</div>
-                {activeSubjectColumns.map(col => (
-                  <div 
-                    key={col.key}
-                    onClick={() => handleClearColumn(col.key, col.label, col.inputMode)}
-                    style={{
-                      padding: '0.45rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                      color: 'var(--danger)', transition: 'background 0.2s', fontSize: '0.86rem'
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-                      លុប {col.label}
-                    </span>
-                    <span style={{ fontSize: '0.7rem', opacity: 0.75 }}>
-                      {col.inputMode === 'evaluation' ? 'វាយតម្លៃ' : 'លេខ'}
-                    </span>
-                  </div>
-                ))}
+            <div 
+              onClick={handleClearAllScores}
+              style={{
+                padding: '0.5rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem',
+                color: 'var(--danger)', transition: 'background 0.2s', fontWeight: 600
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+              លុបពិន្ទុទាំងអស់ (Clear All Scores)
+            </div>
 
-                <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.4rem 0' }}></div>
-                <div style={{ padding: '0.3rem 1rem', fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ជួរឈរវាយតម្លៃ ៣ (ខែនេះ)</div>
-                {TRAIT_EVALUATION_COLUMNS.map(trait => (
-                  <div
-                    key={trait.key}
-                    onClick={() => handleClearColumn(trait.key, `${trait.labelKh} (${trait.labelEn})`, 'trait')}
-                    style={{
-                      padding: '0.42rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.45rem',
-                      color: '#d97706', transition: 'background 0.2s', fontSize: '0.83rem'
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-                    លុប {trait.labelKh}
-                  </div>
-                ))}
-
-                <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.5rem 0' }}></div>
-                
-                <div 
-                  onClick={handleClearAllScores}
-                  style={{
-                    padding: '0.5rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem',
-                    color: 'var(--danger)', transition: 'background 0.2s', fontWeight: 600
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                  លុបពិន្ទុទាំងអស់ (Clear All Scores)
-                </div>
-
-                <div 
-                  onClick={handleClearAll}
-                  style={{
-                    padding: '0.5rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem',
-                    color: 'var(--text-secondary)', transition: 'background 0.2s', fontSize: '0.85rem'
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="12"></line></svg>
-                  លុបបញ្ជីឈ្មោះទាំងអស់ (Delete List)
-                </div>
-              </div>,
-              document.body
-            )}
-          </div>
-
-          <button
-            type="button"
-            data-score-select-toggle="true"
-            onClick={() => {
-              const next = !touchSelectMode;
-              setTouchSelectMode(next);
-              if (next) {
-                setMobileBarOpen(true);
-              } else {
-                setTapExtendPending(false);
-                setMobileBarOpen(false);
-                setCellSelection(null);
-              }
-            }}
-            style={{
-              padding: '0.5rem 0.9rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              background: touchSelectMode ? '#4f46e5' : 'var(--bg-secondary)',
-              border: touchSelectMode ? '1px solid #6366f1' : '1px solid var(--border-color)',
-              borderRadius: '8px',
-              color: touchSelectMode ? '#ffffff' : 'var(--text-primary)',
-              cursor: 'pointer',
-              fontWeight: 700,
-            }}
-            title="បើក ឬបិទរបៀបជ្រើសប្រអប់ដើម្បី Copy / Paste លើទូរស័ព្ទ (មិនលោត Keyboard)"
-          >
-            <AppIcon name="copy" size={15} />
-            <span>{touchSelectMode ? '✓ កំពុងជ្រើស Copy/Paste' : 'ជ្រើស Copy/Paste'}</span>
-          </button>
-
-          <button onClick={() => fileInputRef.current?.click()} style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#10b981', border: 'none', borderRadius: '8px', color: 'white', cursor: 'pointer', fontWeight: '500' }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-            បញ្ចូល (Import)
-          </button>
-          <input type="file" accept=".csv" ref={fileInputRef} style={{ display: 'none' }} onChange={handleImportCSV} />
-
-          <button onClick={exportToCSV} style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: '500' }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            ទាញយក Excel
-          </button>
-        </div>
+            <div 
+              onClick={handleClearAll}
+              style={{
+                padding: '0.5rem 1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem',
+                color: 'var(--text-secondary)', transition: 'background 0.2s', fontSize: '0.85rem'
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="12"></line></svg>
+              លុបបញ្ជីឈ្មោះទាំងអស់ (Delete List)
+            </div>
+          </div>,
+          document.body
+        )}
       </div>
 
       {(() => {

@@ -8,6 +8,8 @@ interface UsePortalMenuPositionOptions {
   minWidth?: number;
   maxPreferredHeight?: number;
   preferAlignRight?: boolean;
+  zIndex?: number;
+  ignoreOutsideSelector?: string;
 }
 
 export function usePortalMenuPosition({
@@ -16,6 +18,8 @@ export function usePortalMenuPosition({
   minWidth = 220,
   maxPreferredHeight = 320,
   preferAlignRight = false,
+  zIndex = 999990,
+  ignoreOutsideSelector,
 }: UsePortalMenuPositionOptions) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -51,14 +55,21 @@ export function usePortalMenuPosition({
       ...(openUpward
         ? { bottom: `${window.innerHeight - rect.top + 6}px`, top: 'auto' }
         : { top: `${rect.bottom + 6}px`, bottom: 'auto' }),
-      zIndex: 999990,
+      zIndex,
     });
-  }, [minWidth, maxPreferredHeight, preferAlignRight]);
+  }, [minWidth, maxPreferredHeight, preferAlignRight, zIndex]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
+      if (
+        ignoreOutsideSelector &&
+        target instanceof Element &&
+        target.closest(ignoreOutsideSelector)
+      ) {
+        return;
+      }
       if (
         containerRef.current &&
         !containerRef.current.contains(target) &&
@@ -80,7 +91,7 @@ export function usePortalMenuPosition({
         document.removeEventListener('keydown', handleKeyDown);
       };
     }
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, ignoreOutsideSelector]);
 
   useEffect(() => {
     if (!isOpen) return;

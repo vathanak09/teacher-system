@@ -30,6 +30,7 @@ import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
 import StudentInfoVerifyPrintModal from '@/components/classes/StudentInfoVerifyPrintModal';
 import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
 import ClassStudentPickerModal from '@/components/classes/ClassStudentPickerModal';
+import CustomizableActionToolbar from '@/components/toolbar/CustomizableActionToolbar';
 import { HomeworkWeekCellList } from '@/components/classes/HomeworkWeekCellList';
 import {
   normalizeTaskTracker,
@@ -869,142 +870,186 @@ export default function ClassesPage() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsPhotoPrintOpen(true)}
-                disabled={classes.length === 0}
-                style={{
-                  padding: '0.48rem 0.9rem',
-                  background: 'rgba(37, 99, 235, 0.12)',
-                  color: '#2563eb',
-                  border: '1px solid rgba(37, 99, 235, 0.35)',
-                  borderRadius: '10px',
-                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
-                  fontWeight: 700,
-                  fontSize: '0.86rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  whiteSpace: 'nowrap',
-                  opacity: classes.length === 0 ? 0.5 : 1,
-                }}
-                title="រៀបចំ និងព្រីនរូបថតសិស្សក្នុងថ្នាក់លើក្រដាស A4"
-              >
-                <AppIcon name="camera" size={16} />
-                <span className="class-btn-full">ព្រីនរូបថត (A4)</span>
-                <span className="class-btn-short">រូបថត</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setInfoVerifyInitialStudentId(null);
-                  setIsInfoVerifyPrintOpen(true);
-                }}
-                disabled={classes.length === 0}
-                style={{
-                  padding: '0.48rem 0.9rem',
-                  background: 'rgba(139, 92, 246, 0.12)',
-                  color: '#7c3aed',
-                  borderWidth: '1px',
-                  borderStyle: 'solid',
-                  borderColor: 'rgba(139, 92, 246, 0.35)',
-                  borderRadius: '10px',
-                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
-                  fontWeight: 700,
-                  fontSize: '0.86rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  whiteSpace: 'nowrap',
-                  opacity: classes.length === 0 ? 0.5 : 1,
-                }}
-                title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 (4/ទំព័រ A4) មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ"
-              >
-                <AppIcon name="file-text" size={16} />
-                <span className="class-btn-full">ព្រីនផ្ទៀងផ្ទាត់ (A6)</span>
-                <span className="class-btn-short">ផ្ទៀងផ្ទាត់</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  openTaskTrackerModal({
-                    initialViewAllClasses: role === 'admin',
-                  })
-                }
-                disabled={classes.length === 0}
-                style={{
-                  padding: '0.48rem 0.9rem',
-                  background: 'rgba(99, 102, 241, 0.14)',
-                  color: '#4f46e5',
-                  border: '1px solid rgba(99, 102, 241, 0.38)',
-                  borderRadius: '10px',
-                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
-                  fontWeight: 700,
-                  fontSize: '0.86rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  whiteSpace: 'nowrap',
-                  opacity: classes.length === 0 ? 0.5 : 1,
-                }}
-                title="បើកផ្ទាំងតាមដានការងារសិស្ស (Check + 1/2/3 Column + Screenshot)"
-              >
-                <AppIcon name="clipboard-check" size={16} />
-                <span className="class-btn-full">តាមដានការងារសិស្ស</span>
-                <span className="class-btn-short">តាមដាន</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsStudentPickerOpen(true)}
-                disabled={classes.length === 0}
-                style={{
-                  padding: '0.48rem 0.9rem',
-                  background: 'rgba(236, 72, 153, 0.12)',
-                  color: '#db2777',
-                  border: '1px solid rgba(236, 72, 153, 0.38)',
-                  borderRadius: '10px',
-                  cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
-                  fontWeight: 700,
-                  fontSize: '0.86rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  whiteSpace: 'nowrap',
-                  opacity: classes.length === 0 ? 0.5 : 1,
-                }}
-                title="កង់រង្វិល ក្រឡុកឈ្មោះ ប្រណាំង និងចែកក្រុមសិស្សក្នុងថ្នាក់"
-              >
-                <AppIcon name="disc" size={16} />
-                <span className="class-btn-full">ហៅឈ្មោះសិស្ស និងចែកក្រុម</span>
-                <span className="class-btn-short">ហៅ & ចែកក្រុម</span>
-              </button>
-
-              <button
-                onClick={handleOpenAddClass}
-                style={{
-                  padding: '0.48rem 0.95rem',
-                  background: 'var(--primary-color)',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '10px',
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  fontSize: '0.88rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="12" y1="5" x2="12" y2="19"></line>
-                  <line x1="5" y1="12" x2="19" y2="12"></line>
-                </svg>
-                បង្កើតថ្នាក់
-              </button>
+              <CustomizableActionToolbar
+                toolbarKey="classes_top"
+                title="របារខាងលើ (ទំព័រថ្នាក់រៀន)"
+                isAdmin={role === 'admin'}
+                style={{ justifyContent: 'flex-end' }}
+                items={[
+                  {
+                    id: 'photo_print',
+                    label: 'ព្រីនរូបថត (A4)',
+                    accentColor: '#2563eb',
+                    icon: <AppIcon name="camera" size={15} />,
+                    renderButton: () => (
+                      <button
+                        type="button"
+                        onClick={() => setIsPhotoPrintOpen(true)}
+                        disabled={classes.length === 0}
+                        style={{
+                          padding: '0.48rem 0.9rem',
+                          background: 'rgba(37, 99, 235, 0.12)',
+                          color: '#2563eb',
+                          border: '1px solid rgba(37, 99, 235, 0.35)',
+                          borderRadius: '10px',
+                          cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          whiteSpace: 'nowrap',
+                          opacity: classes.length === 0 ? 0.5 : 1,
+                        }}
+                        title="រៀបចំ និងព្រីនរូបថតសិស្សក្នុងថ្នាក់លើក្រដាស A4"
+                      >
+                        <AppIcon name="camera" size={16} />
+                        <span className="class-btn-full">ព្រីនរូបថត (A4)</span>
+                        <span className="class-btn-short">រូបថត</span>
+                      </button>
+                    ),
+                  },
+                  {
+                    id: 'verify_print',
+                    label: 'ព្រីនផ្ទៀងផ្ទាត់ (A6)',
+                    accentColor: '#7c3aed',
+                    icon: <AppIcon name="file-text" size={15} />,
+                    renderButton: () => (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInfoVerifyInitialStudentId(null);
+                          setIsInfoVerifyPrintOpen(true);
+                        }}
+                        disabled={classes.length === 0}
+                        style={{
+                          padding: '0.48rem 0.9rem',
+                          background: 'rgba(139, 92, 246, 0.12)',
+                          color: '#7c3aed',
+                          borderWidth: '1px',
+                          borderStyle: 'solid',
+                          borderColor: 'rgba(139, 92, 246, 0.35)',
+                          borderRadius: '10px',
+                          cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          whiteSpace: 'nowrap',
+                          opacity: classes.length === 0 ? 0.5 : 1,
+                        }}
+                        title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 (4/ទំព័រ A4) មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ"
+                      >
+                        <AppIcon name="file-text" size={16} />
+                        <span className="class-btn-full">ព្រីនផ្ទៀងផ្ទាត់ (A6)</span>
+                        <span className="class-btn-short">ផ្ទៀងផ្ទាត់</span>
+                      </button>
+                    ),
+                  },
+                  {
+                    id: 'task_tracker',
+                    label: 'តាមដានការងារសិស្ស',
+                    accentColor: '#4f46e5',
+                    icon: <AppIcon name="clipboard-check" size={15} />,
+                    renderButton: () => (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openTaskTrackerModal({
+                            initialViewAllClasses: role === 'admin',
+                          })
+                        }
+                        disabled={classes.length === 0}
+                        style={{
+                          padding: '0.48rem 0.9rem',
+                          background: 'rgba(99, 102, 241, 0.14)',
+                          color: '#4f46e5',
+                          border: '1px solid rgba(99, 102, 241, 0.38)',
+                          borderRadius: '10px',
+                          cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          whiteSpace: 'nowrap',
+                          opacity: classes.length === 0 ? 0.5 : 1,
+                        }}
+                        title="បើកផ្ទាំងតាមដានការងារសិស្ស (Check + 1/2/3 Column + Screenshot)"
+                      >
+                        <AppIcon name="clipboard-check" size={16} />
+                        <span className="class-btn-full">តាមដានការងារសិស្ស</span>
+                        <span className="class-btn-short">តាមដាន</span>
+                      </button>
+                    ),
+                  },
+                  {
+                    id: 'student_picker',
+                    label: 'ហៅឈ្មោះសិស្ស និងចែកក្រុម',
+                    accentColor: '#db2777',
+                    icon: <AppIcon name="disc" size={15} />,
+                    renderButton: () => (
+                      <button
+                        type="button"
+                        onClick={() => setIsStudentPickerOpen(true)}
+                        disabled={classes.length === 0}
+                        style={{
+                          padding: '0.48rem 0.9rem',
+                          background: 'rgba(236, 72, 153, 0.12)',
+                          color: '#db2777',
+                          border: '1px solid rgba(236, 72, 153, 0.38)',
+                          borderRadius: '10px',
+                          cursor: classes.length === 0 ? 'not-allowed' : 'pointer',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          whiteSpace: 'nowrap',
+                          opacity: classes.length === 0 ? 0.5 : 1,
+                        }}
+                        title="កង់រង្វិល ក្រឡុកឈ្មោះ ប្រណាំង និងចែកក្រុមសិស្សក្នុងថ្នាក់"
+                      >
+                        <AppIcon name="disc" size={16} />
+                        <span className="class-btn-full">ហៅឈ្មោះសិស្ស និងចែកក្រុម</span>
+                        <span className="class-btn-short">ហៅ & ចែកក្រុម</span>
+                      </button>
+                    ),
+                  },
+                  {
+                    id: 'create_class',
+                    label: 'បង្កើតថ្នាក់',
+                    accentColor: 'var(--primary-color)',
+                    icon: <AppIcon name="plus" size={15} />,
+                    renderButton: () => (
+                      <button
+                        onClick={handleOpenAddClass}
+                        style={{
+                          padding: '0.48rem 0.95rem',
+                          background: 'var(--primary-color)',
+                          color: 'white',
+                          border: 'none',
+                          borderRadius: '10px',
+                          cursor: 'pointer',
+                          fontWeight: 600,
+                          fontSize: '0.88rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <line x1="12" y1="5" x2="12" y2="19"></line>
+                          <line x1="5" y1="12" x2="19" y2="12"></line>
+                        </svg>
+                        បង្កើតថ្នាក់
+                      </button>
+                    ),
+                  },
+                ]}
+              />
             </div>
           </div>
 
@@ -1363,161 +1408,215 @@ export default function ClassesPage() {
                 </div>
 
                 {/* Class Print Photos, Verify, Task Tracker, Edit & Delete Actions inside Class Detail Header */}
-                <div className="class-detail-actions">
-                  <button
-                    type="button"
-                    onClick={() => setIsPhotoPrintOpen(true)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.78rem',
-                      background: 'rgba(16, 185, 129, 0.14)',
-                      color: '#059669',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'rgba(16, 185, 129, 0.38)',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title="ព្រីនបញ្ជីរូបថតសិស្សថ្នាក់នេះលើក្រដាស A4"
-                  >
-                    <AppIcon name="printer" size={14} />
-                    <span className="class-btn-full">ព្រីនរូបថត A4</span>
-                    <span className="class-btn-short">រូប A4</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInfoVerifyInitialStudentId(null);
-                      setIsInfoVerifyPrintOpen(true);
-                    }}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.78rem',
-                      background: 'rgba(139, 92, 246, 0.14)',
-                      color: '#7c3aed',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'rgba(139, 92, 246, 0.38)',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 លើក្រដាស A4 (មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ)"
-                  >
-                    <AppIcon name="file-text" size={14} />
-                    <span className="class-btn-full">ព្រីនផ្ទៀងផ្ទាត់ A6</span>
-                    <span className="class-btn-short">ផ្ទៀងផ្ទាត់</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openTaskTrackerModal({})}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.78rem',
-                      background: 'rgba(99, 102, 241, 0.14)',
-                      color: '#4f46e5',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'rgba(99, 102, 241, 0.38)',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title="តាមដានការងារសិស្សក្នុងថ្នាក់នេះ (Check + 1/2/3 Column + Screenshot)"
-                  >
-                    <AppIcon name="clipboard-check" size={14} />
-                    <span className="class-btn-full">តាមដានការងារសិស្ស</span>
-                    <span className="class-btn-short">តាមដាន</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsStudentPickerOpen(true)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.78rem',
-                      background: 'rgba(236, 72, 153, 0.13)',
-                      color: '#db2777',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'rgba(236, 72, 153, 0.38)',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title="ហៅឈ្មោះសិស្ស (កង់រង្វិល ក្រឡុកឈ្មោះ ប្រណាំង) និងចែកក្រុមថ្នាក់នេះ"
-                  >
-                    <AppIcon name="disc" size={14} />
-                    <span className="class-btn-full">ហៅឈ្មោះសិស្ស និងចែកក្រុម</span>
-                    <span className="class-btn-short">ហៅ & ចែកក្រុម</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEditClass(viewingClass)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.78rem',
-                      background: 'rgba(59, 130, 246, 0.14)',
-                      color: '#2563eb',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'rgba(59, 130, 246, 0.35)',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title="កែប្រែថ្នាក់"
-                  >
-                    <AppIcon name="edit" size={14} />
-                    <span className="class-btn-full">កែប្រែថ្នាក់</span>
-                    <span className="class-btn-short">កែ</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteClass(viewingClass.id)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.78rem',
-                      background: 'rgba(239, 68, 68, 0.12)',
-                      color: '#dc2626',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'rgba(239, 68, 68, 0.35)',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title="លុបថ្នាក់"
-                  >
-                    <AppIcon name="trash" size={14} />
-                    <span className="class-btn-full">លុបថ្នាក់</span>
-                    <span className="class-btn-short">លុប</span>
-                  </button>
-                </div>
+                <CustomizableActionToolbar
+                  toolbarKey="classes_detail"
+                  title="ប៊ូតុងក្នុងព័ត៌មានលម្អិតថ្នាក់រៀន"
+                  isAdmin={role === 'admin'}
+                  className="class-detail-actions"
+                  items={[
+                    {
+                      id: 'photo_print',
+                      label: 'ព្រីនរូបថត A4',
+                      accentColor: '#059669',
+                      icon: <AppIcon name="printer" size={14} />,
+                      renderButton: () => (
+                        <button
+                          type="button"
+                          onClick={() => setIsPhotoPrintOpen(true)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.78rem',
+                            background: 'rgba(16, 185, 129, 0.14)',
+                            color: '#059669',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'rgba(16, 185, 129, 0.38)',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="ព្រីនបញ្ជីរូបថតសិស្សថ្នាក់នេះលើក្រដាស A4"
+                        >
+                          <AppIcon name="printer" size={14} />
+                          <span className="class-btn-full">ព្រីនរូបថត A4</span>
+                          <span className="class-btn-short">រូប A4</span>
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'verify_print',
+                      label: 'ព្រីនផ្ទៀងផ្ទាត់ A6',
+                      accentColor: '#7c3aed',
+                      icon: <AppIcon name="file-text" size={14} />,
+                      renderButton: () => (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInfoVerifyInitialStudentId(null);
+                            setIsInfoVerifyPrintOpen(true);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.78rem',
+                            background: 'rgba(139, 92, 246, 0.14)',
+                            color: '#7c3aed',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'rgba(139, 92, 246, 0.38)',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="ព្រីនប័ណ្ណផ្ទៀងផ្ទាត់ព័ត៌មានសិស្សទំហំ A6 លើក្រដាស A4 (មានប្រអប់សរសេរដៃសម្រាប់ព័ត៌មានខ្វះ)"
+                        >
+                          <AppIcon name="file-text" size={14} />
+                          <span className="class-btn-full">ព្រីនផ្ទៀងផ្ទាត់ A6</span>
+                          <span className="class-btn-short">ផ្ទៀងផ្ទាត់</span>
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'task_tracker',
+                      label: 'តាមដានការងារសិស្ស',
+                      accentColor: '#4f46e5',
+                      icon: <AppIcon name="clipboard-check" size={14} />,
+                      renderButton: () => (
+                        <button
+                          type="button"
+                          onClick={() => openTaskTrackerModal({})}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.78rem',
+                            background: 'rgba(99, 102, 241, 0.14)',
+                            color: '#4f46e5',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'rgba(99, 102, 241, 0.38)',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="តាមដានការងារសិស្សក្នុងថ្នាក់នេះ (Check + 1/2/3 Column + Screenshot)"
+                        >
+                          <AppIcon name="clipboard-check" size={14} />
+                          <span className="class-btn-full">តាមដានការងារសិស្ស</span>
+                          <span className="class-btn-short">តាមដាន</span>
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'student_picker',
+                      label: 'ហៅឈ្មោះសិស្ស និងចែកក្រុម',
+                      accentColor: '#db2777',
+                      icon: <AppIcon name="disc" size={14} />,
+                      renderButton: () => (
+                        <button
+                          type="button"
+                          onClick={() => setIsStudentPickerOpen(true)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.78rem',
+                            background: 'rgba(236, 72, 153, 0.13)',
+                            color: '#db2777',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'rgba(236, 72, 153, 0.38)',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="ហៅឈ្មោះសិស្ស (កង់រង្វិល ក្រឡុកឈ្មោះ ប្រណាំង) និងចែកក្រុមថ្នាក់នេះ"
+                        >
+                          <AppIcon name="disc" size={14} />
+                          <span className="class-btn-full">ហៅឈ្មោះសិស្ស និងចែកក្រុម</span>
+                          <span className="class-btn-short">ហៅ & ចែកក្រុម</span>
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'edit_class',
+                      label: 'កែប្រែថ្នាក់',
+                      accentColor: '#2563eb',
+                      icon: <AppIcon name="edit" size={14} />,
+                      renderButton: () => (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditClass(viewingClass)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.78rem',
+                            background: 'rgba(59, 130, 246, 0.14)',
+                            color: '#2563eb',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'rgba(59, 130, 246, 0.35)',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="កែប្រែថ្នាក់"
+                        >
+                          <AppIcon name="edit" size={14} />
+                          <span className="class-btn-full">កែប្រែថ្នាក់</span>
+                          <span className="class-btn-short">កែ</span>
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'delete_class',
+                      label: 'លុបថ្នាក់',
+                      accentColor: '#dc2626',
+                      icon: <AppIcon name="trash" size={14} />,
+                      renderButton: () => (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteClass(viewingClass.id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.78rem',
+                            background: 'rgba(239, 68, 68, 0.12)',
+                            color: '#dc2626',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'rgba(239, 68, 68, 0.35)',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="លុបថ្នាក់"
+                        >
+                          <AppIcon name="trash" size={14} />
+                          <span className="class-btn-full">លុបថ្នាក់</span>
+                          <span className="class-btn-short">លុប</span>
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
               </div>
               
               <div style={{ borderBottom: '1px solid var(--border-color)', display: 'flex' }}>
