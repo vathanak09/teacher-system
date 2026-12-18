@@ -9,6 +9,8 @@ interface RaceVisualizerProps {
   items?: string[];
   entries?: PickerStudentEntry[];
   hidePhotos?: boolean;
+  compactLandscape?: boolean;
+  stageHeightPx?: number;
   onWinner?: (winner: string) => void;
   onWinnerEntry?: (entry: PickerStudentEntry) => void;
   raceType?: RaceThemeId;
@@ -223,6 +225,8 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
   items,
   entries,
   hidePhotos = false,
+  compactLandscape = false,
+  stageHeightPx,
   onWinner,
   onWinnerEntry,
   raceType = 'running',
@@ -392,10 +396,13 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
   const isBusy =
     raceState === 'countdown' || raceState === 'racingPhase1' || raceState === 'racingPhase2';
   const activeMeta = RACE_THEMES.find((t) => t.id === selectedTheme) || RACE_THEMES[0];
-  const trackHeight = Math.max(
+  const baseTrackHeight = Math.max(
     280,
     Math.min(410, resolvedEntries.length <= 8 ? 300 : resolvedEntries.length <= 16 ? 360 : 410)
   );
+  const trackHeight = compactLandscape
+    ? Math.max(175, Math.min(baseTrackHeight, Math.max(195, (stageHeightPx || 280) - 52)))
+    : baseTrackHeight;
 
   const trackBackdropStyle = (theme: RaceThemeId): React.CSSProperties => {
     if (theme === 'running') {
@@ -427,7 +434,7 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
   };
 
   return (
-    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: compactLandscape ? '0.45rem' : '0.85rem' }}>
       {/* Theme Selector Pills */}
       {showThemeSelector && (
         <div
@@ -435,7 +442,7 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
             display: 'flex',
             justifyContent: 'center',
             flexWrap: 'wrap',
-            gap: '0.45rem',
+            gap: compactLandscape ? '0.3rem' : '0.45rem',
           }}
         >
           {RACE_THEMES.map((theme) => {
@@ -447,7 +454,7 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
                 disabled={isBusy}
                 onClick={() => setUserPickedTheme(theme.id)}
                 style={{
-                  padding: '0.4rem 0.85rem',
+                  padding: compactLandscape ? '0.24rem 0.62rem' : '0.4rem 0.85rem',
                   borderRadius: '999px',
                   border: active
                     ? `2px solid ${theme.badgeColor}`
@@ -457,7 +464,7 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
                     : 'var(--card-bg)',
                   color: active ? theme.badgeColor : 'var(--text-secondary)',
                   fontWeight: active ? 800 : 600,
-                  fontSize: '0.82rem',
+                  fontSize: compactLandscape ? '0.73rem' : '0.82rem',
                   cursor: isBusy ? 'not-allowed' : 'pointer',
                   transition: 'all 0.15s ease',
                 }}
@@ -474,53 +481,96 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
         style={{
           display: 'flex',
           justifyContent: 'center',
-          gap: '0.65rem',
+          gap: compactLandscape ? '0.42rem' : '0.65rem',
           alignItems: 'center',
           flexWrap: 'wrap',
         }}
       >
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            background: 'var(--card-bg)',
-            padding: '0.4rem 0.75rem',
-            borderRadius: '12px',
-            border: '1px solid var(--border-color)',
-          }}
-        >
-          <label style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            រយៈពេល៖
-          </label>
-          <CustomSelectDropdown
-            value={String(raceDuration)}
-            onChange={(v) => setRaceDuration(Number(v))}
-            searchable={false}
-            menuMinWidth={130}
-            disabled={isBusy}
+        {compactLandscape ? (
+          <div
             style={{
-              padding: '0.2rem 0.45rem',
-              width: 'auto',
-              minWidth: '92px',
-              background: 'transparent',
-              border: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.2rem',
+              background: 'var(--card-bg)',
+              padding: '0.2rem 0.36rem',
+              borderRadius: '9px',
+              border: '1px solid var(--border-color)',
             }}
-            options={[
-              { value: '3000', label: '៣ វិនាទី' },
-              { value: '5000', label: '៥ វិនាទី' },
-              { value: '10000', label: '១០ វិនាទី' },
-              { value: '15000', label: '១៥ វិនាទី' },
-            ]}
-          />
-        </div>
+          >
+            <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+              រយៈពេល៖
+            </span>
+            {[
+              { val: 3000, label: '3s' },
+              { val: 5000, label: '5s' },
+              { val: 10000, label: '10s' },
+              { val: 15000, label: '15s' },
+            ].map((opt) => (
+              <button
+                key={opt.val}
+                type="button"
+                disabled={isBusy}
+                onClick={() => setRaceDuration(opt.val)}
+                style={{
+                  padding: '0.16rem 0.42rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: raceDuration === opt.val ? activeMeta.badgeColor : 'transparent',
+                  color: raceDuration === opt.val ? '#ffffff' : 'var(--text-secondary)',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  cursor: isBusy ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              background: 'var(--card-bg)',
+              padding: '0.4rem 0.75rem',
+              borderRadius: '12px',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <label style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              រយៈពេល៖
+            </label>
+            <CustomSelectDropdown
+              value={String(raceDuration)}
+              onChange={(v) => setRaceDuration(Number(v))}
+              searchable={false}
+              menuMinWidth={130}
+              disabled={isBusy}
+              style={{
+                padding: '0.2rem 0.45rem',
+                width: 'auto',
+                minWidth: '92px',
+                background: 'transparent',
+                border: 'none',
+              }}
+              options={[
+                { value: '3000', label: '៣ វិនាទី' },
+                { value: '5000', label: '៥ វិនាទី' },
+                { value: '10000', label: '១០ វិនាទី' },
+                { value: '15000', label: '១៥ វិនាទី' },
+              ]}
+            />
+          </div>
+        )}
 
         <label
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: '0.35rem',
-            fontSize: '0.82rem',
+            fontSize: compactLandscape ? '0.74rem' : '0.82rem',
             fontWeight: 600,
             color: 'var(--text-secondary)',
             cursor: isBusy ? 'not-allowed' : 'pointer',
@@ -542,10 +592,10 @@ const RaceVisualizer: React.FC<RaceVisualizerProps> = ({
           disabled={isBusy}
           className="btn btn-primary"
           style={{
-            padding: '0.68rem 1.65rem',
-            fontSize: '1rem',
+            padding: compactLandscape ? '0.42rem 1.05rem' : '0.68rem 1.65rem',
+            fontSize: compactLandscape ? '0.84rem' : '1rem',
             fontWeight: 800,
-            borderRadius: '14px',
+            borderRadius: compactLandscape ? '10px' : '14px',
             background: activeMeta.badgeColor,
             borderColor: activeMeta.badgeColor,
             boxShadow: `0 6px 18px color-mix(in srgb, ${activeMeta.badgeColor} 40%, transparent)`,

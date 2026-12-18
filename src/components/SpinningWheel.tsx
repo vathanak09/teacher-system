@@ -8,6 +8,7 @@ interface SpinningWheelProps {
   items?: string[];
   entries?: PickerStudentEntry[];
   hidePhotos?: boolean;
+  wheelSizePx?: number;
   onWinner?: (winner: string) => void;
   onWinnerEntry?: (entry: PickerStudentEntry) => void;
 }
@@ -34,6 +35,7 @@ const SpinningWheel: React.FC<SpinningWheelProps> = ({
   items,
   entries,
   hidePhotos = false,
+  wheelSizePx,
   onWinner,
   onWinnerEntry,
 }) => {
@@ -127,14 +129,19 @@ const SpinningWheel: React.FC<SpinningWheelProps> = ({
     return Array.from({ length: 20 }, (_, i) => (i * 360) / 20);
   }, []);
 
+  const wheelDimCss = wheelSizePx ? `${wheelSizePx}px` : 'min(410px, 78vw)';
+  const hubDimCss = wheelSizePx
+    ? `${Math.max(50, Math.round(wheelSizePx * 0.21))}px`
+    : 'clamp(64px, 18vw, 84px)';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
       <div
         style={{
           position: 'relative',
-          width: 'min(410px, 78vw)',
-          height: 'min(410px, 78vw)',
-          margin: '1.25rem 0',
+          width: wheelDimCss,
+          height: wheelDimCss,
+          margin: wheelSizePx ? '0.35rem 0' : '1.25rem 0',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -189,7 +196,7 @@ const SpinningWheel: React.FC<SpinningWheelProps> = ({
                     ? '#FACC15'
                     : '#F8FAFC',
                 boxShadow: '0 0 6px rgba(250, 204, 21, 0.75)',
-                transform: `rotate(${deg}deg) translateX(calc(min(410px, 78vw) / 2 + 4px))`,
+                transform: `rotate(${deg}deg) translateX(calc(${wheelDimCss} / 2 + 4px))`,
               }}
             />
           ))}
@@ -308,14 +315,14 @@ const SpinningWheel: React.FC<SpinningWheelProps> = ({
             top: '50%',
             left: '50%',
             transform: 'translate(-50%, -50%)',
-            width: 'clamp(64px, 18vw, 84px)',
-            height: 'clamp(64px, 18vw, 84px)',
+            width: hubDimCss,
+            height: hubDimCss,
             borderRadius: '50%',
             background: 'linear-gradient(145deg, #ffffff, #e2e8f0)',
             border: '4px solid #334155',
             boxShadow: '0 6px 16px rgba(15, 23, 42, 0.3)',
             cursor: isSpinning || resolvedEntries.length === 0 ? 'not-allowed' : 'pointer',
-            fontSize: 'clamp(0.95rem, 2.8vw, 1.18rem)',
+            fontSize: wheelSizePx ? '0.9rem' : 'clamp(0.95rem, 2.8vw, 1.18rem)',
             fontWeight: 900,
             color: '#4338ca',
             zIndex: 10,

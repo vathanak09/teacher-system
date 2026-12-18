@@ -196,3 +196,57 @@ export function generateBalancedGroups(
 
   return groups;
 }
+
+export interface ViewportDimensions {
+  width: number;
+  height: number;
+}
+
+export interface PickerLandscapeMetrics {
+  isPortrait: boolean;
+  isMobile: boolean;
+  useCssRotation: boolean;
+  isLandscapeLayout: boolean;
+  stageWidthPx: number;
+  stageHeightPx: number;
+  wheelSizePx: number | undefined;
+  compactStageHeightPx: number | undefined;
+}
+
+/**
+ * Computes responsive layout and virtual-rotation metrics so Fullscreen Landscape works smoothly
+ * on both Android (native fullscreen + screen.orientation.lock) and iPhone/iOS (CSS 90deg rotation fallback).
+ */
+export function computePickerLandscapeMetrics(params: {
+  viewport: ViewportDimensions;
+  landscapeFullscreen: boolean;
+}): PickerLandscapeMetrics {
+  const w = Math.max(1, Math.round(params.viewport.width || 1024));
+  const h = Math.max(1, Math.round(params.viewport.height || 768));
+  const isPortrait = h > w;
+  const isMobile = w < 900 || h < 540;
+  const useCssRotation = Boolean(params.landscapeFullscreen && isPortrait);
+  const isLandscapeLayout = Boolean(params.landscapeFullscreen || (isMobile && !isPortrait));
+
+  const stageWidthPx = useCssRotation ? h : w;
+  const stageHeightPx = useCssRotation ? w : h;
+
+  const isCompactMobileStage = isLandscapeLayout && isMobile;
+  const wheelSizePx = isCompactMobileStage
+    ? Math.max(180, Math.min(340, stageHeightPx - 84))
+    : undefined;
+  const compactStageHeightPx = isCompactMobileStage
+    ? Math.max(175, Math.min(360, stageHeightPx - 108))
+    : undefined;
+
+  return {
+    isPortrait,
+    isMobile,
+    useCssRotation,
+    isLandscapeLayout,
+    stageWidthPx,
+    stageHeightPx,
+    wheelSizePx,
+    compactStageHeightPx,
+  };
+}

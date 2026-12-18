@@ -14,6 +14,7 @@ import { useBackClose } from '@/utils/useBackClose';
 import NameShufflerVisualizer from './NameShufflerVisualizer';
 import {
   buildPickerEntriesForClass,
+  computePickerLandscapeMetrics,
   filterPickerEntries,
   isAbsentTodayStatus,
   type PickerClassRecord,
@@ -95,30 +96,179 @@ export default function ClassStudentPickerModal({
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [winnerEntry, setWinnerEntry] = useState<PickerStudentEntry | null>(null);
 
-  // Responsive layout state
-  const [isMobile, setIsMobile] = useState<boolean>(false);
+  // Responsive & mobile landscape fullscreen state
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => {
+    if (typeof window === 'undefined') return { width: 1280, height: 800 };
+    const vv = window.visualViewport;
+    return {
+      width: Math.round(vv?.width || window.innerWidth),
+      height: Math.round(vv?.height || window.innerHeight),
+    };
+  });
+  const [landscapeFullscreen, setLandscapeFullscreen] = useState<boolean>(false);
+  const [, setIsNativeFullscreen] = useState<boolean>(false);
   const [showRosterDrawer, setShowRosterDrawer] = useState<boolean>(false);
+  const fullscreenShellRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const confettiCanvasRef = useRef<HTMLCanvasElement>(null);
+  const confettiInstanceRef = useRef<ReturnType<typeof confetti.create> | null>(null);
+  const wasNativeFullscreenRef = useRef<boolean>(false);
   const attendanceReqIdRef = useRef<number>(0);
 
+  const {
+    isMobile,
+    useCssRotation,
+    isLandscapeLayout,
+    wheelSizePx,
+    compactStageHeightPx,
+  } = useMemo(
+    () =>
+      computePickerLandscapeMetrics({
+        viewport: viewportSize,
+        landscapeFullscreen,
+      }),
+    [viewportSize, landscapeFullscreen]
+  );
+  const isCompactMobileLandscape = isLandscapeLayout && isMobile;
+
+  const unlockScreenOrientationSafe = () => {
+    try {
+      const orientation = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      if (orientation && typeof orientation.unlock === 'function') {
+        orientation.unlock();
+      }
+    } catch {
+      // ignore unsupported platforms (iOS Safari)
+    }
+  };
+
+  const exitLandscapeFullscreen = async () => {
+    setLandscapeFullscreen(false);
+    unlockScreenOrientationSafe();
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        await document.exitFullscreen();
+      } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+        await doc.webkitExitFullscreen();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const enterLandscapeFullscreen = async () => {
+    setLandscapeFullscreen(true);
+    const el = fullscreenShellRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    if (el) {
+      try {
+        if (typeof el.requestFullscreen === 'function') {
+          await el.requestFullscreen();
+        } else if (typeof el.webkitRequestFullscreen === 'function') {
+          await el.webkitRequestFullscreen();
+        }
+      } catch {
+        // Expected on iPhone Safari where DOM requestFullscreen is unsupported; CSS rotation handles it cleanly
+      }
+    }
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (orientation: 'landscape' | 'landscape-primary') => Promise<void>;
+      };
+      if (orientation && typeof orientation.lock === 'function') {
+        await orientation.lock('landscape');
+      }
+    } catch {
+      // Expected on iPhone Safari / portrait-locked browsers; CSS rotation handles it cleanly
+    }
+  };
+
+  const toggleLandscapeFullscreen = () => {
+    if (landscapeFullscreen) {
+      void exitLandscapeFullscreen();
+    } else {
+      void enterLandscapeFullscreen();
+    }
+  };
+
   useBackClose(Boolean(winnerEntry), () => setWinnerEntry(null), 'class-picker:winner');
+  useBackClose(landscapeFullscreen, () => {
+    void exitLandscapeFullscreen();
+  }, 'class-picker:landscape');
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
     const syncViewport = () => {
-      setIsMobile(window.innerWidth < 900);
+      const vv = window.visualViewport;
+      const nextW = Math.round(vv?.width || window.innerWidth);
+      const nextH = Math.round(vv?.height || window.innerHeight);
+      setViewportSize((prev) => (prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }));
     };
-    syncViewport();
+    const t = setTimeout(syncViewport, 0);
     window.addEventListener('resize', syncViewport);
-    return () => window.removeEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+    };
   }, []);
 
-  // Reset UI transients cleanly when modal opens
+  // Sync native OS fullscreen changes (e.g. Android Back button / gesture exit)
   useEffect(() => {
-    if (!isOpen) return;
+    if (typeof document === 'undefined') return;
+    const onFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const fsEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+      const active = Boolean(fsEl);
+      setIsNativeFullscreen(active);
+      if (active) {
+        wasNativeFullscreenRef.current = true;
+      } else if (wasNativeFullscreenRef.current) {
+        wasNativeFullscreenRef.current = false;
+        setLandscapeFullscreen(false);
+        unlockScreenOrientationSafe();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  // Lock background page scroll cleanly while mobile landscape fullscreen is active
+  useEffect(() => {
+    if (!isOpen || !landscapeFullscreen || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, landscapeFullscreen]);
+
+  // Reset UI transients cleanly when modal opens or closes
+  useEffect(() => {
+    if (!isOpen) {
+      const tClose = setTimeout(() => {
+        setLandscapeFullscreen(false);
+        unlockScreenOrientationSafe();
+      }, 0);
+      return () => clearTimeout(tClose);
+    }
     const t = setTimeout(() => {
       setUserClassId(null);
       setShowRosterDrawer(false);
       setWinnerEntry(null);
+      confettiInstanceRef.current = null;
     }, 0);
     return () => clearTimeout(t);
   }, [isOpen, initialClassId]);
@@ -213,18 +363,34 @@ export default function ClassStudentPickerModal({
   };
 
   const fireConfetti = () => {
+    const fire = () => {
+      const canvas = confettiCanvasRef.current;
+      if (canvas) {
+        if (!confettiInstanceRef.current) {
+          confettiInstanceRef.current = confetti.create(canvas, { resize: true, useWorker: false });
+        }
+        confettiInstanceRef.current({
+          particleCount: 28,
+          spread: 75,
+          origin: { x: 0.2 + Math.random() * 0.6, y: 0.28 },
+        });
+      } else {
+        confetti({
+          particleCount: 28,
+          spread: 75,
+          origin: { x: 0.2 + Math.random() * 0.6, y: 0.25 },
+          zIndex: 100005,
+        });
+      }
+    };
+
     const end = Date.now() + 2200;
     const interval = setInterval(() => {
       if (Date.now() > end) {
         clearInterval(interval);
         return;
       }
-      confetti({
-        particleCount: 28,
-        spread: 75,
-        origin: { x: 0.2 + Math.random() * 0.6, y: 0.25 },
-        zIndex: 100005,
-      });
+      fire();
     }, 240);
   };
 
@@ -280,15 +446,28 @@ export default function ClassStudentPickerModal({
   };
 
   const toggleFullscreen = () => {
-    const el = workspaceRef.current;
+    if (isMobile) {
+      toggleLandscapeFullscreen();
+      return;
+    }
+    const el = fullscreenShellRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
     if (!el) return;
     if (!document.fullscreenElement) {
-      el.requestFullscreen().catch(() => {
-        // ignore fullscreen errors on unsupported mobile browsers
-      });
+      if (typeof el.requestFullscreen === 'function') {
+        el.requestFullscreen().catch(() => {});
+      } else if (typeof el.webkitRequestFullscreen === 'function') {
+        void el.webkitRequestFullscreen();
+      }
     } else {
       document.exitFullscreen().catch(() => {});
     }
+  };
+
+  const handleCloseModal = () => {
+    void exitLandscapeFullscreen();
+    onClose();
   };
 
   if (!isOpen || typeof window === 'undefined') return null;
@@ -639,37 +818,268 @@ export default function ClassStudentPickerModal({
 
   return createPortal(
     <div
+      ref={fullscreenShellRef}
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 99990,
-        background: 'rgba(15, 23, 42, 0.65)',
-        backdropFilter: 'blur(5px)',
+        background: landscapeFullscreen ? 'var(--main-bg)' : 'rgba(15, 23, 42, 0.65)',
+        backdropFilter: landscapeFullscreen ? 'none' : 'blur(5px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: isMobile ? 0 : '1rem',
+        padding: isMobile || landscapeFullscreen ? 0 : '1rem',
       }}
-      onClick={onClose}
+      onClick={handleCloseModal}
     >
       <div
         ref={workspaceRef}
         onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: isMobile ? '100%' : '1240px',
-          height: isMobile ? '100dvh' : 'min(92vh, 860px)',
-          borderRadius: isMobile ? 0 : '20px',
-          background: 'var(--main-bg)',
-          border: isMobile ? 'none' : '1px solid var(--border-color)',
-          boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          position: 'relative',
-        }}
+        style={
+          useCssRotation
+            ? {
+                position: 'fixed',
+                top: '50%',
+                left: '50%',
+                width: `${viewportSize.height}px`,
+                height: `${viewportSize.width}px`,
+                transform: 'translate(-50%, -50%) rotate(90deg)',
+                transformOrigin: 'center center',
+                maxWidth: 'none',
+                borderRadius: 0,
+                background: 'var(--main-bg)',
+                border: 'none',
+                boxShadow: 'none',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                paddingTop: 'env(safe-area-inset-left, 0px)',
+                paddingBottom: 'env(safe-area-inset-right, 0px)',
+                paddingLeft: 'env(safe-area-inset-bottom, 0px)',
+                paddingRight: 'env(safe-area-inset-top, 0px)',
+                boxSizing: 'border-box',
+              }
+            : {
+                width: '100%',
+                maxWidth: isMobile || landscapeFullscreen ? '100%' : '1240px',
+                height: landscapeFullscreen ? '100%' : isMobile ? '100dvh' : 'min(92vh, 860px)',
+                borderRadius: isMobile || landscapeFullscreen ? 0 : '20px',
+                background: 'var(--main-bg)',
+                border: isMobile || landscapeFullscreen ? 'none' : '1px solid var(--border-color)',
+                boxShadow: isMobile || landscapeFullscreen ? 'none' : '0 25px 60px rgba(0,0,0,0.35)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                position: 'relative',
+                paddingTop: isCompactMobileLandscape ? 'env(safe-area-inset-top, 0px)' : undefined,
+                paddingBottom: isCompactMobileLandscape ? 'env(safe-area-inset-bottom, 0px)' : undefined,
+                paddingLeft: isCompactMobileLandscape ? 'env(safe-area-inset-left, 0px)' : undefined,
+                paddingRight: isCompactMobileLandscape ? 'env(safe-area-inset-right, 0px)' : undefined,
+                boxSizing: 'border-box',
+              }
+        }
       >
-        {/* Top Modal Header */}
+        <canvas
+          ref={confettiCanvasRef}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: 'none',
+            zIndex: 10050,
+          }}
+        />
+        {/* Top Modal Header (Slim single bar in mobile landscape fullscreen) */}
+        {isCompactMobileLandscape ? (
+          <div
+            style={{
+              padding: '0.32rem 0.65rem',
+              borderBottom: '1px solid var(--border-color)',
+              background: 'var(--card-bg)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.45rem',
+              flexShrink: 0,
+              minHeight: '44px',
+            }}
+          >
+            {/* Left: Class Selector Pill */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flexShrink: 1 }}>
+              {classes.length > 0 &&
+                (useCssRotation ? (
+                  <select
+                    aria-label="ជ្រើសរើសថ្នាក់រៀន"
+                    value={selectedClassId}
+                    onChange={(e) => setUserClassId(e.target.value)}
+                    style={{
+                      maxWidth: '155px',
+                      padding: '0.28rem 0.45rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--main-bg)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.className || 'ថ្នាក់គ្មានឈ្មោះ'}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <CustomSelectDropdown
+                    value={selectedClassId}
+                    onChange={(val) => setUserClassId(val)}
+                    searchable={classes.length > 6}
+                    menuMinWidth={190}
+                    style={{
+                      maxWidth: '165px',
+                      minWidth: '115px',
+                      padding: '0.25rem 0.5rem',
+                      borderRadius: '8px',
+                      background: 'var(--main-bg)',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                    }}
+                    options={classes.map((c) => ({
+                      value: c.id,
+                      label: c.className || 'ថ្នាក់គ្មានឈ្មោះ',
+                    }))}
+                  />
+                ))}
+            </div>
+
+            {/* Center: All 4 Modes inline so stage gets ~85% screen height */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.25rem',
+                overflowX: 'auto',
+                padding: '0.1rem 0',
+              }}
+            >
+              {(
+                [
+                  { id: 'wheel', label: 'កង់រង្វិល', icon: 'disc', tab: 'picker', mode: 'wheel' },
+                  { id: 'shuffle', label: 'ក្រឡុក', icon: 'sparkles', tab: 'picker', mode: 'shuffle' },
+                  { id: 'race', label: 'ប្រណាំង', icon: 'flag', tab: 'picker', mode: 'race' },
+                  { id: 'groups', label: 'ចែកក្រុម', icon: 'users', tab: 'groups', mode: null },
+                ] as const
+              ).map((item) => {
+                const isActive =
+                  item.tab === 'groups'
+                    ? activeTab === 'groups'
+                    : activeTab === 'picker' && pickerMode === item.mode;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.tab === 'groups') {
+                        setActiveTab('groups');
+                      } else {
+                        setActiveTab('picker');
+                        if (item.mode) setPickerMode(item.mode);
+                      }
+                    }}
+                    style={{
+                      padding: '0.26rem 0.58rem',
+                      borderRadius: '999px',
+                      border: isActive ? '1.5px solid var(--primary-color)' : '1px solid var(--border-color)',
+                      background: isActive ? 'var(--primary-color)' : 'var(--main-bg)',
+                      color: isActive ? '#ffffff' : 'var(--text-primary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.28rem',
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <AppIcon name={item.icon} size={13} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right: Roster Drawer, Landscape Toggle, Close */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setShowRosterDrawer((prev) => !prev)}
+                title="បញ្ជីឈ្មោះសិស្ស និងការកំណត់"
+                style={{
+                  padding: '0.28rem 0.55rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  background: showRosterDrawer ? 'var(--primary-color)' : 'var(--main-bg)',
+                  color: showRosterDrawer ? '#ffffff' : 'var(--text-primary)',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.26rem',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <AppIcon name="users" size={13} />
+                <span>{waitingEntries.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleLandscapeFullscreen}
+                title={landscapeFullscreen ? 'ចាកចេញពីពេញអេក្រង់ផ្ដេក' : 'ពេញអេក្រង់ផ្ដេក (Landscape)'}
+                style={{
+                  padding: '0.28rem 0.58rem',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(79, 70, 229, 0.45)',
+                  background: landscapeFullscreen
+                    ? 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)'
+                    : 'rgba(79, 70, 229, 0.12)',
+                  color: landscapeFullscreen ? '#ffffff' : '#4338ca',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.28rem',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <AppIcon name="maximize" size={13} />
+                <span>{landscapeFullscreen ? 'បិទផ្ដេក' : 'ពេញអេក្រង់'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                title="បិទ"
+                style={{
+                  padding: '0.28rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--main-bg)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                }}
+              >
+                <AppIcon name="x" size={15} />
+              </button>
+            </div>
+          </div>
+        ) : (
         <div
           style={{
             padding: isMobile ? '0.65rem 0.85rem' : '0.85rem 1.25rem',
@@ -723,23 +1133,50 @@ export default function ClassStudentPickerModal({
             </div>
 
             {isMobile && (
-              <button
-                type="button"
-                onClick={onClose}
-                title="បិទ"
-                style={{
-                  padding: '0.42rem',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--main-bg)',
-                  color: 'var(--text-primary)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  flexShrink: 0,
-                }}
-              >
-                <AppIcon name="x" size={17} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={toggleLandscapeFullscreen}
+                  title="បើកពេញអេក្រង់ផ្ដេក (Landscape Mode សម្រាប់ iPhone & Android)"
+                  style={{
+                    padding: '0.38rem 0.62rem',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(79, 70, 229, 0.45)',
+                    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                    color: '#ffffff',
+                    fontSize: '0.76rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.3rem',
+                    boxShadow: '0 2px 8px rgba(79, 70, 229, 0.28)',
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="2" y="6" width="20" height="12" rx="2" />
+                    <path d="M18 12h.01" />
+                  </svg>
+                  <span>ផ្ដេក</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseModal}
+                  title="បិទ"
+                  style={{
+                    padding: '0.42rem',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--main-bg)',
+                    color: 'var(--text-primary)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    flexShrink: 0,
+                  }}
+                >
+                  <AppIcon name="x" size={17} />
+                </button>
+              </div>
             )}
           </div>
 
@@ -810,7 +1247,7 @@ export default function ClassStudentPickerModal({
                 </button>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleCloseModal}
                   title="បិទ"
                   style={{
                     padding: '0.45rem',
@@ -828,9 +1265,10 @@ export default function ClassStudentPickerModal({
             )}
           </div>
         </div>
+        )}
 
-        {/* Mobile Quick Toggles Bar */}
-        {isMobile && (
+        {/* Mobile Quick Toggles Bar (Portrait only — tucked cleanly inside Roster drawer when in Landscape) */}
+        {isMobile && !isCompactMobileLandscape && (
           <div
             style={{
               padding: '0.45rem 0.85rem',
@@ -882,7 +1320,7 @@ export default function ClassStudentPickerModal({
           }}
         >
           {/* Desktop Left Roster Sidebar */}
-          {!isMobile && (
+          {!isMobile && !landscapeFullscreen && (
             <aside
               style={{
                 width: '300px',
@@ -898,8 +1336,8 @@ export default function ClassStudentPickerModal({
             </aside>
           )}
 
-          {/* Mobile Slide-over Roster Drawer */}
-          {isMobile && showRosterDrawer && (
+          {/* Mobile & Landscape Fullscreen Slide-over Roster Drawer */}
+          {(isMobile || landscapeFullscreen) && showRosterDrawer && (
             <div
               style={{
                 position: 'absolute',
@@ -935,7 +1373,8 @@ export default function ClassStudentPickerModal({
 
           {/* Main Game / Groups Stage */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
-            {/* Main Mode Tabs: Call Student vs Groups */}
+            {/* Main Mode Tabs: Call Student vs Groups (Desktop & Portrait Mobile) */}
+            {!isCompactMobileLandscape && (
             <div
               style={{
                 display: 'flex',
@@ -993,9 +1432,10 @@ export default function ClassStudentPickerModal({
                 <span>ចែកក្រុម</span>
               </button>
             </div>
+            )}
 
-            {/* Picker Sub-Tabs: Wheel / ក្រឡុកឈ្មោះ / ប្រណាំង */}
-            {activeTab === 'picker' && (
+            {/* Picker Sub-Tabs: Wheel / ក្រឡុកឈ្មោះ / ប្រណាំង (Desktop & Portrait Mobile) */}
+            {!isCompactMobileLandscape && activeTab === 'picker' && (
               <div
                 style={{
                   display: 'flex',
@@ -1067,16 +1507,21 @@ export default function ClassStudentPickerModal({
               style={{
                 flex: 1,
                 overflowY: 'auto',
-                padding: isMobile ? '0.75rem' : '1.25rem 1.5rem',
+                padding: isCompactMobileLandscape
+                  ? '0.45rem 0.75rem'
+                  : isMobile
+                    ? '0.75rem'
+                    : '1.25rem 1.5rem',
                 display: 'flex',
                 justifyContent: 'center',
               }}
             >
-              <div style={{ width: '100%', maxWidth: '880px' }}>
+              <div style={{ width: '100%', maxWidth: isCompactMobileLandscape ? '960px' : '880px' }}>
                 {activeTab === 'picker' && pickerMode === 'wheel' && (
                   <SpinningWheel
                     entries={waitingEntries}
                     hidePhotos={hidePhotos}
+                    wheelSizePx={wheelSizePx}
                     onWinnerEntry={handleWinnerSelected}
                   />
                 )}
@@ -1085,6 +1530,8 @@ export default function ClassStudentPickerModal({
                   <NameShufflerVisualizer
                     entries={waitingEntries}
                     hidePhotos={hidePhotos}
+                    compactLandscape={isCompactMobileLandscape}
+                    stageHeightPx={compactStageHeightPx}
                     onWinnerEntry={handleWinnerSelected}
                   />
                 )}
@@ -1093,6 +1540,8 @@ export default function ClassStudentPickerModal({
                   <RaceVisualizer
                     entries={waitingEntries}
                     hidePhotos={hidePhotos}
+                    compactLandscape={isCompactMobileLandscape}
+                    stageHeightPx={compactStageHeightPx}
                     showThemeSelector
                     onWinnerEntry={handleWinnerSelected}
                   />
@@ -1126,7 +1575,11 @@ export default function ClassStudentPickerModal({
                 style={{
                   background: 'var(--card-bg)',
                   border: '2px solid var(--primary-color)',
-                  padding: isMobile ? '1.75rem 1.25rem' : '2.4rem 3rem',
+                  padding: isCompactMobileLandscape
+                    ? '0.95rem 1.5rem'
+                    : isMobile
+                      ? '1.75rem 1.25rem'
+                      : '2.4rem 3rem',
                   borderRadius: '24px',
                   boxShadow: '0 25px 50px rgba(0,0,0,0.45)',
                   textAlign: 'center',
@@ -1135,23 +1588,23 @@ export default function ClassStudentPickerModal({
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: '0.85rem',
+                  gap: isCompactMobileLandscape ? '0.45rem' : '0.85rem',
                   animation: 'popInWinner 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
                 }}
               >
                 <div
                   style={{
                     color: 'var(--primary-color)',
-                    fontSize: '1.15rem',
+                    fontSize: isCompactMobileLandscape ? '0.95rem' : '1.15rem',
                     fontWeight: 800,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '0.45rem',
                   }}
                 >
-                  <AppIcon name="award" size={22} />
+                  <AppIcon name="award" size={isCompactMobileLandscape ? 18 : 22} />
                   <span>សូមអបអរសាទរ!</span>
-                  <AppIcon name="award" size={22} />
+                  <AppIcon name="award" size={isCompactMobileLandscape ? 18 : 22} />
                 </div>
 
                 {!hidePhotos && winnerEntry.photoUrl && (
@@ -1159,9 +1612,9 @@ export default function ClassStudentPickerModal({
                     src={winnerEntry.photoUrl}
                     alt={winnerEntry.name}
                     style={{
-                      width: '104px',
-                      height: '104px',
-                      borderRadius: '24px',
+                      width: isCompactMobileLandscape ? '68px' : '104px',
+                      height: isCompactMobileLandscape ? '68px' : '104px',
+                      borderRadius: isCompactMobileLandscape ? '16px' : '24px',
                       objectFit: 'cover',
                       border: '3px solid var(--primary-color)',
                       boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
@@ -1171,7 +1624,9 @@ export default function ClassStudentPickerModal({
 
                 <div
                   style={{
-                    fontSize: 'clamp(1.75rem, 6vw, 2.9rem)',
+                    fontSize: isCompactMobileLandscape
+                      ? 'clamp(1.4rem, 5vw, 2.3rem)'
+                      : 'clamp(1.75rem, 6vw, 2.9rem)',
                     fontWeight: 900,
                     color: 'var(--text-primary)',
                     lineHeight: 1.2,
@@ -1186,9 +1641,9 @@ export default function ClassStudentPickerModal({
                   onClick={() => setWinnerEntry(null)}
                   className="btn btn-primary"
                   style={{
-                    marginTop: '0.5rem',
-                    padding: '0.78rem 2.2rem',
-                    fontSize: '1.05rem',
+                    marginTop: isCompactMobileLandscape ? '0.2rem' : '0.5rem',
+                    padding: isCompactMobileLandscape ? '0.52rem 1.65rem' : '0.78rem 2.2rem',
+                    fontSize: isCompactMobileLandscape ? '0.92rem' : '1.05rem',
                     fontWeight: 800,
                     borderRadius: '999px',
                     display: 'inline-flex',

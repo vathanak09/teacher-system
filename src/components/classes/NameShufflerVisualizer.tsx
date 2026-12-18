@@ -9,6 +9,8 @@ import type { PickerStudentEntry } from './classStudentPickerModel';
 export interface NameShufflerVisualizerProps {
   entries: PickerStudentEntry[];
   hidePhotos?: boolean;
+  compactLandscape?: boolean;
+  stageHeightPx?: number;
   onWinnerEntry?: (entry: PickerStudentEntry) => void;
 }
 
@@ -26,6 +28,8 @@ const SPOTLIGHT_ACCENTS = [
 export default function NameShufflerVisualizer({
   entries,
   hidePhotos = false,
+  compactLandscape = false,
+  stageHeightPx,
   onWinnerEntry,
 }: NameShufflerVisualizerProps) {
   const [durationMs, setDurationMs] = useState<number>(3000);
@@ -163,46 +167,88 @@ export default function NameShufflerVisualizer({
   }
 
   return (
-    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1.25rem' }}>
+    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: compactLandscape ? '0.5rem' : '1.25rem' }}>
       {/* Controls Row */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: '0.75rem',
+          gap: compactLandscape ? '0.45rem' : '0.75rem',
           flexWrap: 'wrap',
           width: '100%',
         }}
       >
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            padding: '0.42rem 0.85rem',
-            borderRadius: '12px',
-            border: '1px solid var(--border-color)',
-            background: 'var(--card-bg)',
-          }}
-        >
-          <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            រយៈពេលក្រឡុក៖
-          </span>
-          <CustomSelectDropdown
-            value={String(durationMs)}
-            onChange={(val) => setDurationMs(Number(val))}
-            searchable={false}
-            disabled={phase === 'shuffling'}
-            menuMinWidth={130}
-            style={{ width: 'auto', minWidth: '95px', padding: '0.2rem 0.4rem', border: 'none', background: 'transparent' }}
-            options={[
-              { value: '2000', label: '២ វិនាទី' },
-              { value: '3000', label: '៣ វិនាទី' },
-              { value: '5000', label: '៥ វិនាទី' },
-            ]}
-          />
-        </div>
+        {compactLandscape ? (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.25rem',
+              padding: '0.22rem 0.4rem',
+              borderRadius: '10px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--card-bg)',
+            }}
+          >
+            <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 700, paddingRight: '0.15rem' }}>
+              រយៈពេល៖
+            </span>
+            {[
+              { val: 2000, label: '2s' },
+              { val: 3000, label: '3s' },
+              { val: 5000, label: '5s' },
+            ].map((opt) => (
+              <button
+                key={opt.val}
+                type="button"
+                disabled={phase === 'shuffling'}
+                onClick={() => setDurationMs(opt.val)}
+                style={{
+                  padding: '0.2rem 0.5rem',
+                  borderRadius: '7px',
+                  border: 'none',
+                  background: durationMs === opt.val ? 'var(--primary-color)' : 'transparent',
+                  color: durationMs === opt.val ? '#ffffff' : 'var(--text-secondary)',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: phase === 'shuffling' ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.42rem 0.85rem',
+              borderRadius: '12px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--card-bg)',
+            }}
+          >
+            <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              រយៈពេលក្រឡុក៖
+            </span>
+            <CustomSelectDropdown
+              value={String(durationMs)}
+              onChange={(val) => setDurationMs(Number(val))}
+              searchable={false}
+              disabled={phase === 'shuffling'}
+              menuMinWidth={130}
+              style={{ width: 'auto', minWidth: '95px', padding: '0.2rem 0.4rem', border: 'none', background: 'transparent' }}
+              options={[
+                { value: '2000', label: '២ វិនាទី' },
+                { value: '3000', label: '៣ វិនាទី' },
+                { value: '5000', label: '៥ វិនាទី' },
+              ]}
+            />
+          </div>
+        )}
 
         <button
           type="button"
@@ -210,17 +256,17 @@ export default function NameShufflerVisualizer({
           disabled={phase === 'shuffling'}
           className="btn btn-primary"
           style={{
-            padding: '0.75rem 2rem',
-            fontSize: '1.1rem',
+            padding: compactLandscape ? '0.42rem 1.25rem' : '0.75rem 2rem',
+            fontSize: compactLandscape ? '0.9rem' : '1.1rem',
             fontWeight: 800,
-            borderRadius: '14px',
+            borderRadius: compactLandscape ? '10px' : '14px',
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '0.55rem',
+            gap: '0.45rem',
             boxShadow: '0 8px 22px rgba(79, 70, 229, 0.35)',
           }}
         >
-          <AppIcon name="sparkles" size={19} />
+          <AppIcon name="sparkles" size={compactLandscape ? 16 : 19} />
           <span>{phase === 'shuffling' ? 'កំពុងក្រឡុកឈ្មោះ...' : 'ចាប់ផ្តើមក្រឡុកឈ្មោះ'}</span>
         </button>
       </div>
@@ -231,9 +277,11 @@ export default function NameShufflerVisualizer({
         className={`shuffler-stage ${phase === 'shuffling' ? 'is-shuffling' : ''} ${phase === 'finished' ? 'is-finished' : ''}`}
         style={{
           width: '100%',
-          minHeight: 'clamp(260px, 42vh, 380px)',
-          borderRadius: '24px',
-          padding: 'clamp(1.25rem, 3vw, 2.5rem)',
+          minHeight: compactLandscape
+            ? `${Math.max(175, Math.min(310, (stageHeightPx || 260) - 4))}px`
+            : 'clamp(260px, 42vh, 380px)',
+          borderRadius: compactLandscape ? '18px' : '24px',
+          padding: compactLandscape ? '0.65rem 1.25rem' : 'clamp(1.25rem, 3vw, 2.5rem)',
           position: 'relative',
           overflow: 'hidden',
           display: 'flex',
