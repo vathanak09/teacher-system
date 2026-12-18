@@ -10,6 +10,7 @@ import { TopicAttachmentViewerModal } from '@/components/teacher-tracking/TopicA
 import {
   getStudentsForClass,
   getTrackerAuthorName,
+  getTrackerDoneStats,
   toTopicAttachmentViewerItem,
   type ClassStudentTaskTracker,
 } from './studentTaskTrackerModel';
@@ -68,10 +69,8 @@ export function HomeworkWeekCellList({
       {items.map((hw) => {
         const clsObj = classes.find((c) => c?.id === hw.classId) || null;
         const students = getStudentsForClass(clsObj, allStudents);
-        const total = students.length;
-        const done = students.filter((s) => hw.checkedMap?.[s.id]).length;
-        const pending = Math.max(0, total - done);
-        const allDone = total > 0 && pending === 0;
+        const { total, done, pending } = getTrackerDoneStats(hw, students);
+        const allDone = Boolean(hw.isCompleted) || (total > 0 && pending === 0);
         const linkedPosts = hw.linkedPosts || [];
         const attachments = hw.attachments || [];
         const authorName = getTrackerAuthorName(hw, clsObj);
@@ -109,7 +108,22 @@ export function HomeworkWeekCellList({
                   }}
                   title="ចុចដើម្បី Check សិស្ស និង Screenshot ផ្ញើមាតាបិតា"
                 >
-                  {isHomework ? '📚' : '✅'} {hw.title}
+                  {hw.assignmentMode === 'group' ? '👥' : isHomework ? '📚' : '✅'} {hw.title}
+                  {hw.isCompleted && (
+                    <span
+                      style={{
+                        marginLeft: '0.3rem',
+                        padding: '0.04rem 0.32rem',
+                        borderRadius: '999px',
+                        background: 'rgba(16, 185, 129, 0.16)',
+                        color: '#047857',
+                        fontSize: '0.62rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      ✓ បានបញ្ចប់
+                    </span>
+                  )}
                 </div>
                 {hw.contentText?.trim() && (
                   <div

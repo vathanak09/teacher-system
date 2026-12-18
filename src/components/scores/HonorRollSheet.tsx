@@ -1113,6 +1113,7 @@ export default function HonorRollSheet({
               }}
             >
               <div
+                data-full-text-capture="true"
                 style={{
                   fontFamily: "'AngkorSovannRound01', 'Kantumruy Pro', 'Khmer OS Siemreap', sans-serif",
                   fontSize: `${cfg.studentNamePt}pt`,

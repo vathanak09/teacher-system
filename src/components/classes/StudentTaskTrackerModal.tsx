@@ -22,7 +22,8 @@ import {
   DEFAULT_SCHOOL_PROFILE,
   type SchoolProfileInfo,
 } from '@/components/settings/SchoolInfoSettingsPanel';
-import type { ScoreGradingMode, ScoreSyncMode } from './studentTaskTrackerModel';
+import { TaskGroupManagerPanel } from './TaskGroupManagerPanel';
+import type { AssignmentMode, ScoreGradingMode, ScoreSyncMode, TaskGroup } from './studentTaskTrackerModel';
 import {
   autoCreateScoreTableForClassMonth,
   computeAggregatedStudentScores,
@@ -38,17 +39,22 @@ import {
 
 const scoreTimersByKey = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingScoreDraftsByTracker = new Map<string, Record<string, string>>();
+const pendingGroupScoreDraftsByTracker = new Map<string, Record<string, string>>();
 import {
+  GROUP_THEME_COLORS,
   THEME_PALETTES,
   buildClassHomeworkOverview,
   buildParentReportTextSummary,
-  filterStudentEntriesByViewMode,
+  findStudentGroupOnTracker,
   getStudentsForClass,
   getTodayYMD,
   getTrackerAuthorName,
+  getTrackerDoneStats,
+  isStudentDoneOnTracker,
   normalizeTaskTracker,
   resolveWeekKeyForDate,
   sortTrackersNewestFirst,
+  syncCheckedMapFromGroups,
   toTopicAttachmentViewerItem,
   uploadHomeworkFileToR2,
   type ClassStudentTaskTracker,
@@ -152,6 +158,13 @@ export default function StudentTaskTrackerModal({
     perStudent: Record<string, AggregatedStudentScoreResult>;
   } | null>(null);
   const [scorePushEdits, setScorePushEdits] = useState<Record<string, string>>({});
+  const [formAssignmentMode, setFormAssignmentMode] = useState<AssignmentMode>('individual');
+  const [formGroups, setFormGroups] = useState<TaskGroup[]>([]);
+  const [groupManagerModalOpen, setGroupManagerModalOpen] = useState(false);
+  const [editingGroupDrafts, setEditingGroupDrafts] = useState<TaskGroup[]>([]);
+  const [editingNoteGroupId, setEditingNoteGroupId] = useState<string | null>(null);
+  const [groupNoteDraft, setGroupNoteDraft] = useState('');
+  const [trackerCompletionFilter, setTrackerCompletionFilter] = useState<'active' | 'completed' | 'all'>('active');
 
   // App Lesson / Post Catalog Search inside Form
   const [catalogPosts, setCatalogPosts] = useState<CatalogPostOption[]>([]);
@@ -308,6 +321,8 @@ export default function StudentTaskTrackerModal({
       setFormScoreColumnKey('homework');
       setFormScoreTargetMonth(getTodayYMD().slice(0, 7));
       setFormScoreGradingMode('full');
+      setFormAssignmentMode('individual');
+      setFormGroups([]);
       setPostQuery('');
       setLinkSubtitleDraft('');
       setUploadErrorMsg('');
@@ -418,8 +433,24 @@ export default function StudentTaskTrackerModal({
       if (!activeClass || t.classId !== activeClass.id) return false;
       if (trackerListFilter === 'homework' && t.taskKind !== 'homework') return false;
       if (trackerListFilter === 'task' && t.taskKind === 'homework') return false;
+      if (trackerCompletionFilter === 'active' && t.isCompleted) return false;
+      if (trackerCompletionFilter === 'completed' && !t.isCompleted) return false;
       return true;
     });
+  }, [allTrackers, activeClass, trackerListFilter, trackerCompletionFilter, isAllClassesView]);
+
+  const classCompletionCounts = useMemo(() => {
+    if (isAllClassesView || !activeClass) return { active: 0, completed: 0, all: 0 };
+    let active = 0;
+    let completed = 0;
+    allTrackers.forEach((t) => {
+      if (t.classId !== activeClass.id) return;
+      if (trackerListFilter === 'homework' && t.taskKind !== 'homework') return;
+      if (trackerListFilter === 'task' && t.taskKind === 'homework') return;
+      if (t.isCompleted) completed += 1;
+      else active += 1;
+    });
+    return { active, completed, all: active + completed };
   }, [allTrackers, activeClass, trackerListFilter, isAllClassesView]);
 
   useEffect(() => {
@@ -433,6 +464,9 @@ export default function StudentTaskTrackerModal({
       appliedInitialTrackerRef.current = initialTrackerId;
       if (target && target.classId !== selectedClassId) {
         setSelectedClassId(target.classId);
+      }
+      if (target?.isCompleted) {
+        setTrackerCompletionFilter('completed');
       }
       setActiveTrackerId(initialTrackerId);
       return;
@@ -457,19 +491,10 @@ export default function StudentTaskTrackerModal({
     [activeClass, allStudents]
   );
 
-  const stats = useMemo(() => {
-    const total = classStudents.length;
-    if (!activeTracker || total === 0) {
-      return { total, done: 0, pending: total, pct: 0 };
-    }
-    let done = 0;
-    classStudents.forEach((s) => {
-      if (activeTracker.checkedMap?.[s.id]) done++;
-    });
-    const pending = Math.max(0, total - done);
-    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-    return { total, done, pending, pct };
-  }, [classStudents, activeTracker]);
+  const stats = useMemo(
+    () => getTrackerDoneStats(activeTracker, classStudents),
+    [classStudents, activeTracker]
+  );
 
   const searchIndexedStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
@@ -485,20 +510,19 @@ export default function StudentTaskTrackerModal({
 
   const visibleStudents = useMemo(() => {
     if (!activeTracker) return searchIndexedStudents;
-    return filterStudentEntriesByViewMode(
-      searchIndexedStudents,
-      activeTracker.checkedMap || {},
-      parentViewMode
-    );
+    return searchIndexedStudents.filter(({ student }) => {
+      const isDone = isStudentDoneOnTracker(activeTracker, String(student?.id || ''));
+      if (parentViewMode === 'done_only') return isDone;
+      if (parentViewMode === 'pending_only') return !isDone;
+      return true;
+    });
   }, [searchIndexedStudents, activeTracker, parentViewMode]);
 
   const pendingGroupedStudents = useMemo(
     () =>
       activeTracker
-        ? filterStudentEntriesByViewMode(
-            searchIndexedStudents,
-            activeTracker.checkedMap || {},
-            'pending_only'
+        ? searchIndexedStudents.filter(
+            ({ student }) => !isStudentDoneOnTracker(activeTracker, String(student?.id || ''))
           )
         : [],
     [searchIndexedStudents, activeTracker]
@@ -507,10 +531,8 @@ export default function StudentTaskTrackerModal({
   const doneGroupedStudents = useMemo(
     () =>
       activeTracker
-        ? filterStudentEntriesByViewMode(
-            searchIndexedStudents,
-            activeTracker.checkedMap || {},
-            'done_only'
+        ? searchIndexedStudents.filter(({ student }) =>
+            isStudentDoneOnTracker(activeTracker, String(student?.id || ''))
           )
         : [],
     [searchIndexedStudents, activeTracker]
@@ -546,6 +568,8 @@ export default function StudentTaskTrackerModal({
     setFormScoreColumnKey('homework');
     setFormScoreTargetMonth(getTodayYMD().slice(0, 7));
     setFormScoreGradingMode('full');
+    setFormAssignmentMode('individual');
+    setFormGroups([]);
     setPostQuery('');
     setLinkSubtitleDraft('');
     setUploadErrorMsg('');
@@ -575,6 +599,8 @@ export default function StudentTaskTrackerModal({
         getTodayYMD().slice(0, 7)
     );
     setFormScoreGradingMode(tracker.scoreGradingMode === 'actual' ? 'actual' : 'full');
+    setFormAssignmentMode(tracker.assignmentMode === 'group' ? 'group' : 'individual');
+    setFormGroups(Array.isArray(tracker.groups) ? tracker.groups.map((g) => ({ ...g, memberIds: [...g.memberIds] })) : []);
     setPostQuery('');
     setLinkSubtitleDraft('');
     setUploadErrorMsg('');
@@ -685,6 +711,10 @@ export default function StudentTaskTrackerModal({
 
       if (editingTrackerId) {
         const existing = allTrackers.find((t) => t.id === editingTrackerId);
+        const syncedChecked =
+          formAssignmentMode === 'group'
+            ? syncCheckedMapFromGroups(formGroups, existing?.groupCheckedMap || {})
+            : existing?.checkedMap || {};
         const patch = {
           taskKind: formTaskKind,
           title: formTitle.trim(),
@@ -696,6 +726,13 @@ export default function StudentTaskTrackerModal({
           dueDate: formDueDate.trim(),
           columns: formColumns,
           themeColor: formTheme,
+          assignmentMode: formAssignmentMode,
+          ...(formAssignmentMode === 'group'
+            ? {
+                groups: formGroups,
+                checkedMap: syncedChecked,
+              }
+            : {}),
           scoreEnabled: formScoreEnabled,
           ...(formScoreEnabled
             ? {
@@ -719,7 +756,7 @@ export default function StudentTaskTrackerModal({
           targetIds.length > 1
             ? `hwgrp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
             : '';
-        const batchPayloads: Record<string, unknown>[] = targetIds.map((clsId) => {
+        const batchPayloads: Record<string, unknown>[] = targetIds.map((clsId, clsIdx) => {
           const targetCls = classes.find((c) => c.id === clsId);
           const resolvedDate = formDueDate.trim() || getTodayYMD();
           const resolvedMonthKey = weekContext?.monthKey || resolvedDate.slice(0, 7) || '';
@@ -730,6 +767,16 @@ export default function StudentTaskTrackerModal({
             weekContext?.teacherId || String(targetCls?.teacherId || '').trim();
           const resolvedTeacherName =
             weekContext?.teacherName || String(targetCls?.teacherName || '').trim();
+          const clonedGroups =
+            formAssignmentMode === 'group'
+              ? clsIdx === 0
+                ? formGroups
+                : formGroups.map((g, gIdx) => ({
+                    ...g,
+                    id: `tgrp_${Date.now().toString(36)}_${clsIdx}_${gIdx}`,
+                    memberIds: [],
+                  }))
+              : [];
 
           return {
             id: `hw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -744,8 +791,18 @@ export default function StudentTaskTrackerModal({
             dueDate: formDueDate.trim(),
             columns: formColumns,
             themeColor: formTheme,
+            assignmentMode: formAssignmentMode,
+            ...(formAssignmentMode === 'group'
+              ? {
+                  groups: clonedGroups,
+                  groupCheckedMap: {},
+                  groupScoresMap: {},
+                  groupNotesMap: {},
+                }
+              : {}),
             checkedMap: {},
             studentNotesMap: {},
+            isCompleted: false,
             scoreEnabled: formScoreEnabled,
             ...(formScoreEnabled
               ? {
@@ -808,8 +865,18 @@ export default function StudentTaskTrackerModal({
         dueDate: getTodayYMD(),
         columns: tracker.columns,
         themeColor: tracker.themeColor,
+        assignmentMode: tracker.assignmentMode || 'individual',
+        ...(tracker.assignmentMode === 'group' && tracker.groups
+          ? {
+              groups: tracker.groups,
+              groupCheckedMap: {},
+              groupScoresMap: {},
+              groupNotesMap: {},
+            }
+          : {}),
         checkedMap: {},
         studentNotesMap: {},
+        isCompleted: false,
         ...(tracker.scoreEnabled
           ? {
               scoreEnabled: true,
@@ -925,13 +992,40 @@ export default function StudentTaskTrackerModal({
 
   const handleBulkToggleAll = async (checked: boolean) => {
     if (!activeTracker) return;
+    const updatedAt = new Date().toISOString();
+    if (activeTracker.assignmentMode === 'group') {
+      const nextGroupChecked: Record<string, boolean> = {};
+      if (checked) {
+        (activeTracker.groups || []).forEach((g) => {
+          nextGroupChecked[g.id] = true;
+        });
+      }
+      const nextChecked = syncCheckedMapFromGroups(activeTracker.groups || [], nextGroupChecked);
+      const updatedTracker: ClassStudentTaskTracker = {
+        ...activeTracker,
+        groupCheckedMap: nextGroupChecked,
+        checkedMap: nextChecked,
+        updatedAt,
+      };
+      setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updatedTracker : t)));
+      try {
+        await homeworkR2Service.update(activeTracker.id, {
+          groupCheckedMap: nextGroupChecked,
+          checkedMap: nextChecked,
+          updatedAt,
+        });
+      } catch (err) {
+        console.error('Failed bulk group check update:', err);
+      }
+      return;
+    }
+
     const nextMap: Record<string, boolean> = {};
     if (checked) {
       classStudents.forEach((s) => {
         if (s?.id) nextMap[s.id] = true;
       });
     }
-    const updatedAt = new Date().toISOString();
     const updatedTracker: ClassStudentTaskTracker = {
       ...activeTracker,
       checkedMap: nextMap,
@@ -945,6 +1039,146 @@ export default function StudentTaskTrackerModal({
       });
     } catch (err) {
       console.error('Failed bulk check update:', err);
+    }
+  };
+
+  const handleToggleTrackerCompleted = async (tracker: ClassStudentTaskTracker) => {
+    const nextCompleted = !tracker.isCompleted;
+    if (nextCompleted && tracker.scoreEnabled && !tracker.scoreSyncedAt) {
+      const proceed = await confirmDialog({
+        title: 'បញ្ចប់កិច្ចការដែលភ្ជាប់ពិន្ទុ',
+        message: `កិច្ចការ «${tracker.title}» បានភ្ជាប់តារាងពិន្ទុ ប៉ុន្តែមិនទាន់បានចុច «បញ្ចូលពិន្ទុ Direct» នៅឡើយទេ។ តើលោកអ្នកចង់បញ្ចប់កិច្ចការនេះឥឡូវនេះមែនទេ?`,
+        confirmText: '✓ បញ្ចប់កិច្ចការ',
+        cancelText: 'ត្រឡប់វិញ',
+      });
+      if (!proceed) return;
+    }
+
+    const updatedAt = new Date().toISOString();
+    const completedAt = nextCompleted ? updatedAt : '';
+    const completedBy = nextCompleted ? currentUserName || '' : '';
+    const updated: ClassStudentTaskTracker = {
+      ...tracker,
+      isCompleted: nextCompleted,
+      completedAt,
+      completedBy,
+      updatedAt,
+    };
+    setAllTrackers((prev) => prev.map((t) => (t.id === tracker.id ? updated : t)));
+    try {
+      await homeworkR2Service.update(tracker.id, {
+        isCompleted: nextCompleted,
+        completedAt,
+        completedBy,
+        updatedAt,
+      });
+      onTrackersSaved?.([updated], false);
+    } catch (err) {
+      console.error('Failed updating completion status:', err);
+    }
+  };
+
+  const handleToggleGroupCheck = async (groupId: string) => {
+    if (!activeTracker) return;
+    const nextGroupChecked = { ...(activeTracker.groupCheckedMap || {}) };
+    const nextVal = !nextGroupChecked[groupId];
+    if (nextVal) {
+      nextGroupChecked[groupId] = true;
+    } else {
+      delete nextGroupChecked[groupId];
+      const timerKey = `${activeTracker.id}::grp::${groupId}`;
+      const pendingTimer = scoreTimersByKey.get(timerKey);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        scoreTimersByKey.delete(timerKey);
+      }
+      const grpDrafts = pendingGroupScoreDraftsByTracker.get(activeTracker.id);
+      if (grpDrafts) delete grpDrafts[groupId];
+      setScoreDrafts((prev) => {
+        if (!(timerKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[timerKey];
+        return copy;
+      });
+    }
+
+    const nextChecked = syncCheckedMapFromGroups(activeTracker.groups || [], nextGroupChecked);
+    const updatedAt = new Date().toISOString();
+    const updated: ClassStudentTaskTracker = {
+      ...activeTracker,
+      groupCheckedMap: nextGroupChecked,
+      checkedMap: nextChecked,
+      updatedAt,
+    };
+    setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updated : t)));
+    try {
+      await homeworkR2Service.update(activeTracker.id, {
+        groupCheckedMap: nextGroupChecked,
+        checkedMap: nextChecked,
+        updatedAt,
+      });
+    } catch (err) {
+      console.error('Failed updating group check:', err);
+    }
+  };
+
+  const handleSaveGroupNote = async (groupId: string, rawNote: string) => {
+    if (!activeTracker) return;
+    const nextNotes = { ...(activeTracker.groupNotesMap || {}) };
+    const clean = rawNote.trim();
+    if (clean) nextNotes[groupId] = clean;
+    else delete nextNotes[groupId];
+    const updatedAt = new Date().toISOString();
+    const updated: ClassStudentTaskTracker = {
+      ...activeTracker,
+      groupNotesMap: nextNotes,
+      updatedAt,
+    };
+    setEditingNoteGroupId(null);
+    setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updated : t)));
+    try {
+      await homeworkR2Service.update(activeTracker.id, {
+        groupNotesMap: nextNotes,
+        updatedAt,
+      });
+    } catch (err) {
+      console.error('Failed saving group note:', err);
+    }
+  };
+
+  const handleOpenGroupManager = () => {
+    if (!activeTracker) return;
+    setEditingGroupDrafts(
+      (activeTracker.groups || []).map((g) => ({ ...g, memberIds: [...g.memberIds] }))
+    );
+    setGroupManagerModalOpen(true);
+  };
+
+  const handleSaveActiveGroups = async () => {
+    if (!activeTracker) return;
+    const nextChecked = syncCheckedMapFromGroups(
+      editingGroupDrafts,
+      activeTracker.groupCheckedMap || {}
+    );
+    const updatedAt = new Date().toISOString();
+    const updated: ClassStudentTaskTracker = {
+      ...activeTracker,
+      assignmentMode: 'group',
+      groups: editingGroupDrafts,
+      checkedMap: nextChecked,
+      updatedAt,
+    };
+    setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updated : t)));
+    setGroupManagerModalOpen(false);
+    try {
+      await homeworkR2Service.update(activeTracker.id, {
+        assignmentMode: 'group',
+        groups: editingGroupDrafts,
+        checkedMap: nextChecked,
+        updatedAt,
+      });
+    } catch (err) {
+      console.error('Failed saving updated groups:', err);
     }
   };
 
@@ -1006,48 +1240,106 @@ export default function StudentTaskTrackerModal({
   const flushPendingStudentScoreSave = async (trackerObj?: ClassStudentTaskTracker | null): Promise<ClassStudentTaskTracker | null> => {
     const target = trackerObj || activeTracker;
     if (!target) return null;
-    const pendingDrafts = pendingScoreDraftsByTracker.get(target.id);
+    const pendingStudentDrafts = pendingScoreDraftsByTracker.get(target.id);
+    const pendingGroupDrafts = pendingGroupScoreDraftsByTracker.get(target.id);
     Array.from(scoreTimersByKey.entries()).forEach(([k, timer]) => {
       if (k.startsWith(`${target.id}::`)) {
         clearTimeout(timer);
         scoreTimersByKey.delete(k);
       }
     });
-    if (!pendingDrafts || Object.keys(pendingDrafts).length === 0) return target;
+    const hasStudentDrafts = pendingStudentDrafts && Object.keys(pendingStudentDrafts).length > 0;
+    const hasGroupDrafts = pendingGroupDrafts && Object.keys(pendingGroupDrafts).length > 0;
+    if (!hasStudentDrafts && !hasGroupDrafts) return target;
 
-    const nextScoresMap: Record<string, number> = { ...(target.studentScoresMap || {}) };
-    const nextCheckedMap: Record<string, boolean> = { ...(target.checkedMap || {}) };
     const maxScore = Math.max(0, Number(target.scoreMax) || 10);
+    const nextScoresMap: Record<string, number> = { ...(target.studentScoresMap || {}) };
+    let nextCheckedMap: Record<string, boolean> = { ...(target.checkedMap || {}) };
+    const nextGroupScoresMap: Record<string, number> = { ...(target.groupScoresMap || {}) };
+    const nextGroupCheckedMap: Record<string, boolean> = { ...(target.groupCheckedMap || {}) };
 
-    Object.entries(pendingDrafts).forEach(([studentId, rawVal]) => {
-      const trimmed = String(rawVal ?? '').trim();
-      if (trimmed === '') {
-        delete nextScoresMap[studentId];
-      } else {
-        const parsed = parseFloat(trimmed);
-        if (Number.isFinite(parsed)) {
-          const clamped = Math.max(0, Math.min(maxScore > 0 ? maxScore : parsed, Math.round(parsed * 1000) / 1000));
-          nextScoresMap[studentId] = clamped;
-          if (clamped > 0) nextCheckedMap[studentId] = true;
+    if (hasStudentDrafts) {
+      Object.entries(pendingStudentDrafts!).forEach(([studentId, rawVal]) => {
+        const trimmed = String(rawVal ?? '').trim();
+        if (trimmed === '') {
+          delete nextScoresMap[studentId];
+        } else {
+          const parsed = parseFloat(trimmed);
+          if (Number.isFinite(parsed)) {
+            const clamped = Math.max(0, Math.min(maxScore > 0 ? maxScore : parsed, Math.round(parsed * 1000) / 1000));
+            nextScoresMap[studentId] = clamped;
+            if (clamped > 0) nextCheckedMap[studentId] = true;
+          }
         }
-      }
-    });
+      });
+      pendingScoreDraftsByTracker.delete(target.id);
+    }
 
-    pendingScoreDraftsByTracker.delete(target.id);
+    if (hasGroupDrafts) {
+      Object.entries(pendingGroupDrafts!).forEach(([groupId, rawVal]) => {
+        const trimmed = String(rawVal ?? '').trim();
+        if (trimmed === '') {
+          delete nextGroupScoresMap[groupId];
+        } else {
+          const parsed = parseFloat(trimmed);
+          if (Number.isFinite(parsed)) {
+            const clamped = Math.max(0, Math.min(maxScore > 0 ? maxScore : parsed, Math.round(parsed * 1000) / 1000));
+            nextGroupScoresMap[groupId] = clamped;
+            if (clamped > 0) nextGroupCheckedMap[groupId] = true;
+          }
+        }
+      });
+      pendingGroupScoreDraftsByTracker.delete(target.id);
+      nextCheckedMap = syncCheckedMapFromGroups(target.groups || [], nextGroupCheckedMap);
+    }
+
     const updatedAt = new Date().toISOString();
     const updated: ClassStudentTaskTracker = {
       ...target,
       checkedMap: nextCheckedMap,
       studentScoresMap: nextScoresMap,
+      ...(hasGroupDrafts
+        ? {
+            groupCheckedMap: nextGroupCheckedMap,
+            groupScoresMap: nextGroupScoresMap,
+          }
+        : {}),
       updatedAt,
     };
     setAllTrackers((prev) => prev.map((t) => (t.id === target.id ? updated : t)));
     await homeworkR2Service.update(target.id, {
       checkedMap: nextCheckedMap,
       studentScoresMap: nextScoresMap,
+      ...(hasGroupDrafts
+        ? {
+            groupCheckedMap: nextGroupCheckedMap,
+            groupScoresMap: nextGroupScoresMap,
+          }
+        : {}),
       updatedAt,
     });
     return updated;
+  };
+
+  const handleGroupScoreInputChange = (groupId: string, rawVal: string) => {
+    if (!activeTracker) return;
+    if (rawVal !== '' && !/^\d*\.?\d*$/.test(rawVal)) return;
+
+    const trackerId = activeTracker.id;
+    const draftKey = `${trackerId}::grp::${groupId}`;
+    setScoreDrafts((prev) => ({ ...prev, [draftKey]: rawVal }));
+    const existingGroupDrafts = pendingGroupScoreDraftsByTracker.get(trackerId) || {};
+    existingGroupDrafts[groupId] = rawVal;
+    pendingGroupScoreDraftsByTracker.set(trackerId, existingGroupDrafts);
+
+    const prevTimer = scoreTimersByKey.get(draftKey);
+    if (prevTimer) clearTimeout(prevTimer);
+    scoreTimersByKey.set(
+      draftKey,
+      setTimeout(() => {
+        void flushPendingStudentScoreSave(activeTracker);
+      }, 350)
+    );
   };
 
   const handleStudentScoreInputChange = (studentId: string, rawVal: string) => {
@@ -1239,9 +1531,13 @@ export default function StudentTaskTrackerModal({
   const captureBoardCanvas = async (): Promise<HTMLCanvasElement> => {
     const node = captureCardRef.current;
     if (!node) throw new Error('Missing capture card');
+    const cols = activeTracker?.columns || 2;
+    const targetDesktopWidth = cols === 3 ? 920 : cols === 2 ? 780 : 560;
     const { canvas } = await captureDomElementAsCanvas(node, {
       scale: exportScale,
       backgroundColor: '#ffffff',
+      expandToWidthPx: targetDesktopWidth,
+      unclipTruncatedText: true,
       filter: (el) => {
         if (el instanceof Element && (el.classList.contains('no-screenshot') || el.classList.contains('no-print'))) {
           return false;
@@ -1432,6 +1728,7 @@ export default function StudentTaskTrackerModal({
 
             <div style={{ flex: 1, minWidth: 0 }}>
               <div
+                data-full-text-capture="true"
                 style={{
                   fontSize: compactRows
                     ? activeCols === 3
@@ -1635,6 +1932,305 @@ export default function StudentTaskTrackerModal({
             >
               រក្សាទុក
             </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const studentLookupMap = useMemo(() => {
+    const map = new Map<string, any>();
+    classStudents.forEach((s) => {
+      if (s?.id) map.set(String(s.id), s);
+    });
+    return map;
+  }, [classStudents]);
+
+  const renderGroupCheckCard = (grp: TaskGroup, grpIdx: number) => {
+    if (!activeTracker) return null;
+    const isDone = Boolean(activeTracker.groupCheckedMap?.[grp.id]);
+    const grpColor = grp.color || GROUP_THEME_COLORS[grpIdx % GROUP_THEME_COLORS.length];
+    const grpNote = activeTracker.groupNotesMap?.[grp.id] || '';
+    const isEditingNote = editingNoteGroupId === grp.id;
+    const maxPts = Math.max(0, Number(activeTracker.scoreMax) || 10);
+    const gMode = activeTracker.scoreGradingMode === 'actual' ? 'actual' : 'full';
+    const storedScore = activeTracker.groupScoresMap?.[grp.id];
+    const draftKey = `${activeTracker.id}::grp::${grp.id}`;
+    const draftVal =
+      scoreDrafts[draftKey] !== undefined
+        ? scoreDrafts[draftKey]
+        : storedScore !== undefined && Number.isFinite(Number(storedScore))
+          ? String(storedScore)
+          : String(maxPts);
+
+    return (
+      <div
+        key={grp.id}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.4rem',
+          padding: compactRows ? '0.48rem 0.62rem' : '0.65rem 0.78rem',
+          borderRadius: '12px',
+          border: isDone ? '1.5px solid #34d399' : '1.5px solid #fca5a5',
+          borderTop: `4px solid ${grpColor}`,
+          background: isDone ? '#ecfdf5' : '#fff1f2',
+          color: '#0f172a',
+          boxSizing: 'border-box',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem' }}>
+          <button
+            type="button"
+            onClick={() => void handleToggleGroupCheck(grp.id)}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              textAlign: 'left',
+              cursor: 'pointer',
+              color: 'inherit',
+            }}
+          >
+            <span
+              style={{
+                width: compactRows ? '20px' : '22px',
+                height: compactRows ? '20px' : '22px',
+                borderRadius: '6px',
+                background: isDone ? '#10b981' : '#e11d48',
+                color: '#ffffff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                fontSize: '0.76rem',
+                fontWeight: 900,
+              }}
+            >
+              {isDone ? '✓' : '✗'}
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div
+                data-full-text-capture="true"
+                style={{
+                  fontSize: compactRows ? '0.84rem' : '0.92rem',
+                  fontWeight: 800,
+                  color: isDone ? '#065f46' : '#9f1239',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>{grp.name}</span>
+                <span
+                  style={{
+                    fontSize: '0.67rem',
+                    fontWeight: 700,
+                    padding: '0.06rem 0.38rem',
+                    borderRadius: '999px',
+                    background: 'rgba(255,255,255,0.75)',
+                    color: '#334155',
+                  }}
+                >
+                  👥 {grp.memberIds.length} នាក់
+                </span>
+              </div>
+              {showStudentNotesOnPoster && grpNote && (
+                <div style={{ fontSize: '0.68rem', color: '#b45309', fontWeight: 700, marginTop: '0.08rem' }}>
+                  • {grpNote}
+                </div>
+              )}
+            </div>
+          </button>
+
+          {activeTracker.scoreEnabled && (
+            !isDone ? (
+              <span
+                className="no-screenshot"
+                title="មិនបានធ្វើ = 0 ពិន្ទុ"
+                style={{
+                  padding: '0.12rem 0.38rem',
+                  borderRadius: '6px',
+                  background: 'rgba(225, 29, 72, 0.14)',
+                  color: '#be123c',
+                  fontSize: '0.67rem',
+                  fontWeight: 800,
+                  flexShrink: 0,
+                }}
+              >
+                0pt (រួម)
+              </span>
+            ) : gMode === 'full' ? (
+              <span
+                className="no-screenshot"
+                title={`ក្រុមបានធ្វើ = សមាជិកគ្រប់គ្នាទទួល +${maxPts} ពិន្ទុ`}
+                style={{
+                  padding: '0.12rem 0.42rem',
+                  borderRadius: '6px',
+                  background: 'rgba(16, 185, 129, 0.18)',
+                  color: '#047857',
+                  fontSize: '0.67rem',
+                  fontWeight: 800,
+                  flexShrink: 0,
+                }}
+              >
+                +{maxPts}pt/គ្នា
+              </span>
+            ) : (
+              <div
+                className="no-screenshot"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.15rem',
+                  flexShrink: 0,
+                }}
+              >
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={draftVal}
+                  onChange={(e) => handleGroupScoreInputChange(grp.id, e.target.value)}
+                  onBlur={() => void flushPendingStudentScoreSave(activeTracker)}
+                  title={`ពិន្ទុរួមក្រុម (អតិបរមា ${maxPts})`}
+                  style={{
+                    width: '44px',
+                    padding: '0.14rem 0.25rem',
+                    borderRadius: '5px',
+                    border: '1px solid rgba(37, 99, 235, 0.48)',
+                    background: '#ffffff',
+                    color: '#1d4ed8',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    textAlign: 'center',
+                  }}
+                />
+                <span style={{ fontSize: '0.64rem', fontWeight: 700, color: '#64748b' }}>/{maxPts}</span>
+              </div>
+            )
+          )}
+
+          <button
+            type="button"
+            className="no-screenshot"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isEditingNote) {
+                setEditingNoteGroupId(null);
+              } else {
+                setEditingNoteGroupId(grp.id);
+                setGroupNoteDraft(grpNote);
+              }
+            }}
+            title="បន្ថែមចំណាំសម្រាប់ក្រុម"
+            style={{
+              border: 'none',
+              background: grpNote ? 'rgba(217, 119, 6, 0.16)' : 'rgba(148, 163, 184, 0.2)',
+              color: grpNote ? '#b45309' : '#64748b',
+              borderRadius: '5px',
+              padding: '0.14rem 0.34rem',
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            ✎
+          </button>
+        </div>
+
+        {isEditingNote && (
+          <div className="no-screenshot" style={{ display: 'flex', gap: '0.25rem', alignItems: 'center' }}>
+            <input
+              type="text"
+              autoFocus
+              value={groupNoteDraft}
+              onChange={(e) => setGroupNoteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSaveGroupNote(grp.id, groupNoteDraft);
+                } else if (e.key === 'Escape') {
+                  setEditingNoteGroupId(null);
+                }
+              }}
+              placeholder="ចំណាំសម្រាប់ក្រុម..."
+              style={{
+                flex: 1,
+                padding: '0.22rem 0.44rem',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                fontSize: '0.7rem',
+                background: '#ffffff',
+                color: '#0f172a',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => void handleSaveGroupNote(grp.id, groupNoteDraft)}
+              style={{
+                padding: '0.22rem 0.48rem',
+                borderRadius: '6px',
+                border: 'none',
+                background: '#059669',
+                color: '#ffffff',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              រក្សាទុក
+            </button>
+          </div>
+        )}
+
+        {/* Group Members List */}
+        {grp.memberIds.length === 0 ? (
+          <div style={{ fontSize: '0.72rem', color: '#64748b', fontStyle: 'italic' }}>
+            មិនទាន់មានសមាជិកក្នុងក្រុមនេះទេ
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem' }}>
+            {grp.memberIds.map((mid, mIdx) => {
+              const st = studentLookupMap.get(mid);
+              const mName = String(st?.fullName || st?.name || mid);
+              const isLeader = grp.leaderId === mid;
+              return (
+                <span
+                  key={mid}
+                  data-full-text-capture="true"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.24rem',
+                    padding: compactRows ? '0.16rem 0.42rem' : '0.22rem 0.5rem',
+                    borderRadius: '8px',
+                    background: 'rgba(255, 255, 255, 0.85)',
+                    border: `1px solid ${isDone ? '#a7f3d0' : '#fecdd3'}`,
+                    color: '#0f172a',
+                    fontSize: compactRows ? '0.73rem' : '0.78rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  <span style={{ color: grpColor, fontWeight: 800 }}>{mIdx + 1}.</span>
+                  <span>{mName}</span>
+                  {isLeader && <span title="ប្រធានក្រុម">👑</span>}
+                  {showStudentId && st?.studentId && (
+                    <span style={{ fontSize: '0.65rem', color: '#64748b' }}>({st.studentId})</span>
+                  )}
+                  {showGender && st?.gender && (
+                    <span style={{ fontSize: '0.65rem', color: '#64748b' }}>· {st.gender}</span>
+                  )}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1978,6 +2574,51 @@ export default function StudentTaskTrackerModal({
                 ))}
               </div>
 
+              {/* Completion Status Filter Tabs (Active vs Completed) */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 0.75fr',
+                  gap: '0.22rem',
+                  padding: '0.2rem',
+                  borderRadius: '8px',
+                  background: 'var(--main-bg)',
+                  border: '1px solid var(--border-color)',
+                }}
+              >
+                {(
+                  [
+                    ['active', `កំពុងធ្វើ (${classCompletionCounts.active})`],
+                    ['completed', `✓ បានបញ្ចប់ (${classCompletionCounts.completed})`],
+                    ['all', `សរុប`],
+                  ] as const
+                ).map(([cKey, cLbl]) => (
+                  <button
+                    key={cKey}
+                    type="button"
+                    onClick={() => setTrackerCompletionFilter(cKey)}
+                    style={{
+                      padding: '0.22rem 0.25rem',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background:
+                        trackerCompletionFilter === cKey
+                          ? cKey === 'completed'
+                            ? '#059669'
+                            : '#2563eb'
+                          : 'transparent',
+                      color: trackerCompletionFilter === cKey ? '#ffffff' : 'var(--text-secondary)',
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {cLbl}
+                  </button>
+                ))}
+              </div>
+
               <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-secondary)' }}>
                 បញ្ជីថ្នាក់ {activeClass?.className || ''} ({classTrackers.length})
               </div>
@@ -1998,17 +2639,19 @@ export default function StudentTaskTrackerModal({
                     lineHeight: 1.5,
                   }}
                 >
-                  មិនទាន់មានកិច្ចការផ្ទះ ឬការងារតាមដានទេ។ ចុច <strong>«+ កិច្ចការផ្ទះ»</strong> ដើម្បីបង្កើត!
+                  {trackerCompletionFilter === 'completed'
+                    ? 'មិនទាន់មានកិច្ចការបានបញ្ចប់ទេ។'
+                    : (
+                      <>
+                        មិនទាន់មានកិច្ចការផ្ទះ ឬការងារតាមដានទេ។ ចុច <strong>«+ កិច្ចការផ្ទះ»</strong> ដើម្បីបង្កើត!
+                      </>
+                    )}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                   {classTrackers.map((tr) => {
                     const isSelected = activeTracker?.id === tr.id && !showForm;
-                    const trDone = classStudents.filter((s) => tr.checkedMap?.[s.id]).length;
-                    const trPct =
-                      classStudents.length > 0
-                        ? Math.round((trDone / classStudents.length) * 100)
-                        : 0;
+                    const { done: trDone, total: trTotal, pct: trPct } = getTrackerDoneStats(tr, classStudents);
                     const trPal = THEME_PALETTES[tr.themeColor] || THEME_PALETTES.indigo;
                     return (
                       <div
@@ -2048,7 +2691,7 @@ export default function StudentTaskTrackerModal({
                                   flexShrink: 0,
                                 }}
                               >
-                                {tr.taskKind === 'homework' ? 'HW' : 'Task'}
+                                {tr.assignmentMode === 'group' ? '👥 ក្រុម' : tr.taskKind === 'homework' ? 'HW' : 'Task'}
                               </span>
                               <div
                                 style={{
@@ -2066,6 +2709,20 @@ export default function StudentTaskTrackerModal({
                             </div>
                             <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: '0.1rem', display: 'flex', flexWrap: 'wrap', gap: '0.24rem', alignItems: 'center' }}>
                               <span>{tr.dueDate ? formatDateToDMY(tr.dueDate) : 'គ្មានថ្ងៃកំណត់'}</span>
+                              {tr.isCompleted && (
+                                <span
+                                  style={{
+                                    padding: '0.02rem 0.34rem',
+                                    borderRadius: '999px',
+                                    background: 'rgba(16, 185, 129, 0.16)',
+                                    color: '#047857',
+                                    fontWeight: 800,
+                                    fontSize: '0.62rem',
+                                  }}
+                                >
+                                  ✓ បានបញ្ចប់
+                                </span>
+                              )}
                               {getTrackerAuthorName(tr, activeClass) && (
                                 <span
                                   style={{
@@ -2095,7 +2752,7 @@ export default function StudentTaskTrackerModal({
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {trDone}/{classStudents.length}
+                            {trDone}/{trTotal}
                           </span>
                         </div>
 
@@ -2120,8 +2777,29 @@ export default function StudentTaskTrackerModal({
 
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          style={{ display: 'flex', gap: '0.28rem', justifyContent: 'flex-end' }}
+                          style={{ display: 'flex', gap: '0.28rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}
                         >
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleTrackerCompleted(tr)}
+                            title={tr.isCompleted ? 'បើកតាមដានកិច្ចការនេះឡើងវិញ' : 'សម្គាល់ថាកិច្ចការបានបញ្ចប់'}
+                            style={{
+                              padding: '0.14rem 0.42rem',
+                              borderRadius: '5px',
+                              border: tr.isCompleted
+                                ? '1px solid rgba(59, 130, 246, 0.35)'
+                                : '1px solid rgba(16, 185, 129, 0.4)',
+                              background: tr.isCompleted
+                                ? 'rgba(59, 130, 246, 0.1)'
+                                : 'rgba(16, 185, 129, 0.12)',
+                              color: tr.isCompleted ? '#2563eb' : '#047857',
+                              fontSize: '0.66rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {tr.isCompleted ? '↺ បើកវិញ' : '✓ បញ្ចប់'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditForm(tr)}
@@ -2309,6 +2987,92 @@ export default function StudentTaskTrackerModal({
                       </select>
                     </div>
                   </div>
+
+                  {/* Assignment Mode: Individual vs Group Work */}
+                  <div
+                    style={{
+                      padding: '0.62rem 0.75rem',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-secondary)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.45rem',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                      ទម្រង់តាមដាន &amp; ដាក់ពិន្ទុ (Assignment Mode)
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => setFormAssignmentMode('individual')}
+                        style={{
+                          padding: '0.46rem 0.62rem',
+                          borderRadius: '8px',
+                          border:
+                            formAssignmentMode === 'individual'
+                              ? '1.5px solid #4f46e5'
+                              : '1px solid var(--border-color)',
+                          background:
+                            formAssignmentMode === 'individual'
+                              ? 'rgba(79, 70, 229, 0.14)'
+                              : 'var(--main-bg)',
+                          color: formAssignmentMode === 'individual' ? '#4338ca' : 'var(--text-secondary)',
+                          fontSize: '0.76rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        👤 ការងារបុគ្គល (Individual)
+                        <div style={{ fontSize: '0.66rem', fontWeight: 600, opacity: 0.85, marginTop: '0.08rem' }}>
+                          Check &amp; ដាក់ពិន្ទុសិស្សម្នាក់ៗ
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormAssignmentMode('group')}
+                        style={{
+                          padding: '0.46rem 0.62rem',
+                          borderRadius: '8px',
+                          border:
+                            formAssignmentMode === 'group'
+                              ? '1.5px solid #4f46e5'
+                              : '1px solid var(--border-color)',
+                          background:
+                            formAssignmentMode === 'group'
+                              ? 'rgba(79, 70, 229, 0.14)'
+                              : 'var(--main-bg)',
+                          color: formAssignmentMode === 'group' ? '#4338ca' : 'var(--text-secondary)',
+                          fontSize: '0.76rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        👥 ការងារក្រុម (Group Work)
+                        <div style={{ fontSize: '0.66rem', fontWeight: 600, opacity: 0.85, marginTop: '0.08rem' }}>
+                          បង្កើតក្រុម • ពិន្ទុបានរួមជាក្រុម
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {formAssignmentMode === 'group' && (() => {
+                    const formPrimaryClassId = formTargetClassIds[0] || activeClass?.id || '';
+                    const formPrimaryCls = classes.find((c) => c.id === formPrimaryClassId) || activeClass;
+                    const formStudents = getStudentsForClass(formPrimaryCls, allStudents);
+                    return (
+                      <TaskGroupManagerPanel
+                        groups={formGroups}
+                        students={formStudents}
+                        classId={formPrimaryClassId}
+                        isMobile={isMobileViewport}
+                        onChange={setFormGroups}
+                      />
+                    );
+                  })()}
 
                   {/* Assign to Class(es) */}
                   {!editingTrackerId && classes.length > 0 && (
@@ -3504,8 +4268,23 @@ export default function StudentTaskTrackerModal({
                                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.35rem' }}>
                                     <div style={{ minWidth: 0, flex: 1 }}>
                                       <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
-                                        {tr.taskKind === 'homework' ? '📚 ' : '✅ '}
+                                        {tr.assignmentMode === 'group' ? '👥 ' : tr.taskKind === 'homework' ? '📚 ' : '✅ '}
                                         {tr.title}
+                                        {tr.isCompleted && (
+                                          <span
+                                            style={{
+                                              marginLeft: '0.32rem',
+                                              padding: '0.04rem 0.34rem',
+                                              borderRadius: '999px',
+                                              background: 'rgba(16, 185, 129, 0.2)',
+                                              color: '#047857',
+                                              fontSize: '0.63rem',
+                                              fontWeight: 800,
+                                            }}
+                                          >
+                                            ✓ បានបញ្ចប់
+                                          </span>
+                                        )}
                                       </div>
                                       <div style={{ fontSize: '0.68rem', color: '#475569', display: 'flex', flexWrap: 'wrap', gap: '0.28rem', marginTop: '0.08rem' }}>
                                         {authorName && <span style={{ fontWeight: 700 }}>👨‍🏫 {authorName}</span>}
@@ -3840,6 +4619,60 @@ export default function StudentTaskTrackerModal({
                       <span>{captureFeedback || 'Screenshot'}</span>
                     </button>
 
+                    {activeTracker.assignmentMode === 'group' && (
+                      <button
+                        type="button"
+                        onClick={handleOpenGroupManager}
+                        title="បន្ថែមក្រុម / រៀបចំសមាជិកក្រុម"
+                        style={{
+                          padding: '0.32rem 0.62rem',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(79, 70, 229, 0.4)',
+                          background: 'rgba(79, 70, 229, 0.12)',
+                          color: '#4338ca',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.26rem',
+                        }}
+                      >
+                        <span>👥</span>
+                        <span>រៀបចំក្រុម ({(activeTracker.groups || []).length})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleTrackerCompleted(activeTracker)}
+                      title={
+                        activeTracker.isCompleted
+                          ? 'កិច្ចការនេះបានបញ្ចប់រួច — ចុចដើម្បីបើកតាមដានឡើងវិញ'
+                          : 'ចុចដើម្បីសម្គាល់ថាកិច្ចការបានបញ្ចប់រួចរាល់'
+                      }
+                      style={{
+                        padding: '0.32rem 0.66rem',
+                        borderRadius: '8px',
+                        border: activeTracker.isCompleted
+                          ? '1px solid rgba(59, 130, 246, 0.45)'
+                          : '1px solid rgba(16, 185, 129, 0.45)',
+                        background: activeTracker.isCompleted
+                          ? 'rgba(59, 130, 246, 0.12)'
+                          : 'rgba(16, 185, 129, 0.14)',
+                        color: activeTracker.isCompleted ? '#1d4ed8' : '#047857',
+                        fontSize: '0.74rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                      }}
+                    >
+                      <span>{activeTracker.isCompleted ? '↺' : '✅'}</span>
+                      <span>{activeTracker.isCompleted ? 'បើកតាមដានវិញ' : 'កិច្ចការបានបញ្ចប់'}</span>
+                    </button>
+
                     {activeTracker.scoreEnabled && (
                       <button
                         type="button"
@@ -3932,6 +4765,60 @@ export default function StudentTaskTrackerModal({
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                    {activeTracker.assignmentMode === 'group' && (
+                      <button
+                        type="button"
+                        onClick={handleOpenGroupManager}
+                        title="បន្ថែមក្រុម / រៀបចំសមាជិកក្រុម"
+                        style={{
+                          padding: '0.32rem 0.62rem',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(79, 70, 229, 0.4)',
+                          background: 'rgba(79, 70, 229, 0.12)',
+                          color: '#4338ca',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.26rem',
+                        }}
+                      >
+                        <span>👥</span>
+                        <span>រៀបចំក្រុម ({(activeTracker.groups || []).length})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleTrackerCompleted(activeTracker)}
+                      title={
+                        activeTracker.isCompleted
+                          ? 'កិច្ចការនេះបានបញ្ចប់រួច — ចុចដើម្បីបើកតាមដានឡើងវិញ'
+                          : 'ចុចដើម្បីសម្គាល់ថាកិច្ចការបានបញ្ចប់រួចរាល់'
+                      }
+                      style={{
+                        padding: '0.32rem 0.66rem',
+                        borderRadius: '8px',
+                        border: activeTracker.isCompleted
+                          ? '1px solid rgba(59, 130, 246, 0.45)'
+                          : '1px solid rgba(16, 185, 129, 0.45)',
+                        background: activeTracker.isCompleted
+                          ? 'rgba(59, 130, 246, 0.12)'
+                          : 'rgba(16, 185, 129, 0.14)',
+                        color: activeTracker.isCompleted ? '#1d4ed8' : '#047857',
+                        fontSize: '0.74rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                      }}
+                    >
+                      <span>{activeTracker.isCompleted ? '↺' : '✅'}</span>
+                      <span>{activeTracker.isCompleted ? 'បើកតាមដានវិញ' : 'កិច្ចការបានបញ្ចប់'}</span>
+                    </button>
+
                     {activeTracker.scoreEnabled && (
                       <div
                         style={{
@@ -4099,9 +4986,41 @@ export default function StudentTaskTrackerModal({
                                 ? ` • គ្រូ៖ ${activeTracker.teacherName || activeClass?.teacherName}`
                                 : ''}
                             </div>
-                            <div style={{ fontSize: compactRows ? '1.1rem' : '1.28rem', fontWeight: 800, marginTop: '0.18rem', lineHeight: 1.35 }}>
-                              {activeTracker.taskKind === 'homework' ? '📚 ' : ''}
-                              {activeTracker.title}
+                            <div style={{ fontSize: compactRows ? '1.1rem' : '1.28rem', fontWeight: 800, marginTop: '0.18rem', lineHeight: 1.35, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                              <span>
+                                {activeTracker.assignmentMode === 'group'
+                                  ? '👥 '
+                                  : activeTracker.taskKind === 'homework'
+                                    ? '📚 '
+                                    : ''}
+                                {activeTracker.title}
+                              </span>
+                              {activeTracker.assignmentMode === 'group' && (
+                                <span
+                                  style={{
+                                    fontSize: '0.68rem',
+                                    fontWeight: 800,
+                                    padding: '0.12rem 0.48rem',
+                                    borderRadius: '999px',
+                                    background: 'rgba(255,255,255,0.24)',
+                                  }}
+                                >
+                                  ការងារក្រុម ({stats.groupDone}/{stats.groupTotal} ក្រុម)
+                                </span>
+                              )}
+                              {activeTracker.isCompleted && (
+                                <span
+                                  style={{
+                                    fontSize: '0.68rem',
+                                    fontWeight: 800,
+                                    padding: '0.12rem 0.48rem',
+                                    borderRadius: '999px',
+                                    background: 'rgba(16, 185, 129, 0.85)',
+                                  }}
+                                >
+                                  ✓ បានបញ្ចប់
+                                </span>
+                              )}
                             </div>
                             {activeTracker.subtitle && (
                               <div style={{ fontSize: '0.82rem', opacity: 0.92, marginTop: '0.12rem', lineHeight: 1.4 }}>
@@ -4330,9 +5249,174 @@ export default function StudentTaskTrackerModal({
                       </div>
                     )}
 
-                    {/* Student Did / Didn't Do Checklist Section */}
+                    {/* Student or Group Did / Didn't Do Checklist Section */}
                     <div style={{ padding: compactRows ? '0.68rem 0.85rem' : '0.92rem 1.05rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                      {visibleStudents.length === 0 ? (
+                      {activeTracker.assignmentMode === 'group' ? (() => {
+                        const allGrps = activeTracker.groups || [];
+                        const q = studentSearch.trim().toLowerCase();
+                        const searchedGrps = allGrps
+                          .map((grp, idx) => ({ grp, idx }))
+                          .filter(({ grp }) => {
+                            if (!q) return true;
+                            if (grp.name.toLowerCase().includes(q)) return true;
+                            return grp.memberIds.some((mid) => {
+                              const st = studentLookupMap.get(mid);
+                              const nm = String(st?.fullName || st?.name || '').toLowerCase();
+                              const code = String(st?.studentId || '').toLowerCase();
+                              return nm.includes(q) || code.includes(q);
+                            });
+                          });
+                        const visibleGrps = searchedGrps.filter(({ grp }) => {
+                          const gDone = Boolean(activeTracker.groupCheckedMap?.[grp.id]);
+                          if (parentViewMode === 'done_only') return gDone;
+                          if (parentViewMode === 'pending_only') return !gDone;
+                          return true;
+                        });
+                        const pendingGrps = searchedGrps.filter(({ grp }) => !activeTracker.groupCheckedMap?.[grp.id]);
+                        const doneGrps = searchedGrps.filter(({ grp }) => Boolean(activeTracker.groupCheckedMap?.[grp.id]));
+                        const assignedIdsSet = new Set<string>();
+                        allGrps.forEach((g) => g.memberIds.forEach((id) => assignedIdsSet.add(id)));
+                        const unassignedList = classStudents.filter((s) => s?.id && !assignedIdsSet.has(String(s.id)));
+                        const groupGridCols = isMobileViewport && !captureStatus.startsWith('cap') ? 1 : Math.min(activeCols, 2);
+
+                        if (allGrps.length === 0) {
+                          return (
+                            <div
+                              style={{
+                                padding: '1.5rem',
+                                textAlign: 'center',
+                                borderRadius: '12px',
+                                border: '1.5px dashed #cbd5e1',
+                                background: '#f8fafc',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: '0.6rem',
+                              }}
+                            >
+                              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#475569' }}>
+                                មិនទាន់បានបង្កើតក្រុមសម្រាប់កិច្ចការនេះនៅឡើយទេ
+                              </div>
+                              <button
+                                type="button"
+                                className="no-screenshot"
+                                onClick={handleOpenGroupManager}
+                                style={{
+                                  padding: '0.45rem 0.9rem',
+                                  borderRadius: '8px',
+                                  border: 'none',
+                                  background: '#4f46e5',
+                                  color: '#ffffff',
+                                  fontSize: '0.78rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                👥 + បង្កើតក្រុម និងបន្ថែមសិស្ស
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <>
+                            {visibleGrps.length === 0 ? (
+                              <div style={{ padding: '1.5rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem', fontWeight: 600 }}>
+                                {parentViewMode === 'pending_only' && allGrps.length > 0
+                                  ? '🎉 ក្រុមទាំងអស់បានធ្វើកិច្ចការរួចរាល់ 100%!'
+                                  : 'គ្មានក្រុមត្រូវនឹងតម្រងនេះទេ។'}
+                              </div>
+                            ) : parentDisplayLayout === 'grouped' && parentViewMode === 'all' ? (
+                              <>
+                                {pendingGrps.length > 0 && (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                                    <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#be123c' }}>
+                                      ✗ ក្រុមមិនទាន់ធ្វើ ({pendingGrps.length} ក្រុម)
+                                    </div>
+                                    <div
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: `repeat(${groupGridCols}, minmax(0, 1fr))`,
+                                        gap: compactRows ? '0.42rem' : '0.6rem',
+                                      }}
+                                    >
+                                      {pendingGrps.map(({ grp, idx }) => renderGroupCheckCard(grp, idx))}
+                                    </div>
+                                  </div>
+                                )}
+                                {doneGrps.length > 0 && (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                                    <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#047857' }}>
+                                      ✅ ក្រុមបានធ្វើរួច ({doneGrps.length} ក្រុម)
+                                    </div>
+                                    <div
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: `repeat(${groupGridCols}, minmax(0, 1fr))`,
+                                        gap: compactRows ? '0.42rem' : '0.6rem',
+                                      }}
+                                    >
+                                      {doneGrps.map(({ grp, idx }) => renderGroupCheckCard(grp, idx))}
+                                    </div>
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: `repeat(${groupGridCols}, minmax(0, 1fr))`,
+                                  gap: compactRows ? '0.42rem' : '0.6rem',
+                                }}
+                              >
+                                {visibleGrps.map(({ grp, idx }) => renderGroupCheckCard(grp, idx))}
+                              </div>
+                            )}
+
+                            {unassignedList.length > 0 && (
+                              <div
+                                className="no-screenshot"
+                                style={{
+                                  padding: '0.52rem 0.72rem',
+                                  borderRadius: '9px',
+                                  border: '1px dashed rgba(245, 158, 11, 0.55)',
+                                  background: 'rgba(245, 158, 11, 0.08)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '0.5rem',
+                                  flexWrap: 'wrap',
+                                  fontSize: '0.74rem',
+                                  color: '#b45309',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                <span>
+                                  ⚠️ មានសិស្ស {unassignedList.length} នាក់មិនទាន់ចូលក្រុមណាមួយ (នឹងទទួល 0 ពិន្ទុ)៖{' '}
+                                  {unassignedList.slice(0, 5).map((s) => s.fullName || s.name).join(', ')}
+                                  {unassignedList.length > 5 ? '...' : ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={handleOpenGroupManager}
+                                  style={{
+                                    padding: '0.24rem 0.55rem',
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    background: '#d97706',
+                                    color: '#ffffff',
+                                    fontSize: '0.71rem',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  + បញ្ចូលសិស្សទៅក្រុម
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })() : visibleStudents.length === 0 ? (
                         <div style={{ padding: '1.5rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem', fontWeight: 600 }}>
                           {parentViewMode === 'pending_only' && stats.total > 0
                             ? '🎉 សិស្សទាំងអស់បានធ្វើកិច្ចការរួចរាល់ 100%!'
@@ -4842,7 +5926,8 @@ export default function StudentTaskTrackerModal({
                         {classStudents.map((st, idx) => {
                           const sid = String(st.id || '').trim();
                           const scoreRow = scorePushInspection.scoreRowByStudentId[sid];
-                          const isDoneThis = Boolean(activeTracker.checkedMap?.[sid]);
+                          const isDoneThis = isStudentDoneOnTracker(activeTracker, sid);
+                          const stGrp = findStudentGroupOnTracker(activeTracker, sid);
                           const thisPts = resolveStudentScoreForTracker(activeTracker, sid);
                           const oldValRaw = scoreRow ? scoreRow[scorePushInspection.targetColumnKey] : undefined;
                           const oldValText =
@@ -4861,7 +5946,24 @@ export default function StudentTaskTrackerModal({
                                 {idx + 1}
                               </td>
                               <td style={{ padding: '0.4rem 0.55rem' }}>
-                                <div style={{ fontWeight: 700 }}>{st.fullName || st.name}</div>
+                                <div style={{ fontWeight: 700 }}>
+                                  {st.fullName || st.name}
+                                  {stGrp && (
+                                    <span
+                                      style={{
+                                        marginLeft: '0.35rem',
+                                        padding: '0.06rem 0.34rem',
+                                        borderRadius: '999px',
+                                        background: `${stGrp.color || '#4f46e5'}20`,
+                                        color: stGrp.color || '#4f46e5',
+                                        fontSize: '0.66rem',
+                                        fontWeight: 800,
+                                      }}
+                                    >
+                                      👥 {stGrp.name}
+                                    </span>
+                                  )}
+                                </div>
                                 {st.studentId && (
                                   <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)' }}>{st.studentId}</div>
                                 )}
@@ -4990,6 +6092,129 @@ export default function StudentTaskTrackerModal({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {groupManagerModalOpen && activeTracker && activeClass && (
+        <div
+          onClick={() => setGroupManagerModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10065,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: isMobileViewport ? '0.5rem' : '1rem',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '820px',
+              maxHeight: '90vh',
+              background: 'var(--card-bg)',
+              color: 'var(--text-primary)',
+              borderRadius: '16px',
+              border: '1px solid var(--border-color)',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.38)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '0.82rem 1.05rem',
+                borderBottom: '1px solid var(--border-color)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.6rem',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: 800 }}>
+                  👥 រៀបចំក្រុម — {activeTracker.title}
+                </div>
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                  ថ្នាក់ {activeClass.className} • បង្កើតក្រុម និងបន្ថែមសិស្សចូលក្រុម
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGroupManagerModalOpen(false)}
+                style={{
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--main-bg)',
+                  color: 'var(--text-primary)',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '8px',
+                  fontSize: '0.95rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '0.9rem' }}>
+              <TaskGroupManagerPanel
+                groups={editingGroupDrafts}
+                students={classStudents}
+                classId={activeClass.id}
+                isMobile={isMobileViewport}
+                onChange={setEditingGroupDrafts}
+              />
+            </div>
+            <div
+              style={{
+                padding: '0.72rem 1.05rem',
+                borderTop: '1px solid var(--border-color)',
+                background: 'var(--main-bg)',
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '0.45rem',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setGroupManagerModalOpen(false)}
+                style={{
+                  padding: '0.42rem 0.85rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--card-bg)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.77rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                បោះបង់
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveActiveGroups()}
+                style={{
+                  padding: '0.44rem 0.95rem',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                  color: '#ffffff',
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                💾 រក្សាទុកក្រុម
+              </button>
             </div>
           </div>
         </div>

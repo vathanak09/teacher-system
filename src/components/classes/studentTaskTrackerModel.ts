@@ -18,6 +18,26 @@ export type ParentReportViewMode = 'all' | 'pending_only' | 'done_only';
 export type ParentReportDisplayLayout = 'grid' | 'grouped';
 export type ScoreGradingMode = 'full' | 'actual';
 export type ScoreSyncMode = 'sum' | 'replace';
+export type AssignmentMode = 'individual' | 'group';
+
+export interface TaskGroup {
+  id: string;
+  name: string;
+  color?: string;
+  leaderId?: string;
+  memberIds: string[];
+}
+
+export const GROUP_THEME_COLORS = [
+  '#4f46e5',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#8b5cf6',
+  '#ef4444',
+  '#14b8a6',
+];
 
 export interface HomeworkLinkedPost {
   postCode: string;
@@ -66,6 +86,14 @@ export interface ClassStudentTaskTracker {
   studentScoresMap?: Record<string, number>;
   scoreSyncedAt?: string;
   scoreSyncedColumnLabel?: string;
+  isCompleted?: boolean;
+  completedAt?: string;
+  completedBy?: string;
+  assignmentMode?: AssignmentMode;
+  groups?: TaskGroup[];
+  groupCheckedMap?: Record<string, boolean>;
+  groupScoresMap?: Record<string, number>;
+  groupNotesMap?: Record<string, string>;
   monthKey?: string;
   weekKey?: WeekKey;
   teacherId?: string;
@@ -246,6 +274,44 @@ export function normalizeHomeworkAttachments(raw: any): HomeworkR2Attachment[] {
   return out;
 }
 
+export function normalizeTaskGroups(raw: unknown): TaskGroup[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Object.values(raw as Record<string, unknown>)
+      : [];
+  const out: TaskGroup[] = [];
+  const assignedStudentIds = new Set<string>();
+  arr.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const r = item as Record<string, unknown>;
+    const id = String(r.id || `grp_${idx + 1}`).trim();
+    if (!id) return;
+    const rawMembers = Array.isArray(r.memberIds)
+      ? r.memberIds
+      : r.memberIds && typeof r.memberIds === 'object'
+        ? Object.values(r.memberIds as Record<string, unknown>)
+        : [];
+    const memberIds: string[] = [];
+    for (const mId of rawMembers) {
+      const cleanId = String(mId || '').trim();
+      if (!cleanId || assignedStudentIds.has(cleanId)) continue;
+      assignedStudentIds.add(cleanId);
+      memberIds.push(cleanId);
+    }
+    const leaderRaw = typeof r.leaderId === 'string' ? r.leaderId.trim() : '';
+    const leaderId = leaderRaw && memberIds.includes(leaderRaw) ? leaderRaw : undefined;
+    out.push({
+      id,
+      name: String(r.name || `ក្រុមទី ${idx + 1}`).trim(),
+      ...(typeof r.color === 'string' && r.color.trim() ? { color: r.color.trim() } : {}),
+      ...(leaderId ? { leaderId } : {}),
+      memberIds,
+    });
+  });
+  return out;
+}
+
 const VALID_WEEKS = new Set<WeekKey>(['w1', 'w2', 'w3', 'w4', 'w5']);
 
 export function normalizeTaskTracker(raw: any): ClassStudentTaskTracker | null {
@@ -281,6 +347,28 @@ export function normalizeTaskTracker(raw: any): ClassStudentTaskTracker | null {
   const scoreTargetMonthRaw = typeof raw.scoreTargetMonth === 'string' ? raw.scoreTargetMonth.trim() : '';
   const scoreTargetMonth = /^\d{4}-\d{2}$/.test(scoreTargetMonthRaw) ? scoreTargetMonthRaw : '';
 
+  const groupCheckedRaw = raw.groupCheckedMap && typeof raw.groupCheckedMap === 'object' ? raw.groupCheckedMap : {};
+  const groupCheckedMap: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(groupCheckedRaw)) {
+    if (Boolean(v)) groupCheckedMap[String(k)] = true;
+  }
+
+  const groupScoresRaw = raw.groupScoresMap && typeof raw.groupScoresMap === 'object' ? raw.groupScoresMap : {};
+  const groupScoresMap: Record<string, number> = {};
+  for (const [k, v] of Object.entries(groupScoresRaw)) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) {
+      groupScoresMap[String(k)] = Math.round(n * 1000) / 1000;
+    }
+  }
+
+  const groupNotesRaw = raw.groupNotesMap && typeof raw.groupNotesMap === 'object' ? raw.groupNotesMap : {};
+  const groupNotesMap: Record<string, string> = {};
+  for (const [k, v] of Object.entries(groupNotesRaw)) {
+    const cleanNote = typeof v === 'string' ? v.trim() : '';
+    if (cleanNote) groupNotesMap[String(k)] = cleanNote;
+  }
+
   const weekRaw = String(raw.weekKey || '').trim() as WeekKey;
   return {
     id: String(raw.id),
@@ -312,6 +400,14 @@ export function normalizeTaskTracker(raw: any): ClassStudentTaskTracker | null {
     scoreSyncedAt: typeof raw.scoreSyncedAt === 'string' ? raw.scoreSyncedAt.trim() : '',
     scoreSyncedColumnLabel:
       typeof raw.scoreSyncedColumnLabel === 'string' ? raw.scoreSyncedColumnLabel.trim() : '',
+    isCompleted: Boolean(raw.isCompleted),
+    completedAt: typeof raw.completedAt === 'string' ? raw.completedAt.trim() : '',
+    completedBy: typeof raw.completedBy === 'string' ? raw.completedBy.trim() : '',
+    assignmentMode: raw.assignmentMode === 'group' ? 'group' : 'individual',
+    groups: normalizeTaskGroups(raw.groups),
+    groupCheckedMap,
+    groupScoresMap,
+    groupNotesMap,
     monthKey: typeof raw.monthKey === 'string' ? raw.monthKey.trim() : '',
     weekKey: VALID_WEEKS.has(weekRaw) ? weekRaw : undefined,
     teacherId: typeof raw.teacherId === 'string' ? raw.teacherId.trim() : '',
@@ -413,6 +509,156 @@ export function filterStudentEntriesByViewMode<T extends { student: any; origina
   });
 }
 
+export function findStudentGroupOnTracker(
+  tracker: Pick<ClassStudentTaskTracker, 'assignmentMode' | 'groups'> | null | undefined,
+  studentId: string
+): TaskGroup | null {
+  if (!tracker || tracker.assignmentMode !== 'group' || !Array.isArray(tracker.groups)) {
+    return null;
+  }
+  const sid = String(studentId || '').trim();
+  if (!sid) return null;
+  return tracker.groups.find((g) => g.memberIds.includes(sid)) || null;
+}
+
+export function isStudentDoneOnTracker(
+  tracker: Pick<ClassStudentTaskTracker, 'assignmentMode' | 'groups' | 'groupCheckedMap' | 'checkedMap'> | null | undefined,
+  studentId: string
+): boolean {
+  if (!tracker) return false;
+  if (tracker.assignmentMode === 'group') {
+    const grp = findStudentGroupOnTracker(tracker, studentId);
+    if (!grp) return false;
+    return Boolean(tracker.groupCheckedMap?.[grp.id]);
+  }
+  return Boolean(tracker.checkedMap?.[studentId]);
+}
+
+export function getTrackerDoneStats(
+  tracker: Pick<ClassStudentTaskTracker, 'assignmentMode' | 'groups' | 'groupCheckedMap' | 'checkedMap'> | null | undefined,
+  students: any[]
+): { total: number; done: number; pending: number; pct: number; groupTotal: number; groupDone: number } {
+  const total = students.length;
+  if (!tracker) {
+    return { total, done: 0, pending: total, pct: 0, groupTotal: 0, groupDone: 0 };
+  }
+  const groups = tracker.assignmentMode === 'group' ? tracker.groups || [] : [];
+  const groupTotal = groups.length;
+  const groupDone = groups.filter((g) => Boolean(tracker.groupCheckedMap?.[g.id])).length;
+
+  let done = 0;
+  students.forEach((s) => {
+    if (s?.id && isStudentDoneOnTracker(tracker, String(s.id))) done += 1;
+  });
+  const pending = Math.max(0, total - done);
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  return { total, done, pending, pct, groupTotal, groupDone };
+}
+
+export function syncCheckedMapFromGroups(
+  groups: TaskGroup[],
+  groupCheckedMap: Record<string, boolean>
+): Record<string, boolean> {
+  const nextChecked: Record<string, boolean> = {};
+  for (const grp of groups) {
+    if (!groupCheckedMap[grp.id]) continue;
+    for (const sid of grp.memberIds) {
+      if (sid) nextChecked[sid] = true;
+    }
+  }
+  return nextChecked;
+}
+
+export function assignStudentToTaskGroup(
+  groups: TaskGroup[],
+  targetGroupId: string,
+  studentId: string
+): TaskGroup[] {
+  const cleanSid = String(studentId || '').trim();
+  if (!cleanSid) return groups;
+  return groups.map((g) => {
+    const withoutStudent = g.memberIds.filter((id) => id !== cleanSid);
+    const nextLeader = g.leaderId === cleanSid && g.id !== targetGroupId ? undefined : g.leaderId;
+    if (g.id === targetGroupId) {
+      return {
+        ...g,
+        ...(nextLeader ? { leaderId: nextLeader } : {}),
+        memberIds: [...withoutStudent, cleanSid],
+      };
+    }
+    const { leaderId: _droppedLeader, ...rest } = g;
+    void _droppedLeader;
+    return {
+      ...rest,
+      ...(nextLeader ? { leaderId: nextLeader } : {}),
+      memberIds: withoutStudent,
+    };
+  });
+}
+
+export function removeStudentFromTaskGroup(
+  groups: TaskGroup[],
+  groupId: string,
+  studentId: string
+): TaskGroup[] {
+  const cleanSid = String(studentId || '').trim();
+  return groups.map((g) => {
+    if (g.id !== groupId) return g;
+    const nextMembers = g.memberIds.filter((id) => id !== cleanSid);
+    const { leaderId, ...rest } = g;
+    return {
+      ...rest,
+      ...(leaderId && leaderId !== cleanSid ? { leaderId } : {}),
+      memberIds: nextMembers,
+    };
+  });
+}
+
+export function autoSplitStudentsIntoTaskGroups(
+  students: any[],
+  numGroups: number,
+  balanceGender = true
+): TaskGroup[] {
+  const valid = students.filter((s) => Boolean(s?.id));
+  if (valid.length === 0) return [];
+  const k = Math.max(1, Math.min(Math.floor(numGroups) || 1, valid.length));
+  const buckets: string[][] = Array.from({ length: k }, () => []);
+
+  const shuffle = <T,>(arr: T[]): T[] => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  if (!balanceGender) {
+    shuffle(valid).forEach((st, idx) => buckets[idx % k].push(String(st.id)));
+  } else {
+    const isFemale = (st: any) => {
+      const g = String(st?.gender || '').trim().toLowerCase();
+      return g === 'ស្រី' || g === 'female' || g === 'f' || g === 'girl';
+    };
+    const isMale = (st: any) => {
+      const g = String(st?.gender || '').trim().toLowerCase();
+      return g === 'ប្រុស' || g === 'male' || g === 'm' || g === 'boy';
+    };
+    const females = shuffle(valid.filter(isFemale));
+    const males = shuffle(valid.filter(isMale));
+    const others = shuffle(valid.filter((s) => !isFemale(s) && !isMale(s)));
+    const ordered = [...females, ...males, ...others];
+    ordered.forEach((st, idx) => buckets[idx % k].push(String(st.id)));
+  }
+
+  return buckets.map((memberIds, idx) => ({
+    id: `tgrp_${Date.now().toString(36)}_${idx + 1}`,
+    name: `ក្រុមទី ${idx + 1}`,
+    color: GROUP_THEME_COLORS[idx % GROUP_THEME_COLORS.length],
+    memberIds,
+  }));
+}
+
 export function buildParentReportTextSummary(params: {
   tracker: ClassStudentTaskTracker;
   className: string;
@@ -427,9 +673,11 @@ export function buildParentReportTextSummary(params: {
 
   students.forEach((st, idx) => {
     const name = String(st?.fullName || st?.name || `សិស្ស ${idx + 1}`).trim();
+    const grp = findStudentGroupOnTracker(tracker, String(st?.id || ''));
     const note = tracker.studentNotesMap?.[st?.id] ? ` (${tracker.studentNotesMap[st.id]})` : '';
-    const line = `${idx + 1}. ${name}${note}`;
-    if (tracker.checkedMap?.[st?.id]) {
+    const grpTag = grp ? ` [${grp.name}]` : '';
+    const line = `${idx + 1}. ${name}${grpTag}${note}`;
+    if (isStudentDoneOnTracker(tracker, String(st?.id || ''))) {
       doneList.push(line);
     } else {
       pendingList.push(line);
@@ -439,7 +687,7 @@ export function buildParentReportTextSummary(params: {
   const total = students.length;
   const pct = total > 0 ? Math.round((doneList.length / total) * 100) : 0;
   const headerLines = [
-    `📚 ${tracker.taskKind === 'homework' ? 'កិច្ចការផ្ទះ (Homework)' : 'ការងារសិស្ស'} — ថ្នាក់ ${className}${teacherName ? ` • គ្រូ៖ ${teacherName}` : ''}`,
+    `${tracker.assignmentMode === 'group' ? '👥 ការងារក្រុម' : tracker.taskKind === 'homework' ? '📚 កិច្ចការផ្ទះ (Homework)' : 'ការងារសិស្ស'} — ថ្នាក់ ${className}${teacherName ? ` • គ្រូ៖ ${teacherName}` : ''}`,
     `📝 ${tracker.title}`,
   ];
   if (tracker.subtitle) headerLines.push(`↳ ${tracker.subtitle}`);
@@ -463,6 +711,39 @@ export function buildParentReportTextSummary(params: {
   }
 
   headerLines.push(`📊 សរុប ${total} នាក់ | ✅ បានធ្វើ៖ ${doneList.length} (${pct}%) | ⏳ មិនទាន់ធ្វើ៖ ${pendingList.length}`);
+
+  if (tracker.assignmentMode === 'group' && (tracker.groups || []).length > 0) {
+    const byId = new Map<string, any>();
+    students.forEach((s) => {
+      if (s?.id) byId.set(String(s.id), s);
+    });
+    const groupLines: string[] = [];
+    for (const grp of tracker.groups || []) {
+      const gDone = Boolean(tracker.groupCheckedMap?.[grp.id]);
+      if (viewMode === 'done_only' && !gDone) continue;
+      if (viewMode === 'pending_only' && gDone) continue;
+      const gPts = tracker.scoreEnabled
+        ? !gDone
+          ? ' • 0pt'
+          : tracker.scoreGradingMode === 'actual' && typeof tracker.groupScoresMap?.[grp.id] === 'number'
+            ? ` • ${tracker.groupScoresMap[grp.id]}pt`
+            : ` • ${tracker.scoreMax || 10}pt`
+        : '';
+      const gNote = tracker.groupNotesMap?.[grp.id] ? ` (${tracker.groupNotesMap[grp.id]})` : '';
+      const membersStr = grp.memberIds
+        .map((mid, i) => {
+          const st = byId.get(mid);
+          const nm = st ? String(st.fullName || st.name || mid) : mid;
+          return `   ${i + 1}. ${nm}${grp.leaderId === mid ? ' 👑' : ''}`;
+        })
+        .join('\n');
+      groupLines.push(`${gDone ? '✅' : '✗'} ${grp.name} (${grp.memberIds.length} នាក់${gPts})${gNote}\n${membersStr || '   (មិនទាន់មានសមាជិក)'}`);
+    }
+    if (groupLines.length > 0) {
+      headerLines.push(`\n${groupLines.join('\n\n')}`);
+    }
+    return headerLines.join('\n');
+  }
 
   if (viewMode === 'pending_only' || viewMode === 'all') {
     if (pendingList.length > 0) {
@@ -871,9 +1152,7 @@ export function buildClassHomeworkOverview(params: {
 
     const itemMetrics: ClassHomeworkOverviewItem[] = sortTrackersNewestFirst(searchedItems).map(
       (tr) => {
-        const doneCount = students.filter((s) => Boolean(tr.checkedMap?.[s.id])).length;
-        const totalCount = activeStudentsCount;
-        const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+        const { done: doneCount, total: totalCount, pct } = getTrackerDoneStats(tr, students);
         if (totalCount > 0) {
           sumPct += pct;
           pctItemsCount += 1;

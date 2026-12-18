@@ -250,3 +250,185 @@ export function computePickerLandscapeMetrics(params: {
     compactStageHeightPx,
   };
 }
+
+export interface SavedPickerSlot {
+  id: string;
+  name: string;
+  historyIds: string[];
+  excludedIds: string[];
+  manualEntries: PickerStudentEntry[];
+  removeWinner: boolean;
+  includeAbsent: boolean;
+  hidePhotos: boolean;
+  updatedAt: string;
+}
+
+export interface SavedTeamSplitGroup {
+  id: string;
+  name: string;
+  members: PickerStudentEntry[];
+}
+
+export interface SavedTeamSplitPreset {
+  id: string;
+  name: string;
+  balanceGender: boolean;
+  numGroups: number;
+  groups: SavedTeamSplitGroup[];
+  updatedAt: string;
+}
+
+export interface ClassPickerPresetsDoc {
+  classId: string;
+  slots: SavedPickerSlot[];
+  teamSplits: SavedTeamSplitPreset[];
+  activeSlotId?: string;
+  updatedAt: string;
+}
+
+function normalizeManualEntry(raw: unknown): PickerStudentEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const id = String(r.id || '').trim();
+  const name = String(r.name || r.displayName || '').trim();
+  if (!id || !name) return null;
+  const g = r.gender === 'male' || r.gender === 'female' ? r.gender : 'unknown';
+  return {
+    id,
+    name,
+    displayName: String(r.displayName || name).trim(),
+    gender: g,
+    photoUrl: typeof r.photoUrl === 'string' && r.photoUrl.trim() ? r.photoUrl.trim() : null,
+    todayAttendance: normalizeAttendanceStatus(r.todayAttendance),
+    isManual: Boolean(r.isManual),
+  };
+}
+
+export function normalizeSavedPickerSlot(raw: unknown): SavedPickerSlot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const id = String(r.id || '').trim();
+  if (!id) return null;
+  const manualRaw = Array.isArray(r.manualEntries)
+    ? r.manualEntries
+    : r.manualEntries && typeof r.manualEntries === 'object'
+      ? Object.values(r.manualEntries as Record<string, unknown>)
+      : [];
+  const manualEntries = manualRaw
+    .map(normalizeManualEntry)
+    .filter((m): m is PickerStudentEntry => Boolean(m));
+
+  const histRaw = Array.isArray(r.historyIds)
+    ? r.historyIds
+    : r.historyIds && typeof r.historyIds === 'object'
+      ? Object.values(r.historyIds as Record<string, unknown>)
+      : [];
+  const exclRaw = Array.isArray(r.excludedIds)
+    ? r.excludedIds
+    : r.excludedIds && typeof r.excludedIds === 'object'
+      ? Object.values(r.excludedIds as Record<string, unknown>)
+      : [];
+
+  return {
+    id,
+    name: String(r.name || 'វគ្គហៅឈ្មោះ').trim(),
+    historyIds: histRaw.map(String).filter(Boolean),
+    excludedIds: exclRaw.map(String).filter(Boolean),
+    manualEntries,
+    removeWinner: Boolean(r.removeWinner),
+    includeAbsent: Boolean(r.includeAbsent),
+    hidePhotos: Boolean(r.hidePhotos),
+    updatedAt: String(r.updatedAt || '').trim(),
+  };
+}
+
+export function normalizeSavedTeamSplitPreset(raw: unknown): SavedTeamSplitPreset | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const id = String(r.id || '').trim();
+  if (!id) return null;
+  const groupsRaw = Array.isArray(r.groups)
+    ? r.groups
+    : r.groups && typeof r.groups === 'object'
+      ? Object.values(r.groups as Record<string, unknown>)
+      : [];
+  const groups: SavedTeamSplitGroup[] = groupsRaw
+    .map((g, idx) => {
+      if (!g || typeof g !== 'object') return null;
+      const gRec = g as Record<string, unknown>;
+      const memRaw = Array.isArray(gRec.members)
+        ? gRec.members
+        : gRec.members && typeof gRec.members === 'object'
+          ? Object.values(gRec.members as Record<string, unknown>)
+          : [];
+      const members = memRaw
+        .map(normalizeManualEntry)
+        .filter((m): m is PickerStudentEntry => Boolean(m));
+      return {
+        id: String(gRec.id || `grp_${idx + 1}`).trim(),
+        name: String(gRec.name || `ក្រុមទី ${idx + 1}`).trim(),
+        members,
+      };
+    })
+    .filter((g): g is SavedTeamSplitGroup => Boolean(g));
+
+  return {
+    id,
+    name: String(r.name || 'ក្រុមបានរក្សាទុក').trim(),
+    balanceGender: Boolean(r.balanceGender),
+    numGroups: Number(r.numGroups) > 0 ? Number(r.numGroups) : Math.max(1, groups.length),
+    groups,
+    updatedAt: String(r.updatedAt || '').trim(),
+  };
+}
+
+export function normalizeClassPickerPresetsDoc(
+  raw: unknown,
+  classId: string
+): ClassPickerPresetsDoc {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const slotsRaw = Array.isArray(r.slots)
+    ? r.slots
+    : r.slots && typeof r.slots === 'object'
+      ? Object.values(r.slots as Record<string, unknown>)
+      : [];
+  const splitsRaw = Array.isArray(r.teamSplits)
+    ? r.teamSplits
+    : r.teamSplits && typeof r.teamSplits === 'object'
+      ? Object.values(r.teamSplits as Record<string, unknown>)
+      : [];
+
+  return {
+    classId: String(r.classId || classId),
+    slots: slotsRaw
+      .map(normalizeSavedPickerSlot)
+      .filter((s): s is SavedPickerSlot => Boolean(s))
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
+    teamSplits: splitsRaw
+      .map(normalizeSavedTeamSplitPreset)
+      .filter((s): s is SavedTeamSplitPreset => Boolean(s))
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
+    activeSlotId: typeof r.activeSlotId === 'string' ? r.activeSlotId.trim() : undefined,
+    updatedAt: String(r.updatedAt || '').trim(),
+  };
+}
+
+export function upsertSavedPickerSlot(
+  slots: SavedPickerSlot[],
+  nextSlot: SavedPickerSlot
+): SavedPickerSlot[] {
+  const filtered = slots.filter((s) => s.id !== nextSlot.id);
+  return [nextSlot, ...filtered].sort((a, b) =>
+    (b.updatedAt || '').localeCompare(a.updatedAt || '')
+  );
+}
+
+export function upsertSavedTeamSplit(
+  splits: SavedTeamSplitPreset[],
+  nextSplit: SavedTeamSplitPreset
+): SavedTeamSplitPreset[] {
+  const filtered = splits.filter((s) => s.id !== nextSplit.id);
+  return [nextSplit, ...filtered].sort((a, b) =>
+    (b.updatedAt || '').localeCompare(a.updatedAt || '')
+  );
+}

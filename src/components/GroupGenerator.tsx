@@ -5,12 +5,18 @@ import { AppIcon } from '@/components/AppIcons';
 import {
   generateBalancedGroups,
   type PickerStudentEntry,
+  type SavedTeamSplitPreset,
 } from './classes/classStudentPickerModel';
 
 interface GroupGeneratorProps {
   items?: string[];
   entries?: PickerStudentEntry[];
   hidePhotos?: boolean;
+  savedSplits?: SavedTeamSplitPreset[];
+  activeSplitId?: string | null;
+  onSaveSplit?: (params: { name: string; groups: PickerStudentEntry[][]; balanceGender: boolean }) => Promise<void> | void;
+  onLoadSplit?: (split: SavedTeamSplitPreset) => void;
+  onDeleteSplit?: (splitId: string) => Promise<void> | void;
 }
 
 const GROUP_COLORS = [
@@ -32,11 +38,19 @@ const GroupGenerator: React.FC<GroupGeneratorProps> = ({
   items,
   entries,
   hidePhotos = false,
+  savedSplits,
+  activeSplitId,
+  onSaveSplit,
+  onLoadSplit,
+  onDeleteSplit,
 }) => {
   const [numGroups, setNumGroups] = useState<number>(2);
   const [balanceGender, setBalanceGender] = useState<boolean>(true);
   const [groups, setGroups] = useState<PickerStudentEntry[][]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [saveTitle, setSaveTitle] = useState('');
+  const [isSavingSplit, setIsSavingSplit] = useState(false);
+  const [saveNotice, setSaveNotice] = useState('');
 
   const resolvedEntries = useMemo<PickerStudentEntry[]>(() => {
     if (entries && entries.length > 0) return entries;
@@ -68,6 +82,35 @@ const GroupGenerator: React.FC<GroupGeneratorProps> = ({
       setGroups(nextGroups);
       setIsGenerating(false);
     }, 550);
+  };
+
+  const handleSaveCurrentSplit = async () => {
+    if (!onSaveSplit || groups.length === 0 || isSavingSplit) return;
+    const defaultLabel = `ក្រុម ${groups.length} ក្រុម (${new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: '2-digit',
+    })})`;
+    const cleanName = saveTitle.trim() || defaultLabel;
+    setIsSavingSplit(true);
+    try {
+      await onSaveSplit({
+        name: cleanName,
+        groups,
+        balanceGender,
+      });
+      setSaveTitle('');
+      setSaveNotice('បាន Save ក្រុមទុករួចរាល់!');
+      setTimeout(() => setSaveNotice(''), 2500);
+    } finally {
+      setIsSavingSplit(false);
+    }
+  };
+
+  const handleSelectSavedSplit = (split: SavedTeamSplitPreset) => {
+    setNumGroups(split.numGroups || split.groups.length || 2);
+    setBalanceGender(Boolean(split.balanceGender));
+    setGroups(split.groups.map((g) => g.members));
+    onLoadSplit?.(split);
   };
 
   const copyToClipboard = (text: string) => {
@@ -276,6 +319,82 @@ const GroupGenerator: React.FC<GroupGeneratorProps> = ({
           />
           <span>ចែកប្រុស/ស្រីស្មើតាមក្រុម (Balance gender)</span>
         </label>
+
+        {/* Saved Team Splits Library */}
+        {savedSplits && savedSplits.length > 0 && (
+          <div
+            style={{
+              borderTop: '1px solid var(--border-color)',
+              paddingTop: '0.7rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem',
+            }}
+          >
+            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-secondary)' }}>
+              📂 ក្រុមដែលបាន Save ទុក ({savedSplits.length})៖
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+              {savedSplits.map((sp) => {
+                const isSelected = activeSplitId === sp.id;
+                return (
+                  <div
+                    key={sp.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      padding: '0.26rem 0.55rem',
+                      borderRadius: '999px',
+                      border: isSelected
+                        ? '1.5px solid var(--primary-color)'
+                        : '1px solid var(--border-color)',
+                      background: isSelected
+                        ? 'color-mix(in srgb, var(--primary-color) 14%, var(--main-bg))'
+                        : 'var(--main-bg)',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSavedSplit(sp)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: isSelected ? 'var(--primary-color)' : 'var(--text-primary)',
+                        fontWeight: 700,
+                        fontSize: 'inherit',
+                      }}
+                    >
+                      👥 {sp.name} ({sp.groups.length})
+                    </button>
+                    {onDeleteSplit && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteSplit(sp.id)}
+                        title="លុបឈុតក្រុមនេះ"
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: '0 0.12rem',
+                          cursor: 'pointer',
+                          color: '#ef4444',
+                          fontWeight: 800,
+                          fontSize: '0.78rem',
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {resolvedEntries.length === 0 && (
@@ -310,7 +429,47 @@ const GroupGenerator: React.FC<GroupGeneratorProps> = ({
               លទ្ធផលនៃការបែងចែក៖ {groups.length} ក្រុម
             </h3>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {onSaveSplit && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    placeholder="ឈ្មោះក្រុម (ឧ. ក្រុម Reading)..."
+                    value={saveTitle}
+                    onChange={(e) => setSaveTitle(e.target.value)}
+                    className="input-field"
+                    style={{
+                      width: '170px',
+                      padding: '0.38rem 0.6rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--card-bg)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.8rem',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={isSavingSplit}
+                    onClick={() => void handleSaveCurrentSplit()}
+                    className="btn btn-primary"
+                    style={{
+                      padding: '0.4rem 0.78rem',
+                      borderRadius: '8px',
+                      fontSize: '0.8rem',
+                      fontWeight: 800,
+                      cursor: isSavingSplit ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {isSavingSplit ? 'កំពុង Save...' : '💾 Save ក្រុម'}
+                  </button>
+                  {saveNotice && (
+                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#059669' }}>
+                      ✓ {saveNotice}
+                    </span>
+                  )}
+                </div>
+              )}
               <span
                 id="copy-feedback"
                 style={{

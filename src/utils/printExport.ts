@@ -479,6 +479,9 @@ function annotateFlowFixHints(rootEl: HTMLElement, filter?: (n: Node) => boolean
     const flags: string[] = [];
     if (releaseWidth) flags.push('w');
     if (heightMode) flags.push(heightMode);
+    if (cs.textOverflow === 'ellipsis') {
+      flags.push('u');
+    }
     if (cs.fontKerning === 'auto') flags.push('ka');
     flags.push('sl'); // Strip horizontal logical dimensions (inline-size / block-size)
 
@@ -538,6 +541,17 @@ function applyFlowFixesToClonedTree(clonedRoot: Node): void {
     if (flags.has('ka')) {
       target.style.setProperty('font-kerning', 'auto');
     }
+    if (flags.has('u')) {
+      target.style.setProperty('white-space', 'normal');
+      target.style.setProperty('overflow', 'visible');
+      target.style.setProperty('overflow-x', 'visible');
+      target.style.setProperty('overflow-y', 'visible');
+      target.style.setProperty('text-overflow', 'clip');
+      target.style.setProperty('word-break', 'break-word');
+      target.style.setProperty('overflow-wrap', 'anywhere');
+      target.style.setProperty('height', 'auto');
+      target.style.setProperty('max-height', 'none');
+    }
   }
 }
 
@@ -567,6 +581,83 @@ export interface CaptureDomElementOptions {
   fetchFn?: (url: string) => Promise<string | false>;
   maximumCanvasSize?: number;
   timeout?: number;
+  /** Temporarily expand narrow mobile containers to at least this width (px) during capture */
+  expandToWidthPx?: number;
+  /** Reveal full names/text clipped by ellipsis/overflow on mobile before measuring capture height (default true) */
+  unclipTruncatedText?: boolean;
+}
+
+function unclipOverflowingTextForCapture(
+  rootEl: HTMLElement,
+  filter: (node: Node) => boolean,
+  savedStyles: Array<{ el: HTMLElement; cssText: string }>
+): void {
+  if (typeof window === 'undefined') return;
+  const touched = new Set<HTMLElement>();
+  const remember = (node: HTMLElement) => {
+    if (touched.has(node)) return;
+    touched.add(node);
+    savedStyles.push({ el: node, cssText: node.style.cssText });
+  };
+
+  // First release explicit capture-box containers (e.g. fixed-height name pills)
+  rootEl.querySelectorAll('[data-full-text-capture-box="true"]').forEach((box) => {
+    if (!(box instanceof HTMLElement)) return;
+    if (isExcludedByFilter(box, filter)) return;
+    remember(box);
+    const curH = box.style.height;
+    if (curH && !box.style.minHeight) {
+      box.style.minHeight = curH;
+    }
+    box.style.height = 'auto';
+    box.style.overflow = 'visible';
+    box.style.paddingTop = box.style.paddingTop || '2px';
+    box.style.paddingBottom = box.style.paddingBottom || '2px';
+  });
+
+  const candidates = rootEl.querySelectorAll('*');
+  for (let i = 0; i < candidates.length; i++) {
+    const node = candidates[i];
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.hasAttribute('data-keep-ellipsis')) continue;
+    if (SKIP_FLOW_TAGS.has(node.tagName)) continue;
+    if (isExcludedByFilter(node, filter)) continue;
+
+    const cs = window.getComputedStyle(node);
+    if (cs.display === 'none') continue;
+    const textTrim = (node.textContent || '').trim();
+    if (!textTrim) continue;
+
+    const cls = typeof node.className === 'string' ? node.className : '';
+    const isProtectedCard = cls.includes('receipt-a4-') || cls.includes('verify-a4-');
+    if (isProtectedCard) continue;
+
+    const explicitlyMarked = node.hasAttribute('data-full-text-capture');
+    const isEllipsisStyled = cs.textOverflow === 'ellipsis';
+    const isClippedOverflow =
+      (cs.overflowX === 'hidden' || cs.overflow === 'hidden' || cs.overflowX === 'clip') &&
+      node.clientWidth > 0 &&
+      node.scrollWidth > node.clientWidth + 2 &&
+      node.querySelector('table') === null;
+
+    if (!explicitlyMarked && !isEllipsisStyled && !isClippedOverflow) continue;
+
+    remember(node);
+    node.style.whiteSpace = 'normal';
+    node.style.overflow = 'visible';
+    node.style.overflowX = 'visible';
+    node.style.overflowY = 'visible';
+    node.style.textOverflow = 'clip';
+    node.style.wordBreak = 'break-word';
+    node.style.overflowWrap = 'anywhere';
+    node.style.height = 'auto';
+    node.style.maxHeight = 'none';
+    const lhNum = parseFloat(cs.lineHeight);
+    const fsNum = parseFloat(cs.fontSize);
+    if (Number.isFinite(fsNum) && (!Number.isFinite(lhNum) || lhNum < fsNum * 1.25)) {
+      node.style.lineHeight = '1.35';
+    }
+  }
 }
 
 /**
@@ -632,8 +723,36 @@ export async function captureDomElementAsCanvas(
     embeddedFontCss = undefined;
   }
 
+  const savedTempStyles: Array<{ el: HTMLElement; cssText: string }> = [];
   let markedHints: HTMLElement[] = [];
   try {
+    const preRect = el.getBoundingClientRect();
+    const currentW = Math.max(1, el.offsetWidth || Math.ceil(preRect.width));
+    if (options?.expandToWidthPx && options.expandToWidthPx > currentW) {
+      savedTempStyles.push({ el, cssText: el.style.cssText });
+      el.style.width = `${options.expandToWidthPx}px`;
+      el.style.minWidth = `${options.expandToWidthPx}px`;
+      el.style.maxWidth = 'none';
+      el.style.flexShrink = '0';
+
+      // Release parent overflow clipping between el and body while capturing wider mobile posters
+      let parentCursor: HTMLElement | null = el.parentElement;
+      while (parentCursor && parentCursor !== document.body) {
+        const pcs = window.getComputedStyle(parentCursor);
+        if (pcs.overflowX === 'hidden' || pcs.overflow === 'hidden') {
+          savedTempStyles.push({ el: parentCursor, cssText: parentCursor.style.cssText });
+          parentCursor.style.overflowX = 'auto';
+        }
+        parentCursor = parentCursor.parentElement;
+      }
+      await nextFrame();
+    }
+
+    if (options?.unclipTruncatedText !== false) {
+      unclipOverflowingTextForCapture(el, filterFn, savedTempStyles);
+      await nextFrame();
+    }
+
     const rect = el.getBoundingClientRect();
     const useCeilRect = !hasTransformedAncestor(el);
     const widthPx = useCeilRect
@@ -669,6 +788,9 @@ export async function captureDomElementAsCanvas(
     return { canvas, widthPx, heightPx };
   } finally {
     cleanupFlowFixHints(markedHints);
+    for (let i = savedTempStyles.length - 1; i >= 0; i--) {
+      savedTempStyles[i].el.style.cssText = savedTempStyles[i].cssText;
+    }
     for (let i = restoredAncestors.length - 1; i >= 0; i--) {
       const item = restoredAncestors[i];
       item.node.style.cssText = item.prevCssText;

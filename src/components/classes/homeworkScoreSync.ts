@@ -14,7 +14,9 @@ import {
   type StudentTraitSnapshot,
 } from '@/components/scores/scoreColumns';
 import {
+  findStudentGroupOnTracker,
   getStudentsForClass,
+  isStudentDoneOnTracker,
   type ClassStudentTaskTracker,
   type ScoreSyncMode,
 } from './studentTaskTrackerModel';
@@ -113,15 +115,27 @@ export function resolveTrackerTargetMonth(tracker: Partial<ClassStudentTaskTrack
 
 /**
  * Resolves a single student's numeric score on one tracker:
- * - Unchecked (!checkedMap[studentId]) -> 0
- * - Checked + 'full' -> scoreMax
- * - Checked + 'actual' -> explicit studentScoresMap[studentId] if finite >= 0, else scoreMax
+ * - Individual mode: Unchecked -> 0, Checked + 'full' -> scoreMax, Checked + 'actual' -> studentScoresMap[studentId]
+ * - Group mode: Unassigned student or unchecked group -> 0, Checked group -> group score (shared by all group members!)
  */
 export function resolveStudentScoreForTracker(
   tracker: ClassStudentTaskTracker,
   studentId: string
 ): number {
   const maxVal = Number(tracker.scoreMax) > 0 ? roundScore(Number(tracker.scoreMax)) : 0;
+  if (tracker.assignmentMode === 'group') {
+    const grp = findStudentGroupOnTracker(tracker, studentId);
+    if (!grp) return 0;
+    if (!tracker.groupCheckedMap?.[grp.id]) return 0;
+    if (tracker.scoreGradingMode === 'actual') {
+      const custom = tracker.groupScoresMap?.[grp.id];
+      if (typeof custom === 'number' && Number.isFinite(custom) && custom >= 0) {
+        return roundScore(custom);
+      }
+    }
+    return maxVal;
+  }
+
   if (!tracker.checkedMap?.[studentId]) {
     return 0;
   }
@@ -140,6 +154,7 @@ export interface TrackerContribution {
   score: number;
   maxScore: number;
   isDone: boolean;
+  groupName?: string;
 }
 
 export interface AggregatedStudentScoreResult {
@@ -189,13 +204,15 @@ export function computeAggregatedStudentScores(options: {
     const contributions: TrackerContribution[] = [];
     for (const tr of sortedLinked) {
       const trScore = resolveStudentScoreForTracker(tr, sid);
+      const grp = findStudentGroupOnTracker(tr, sid);
       sum = roundScore(sum + trScore);
       contributions.push({
         trackerId: tr.id,
         title: tr.title,
         score: trScore,
         maxScore: Number(tr.scoreMax) > 0 ? roundScore(Number(tr.scoreMax)) : 0,
-        isDone: Boolean(tr.checkedMap?.[sid]),
+        isDone: isStudentDoneOnTracker(tr, sid),
+        ...(grp ? { groupName: grp.name } : {}),
       });
     }
     perStudent[sid] = {

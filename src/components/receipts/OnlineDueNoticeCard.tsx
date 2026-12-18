@@ -403,6 +403,7 @@ export default function OnlineDueNoticeCard({
               សូមអញ្ជើញសិស្សឈ្មោះ :
             </span>
             <div
+              data-full-text-capture-box="true"
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -417,6 +418,7 @@ export default function OnlineDueNoticeCard({
             >
               <span
                 {...nameFieldProps.dataAttrs}
+                data-full-text-capture="true"
                 style={{
                   ...nameFieldProps.style,
                   lineHeight: 1.15,
@@ -627,6 +629,7 @@ export default function OnlineDueNoticeCard({
                 <span>TEL / តេលេក្រាម ៖ {phoneText}</span>
               </div>
               <div
+                data-full-text-capture="true"
                 style={{
                   fontSize: '6.3pt',
                   fontStyle: 'italic',

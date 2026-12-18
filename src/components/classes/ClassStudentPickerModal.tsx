@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import confetti from 'canvas-confetti';
-import { attendanceService } from '@/services/db';
+import { attendanceService, classPickerPresetService } from '@/services/db';
 import { useConfirm } from '@/components/ConfirmDialog';
 import CustomSelectDropdown from '@/components/CustomSelectDropdown';
 import { AppIcon } from '@/components/AppIcons';
@@ -17,9 +17,15 @@ import {
   computePickerLandscapeMetrics,
   filterPickerEntries,
   isAbsentTodayStatus,
+  normalizeClassPickerPresetsDoc,
+  upsertSavedPickerSlot,
+  upsertSavedTeamSplit,
+  type ClassPickerPresetsDoc,
   type PickerClassRecord,
   type PickerStudentEntry,
   type PickerStudentRecord,
+  type SavedPickerSlot,
+  type SavedTeamSplitPreset,
 } from './classStudentPickerModel';
 
 export interface ClassStudentPickerModalProps {
@@ -31,24 +37,27 @@ export interface ClassStudentPickerModalProps {
 }
 
 const HISTORY_STORAGE_PREFIX = 'bsis_class_picker_history_v1::';
+const PRESETS_STORAGE_PREFIX = 'bsis_class_picker_presets_v2::';
 
 interface StoredClassPickerState {
   historyIds: string[];
   excludedIds: string[];
+  manualEntries?: PickerStudentEntry[];
 }
 
 function readStoredClassState(classId: string): StoredClassPickerState {
-  if (typeof window === 'undefined' || !classId) return { historyIds: [], excludedIds: [] };
+  if (typeof window === 'undefined' || !classId) return { historyIds: [], excludedIds: [], manualEntries: [] };
   try {
     const raw = window.localStorage.getItem(`${HISTORY_STORAGE_PREFIX}${classId}`);
-    if (!raw) return { historyIds: [], excludedIds: [] };
+    if (!raw) return { historyIds: [], excludedIds: [], manualEntries: [] };
     const parsed = JSON.parse(raw);
     return {
       historyIds: Array.isArray(parsed?.historyIds) ? parsed.historyIds.map(String) : [],
       excludedIds: Array.isArray(parsed?.excludedIds) ? parsed.excludedIds.map(String) : [],
+      manualEntries: Array.isArray(parsed?.manualEntries) ? parsed.manualEntries : [],
     };
   } catch {
-    return { historyIds: [], excludedIds: [] };
+    return { historyIds: [], excludedIds: [], manualEntries: [] };
   }
 }
 
@@ -56,6 +65,28 @@ function writeStoredClassState(classId: string, state: StoredClassPickerState): 
   if (typeof window === 'undefined' || !classId) return;
   try {
     window.localStorage.setItem(`${HISTORY_STORAGE_PREFIX}${classId}`, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readStoredClassPresets(classId: string): ClassPickerPresetsDoc {
+  if (typeof window === 'undefined' || !classId) {
+    return { classId, slots: [], teamSplits: [], updatedAt: '' };
+  }
+  try {
+    const raw = window.localStorage.getItem(`${PRESETS_STORAGE_PREFIX}${classId}`);
+    if (!raw) return { classId, slots: [], teamSplits: [], updatedAt: '' };
+    return normalizeClassPickerPresetsDoc(JSON.parse(raw), classId);
+  } catch {
+    return { classId, slots: [], teamSplits: [], updatedAt: '' };
+  }
+}
+
+function writeStoredClassPresets(classId: string, doc: ClassPickerPresetsDoc): void {
+  if (typeof window === 'undefined' || !classId) return;
+  try {
+    window.localStorage.setItem(`${PRESETS_STORAGE_PREFIX}${classId}`, JSON.stringify(doc));
   } catch {
     // ignore storage quota errors
   }
@@ -95,6 +126,14 @@ export default function ClassStudentPickerModal({
   const [historyIds, setHistoryIds] = useState<string[]>([]);
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [winnerEntry, setWinnerEntry] = useState<PickerStudentEntry | null>(null);
+
+  // Saved multi-slots (Picker Sessions/Lists + Team Splits) per class (Local + RTDB Cloud)
+  const [savedSlots, setSavedSlots] = useState<SavedPickerSlot[]>([]);
+  const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
+  const [slotNameDraft, setSlotNameDraft] = useState<string>('');
+  const [isSavingSlot, setIsSavingSlot] = useState<boolean>(false);
+  const [savedTeamSplits, setSavedTeamSplits] = useState<SavedTeamSplitPreset[]>([]);
+  const [activeSplitId, setActiveSplitId] = useState<string | null>(null);
 
   // Responsive & mobile landscape fullscreen state
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => {
@@ -273,12 +312,13 @@ export default function ClassStudentPickerModal({
     return () => clearTimeout(t);
   }, [isOpen, initialClassId]);
 
-  // Load persisted per-class history/exclusions + today's attendance
+  // Load persisted per-class history/exclusions + saved slots/splits (local + RTDB) + today's attendance
   useEffect(() => {
     if (!isOpen || !selectedClassId) return;
 
     let cancelled = false;
     const stored = readStoredClassState(selectedClassId);
+    const storedPresets = readStoredClassPresets(selectedClassId);
     const now = new Date();
     const docId = `${selectedClassId}_${now.getFullYear()}_${now.getMonth() + 1}`;
     const reqId = ++attendanceReqIdRef.current;
@@ -287,7 +327,11 @@ export default function ClassStudentPickerModal({
       if (cancelled) return;
       setHistoryIds(stored.historyIds);
       setExcludedIds(stored.excludedIds);
-      setManualEntries([]);
+      setManualEntries(stored.manualEntries || []);
+      setSavedSlots(storedPresets.slots);
+      setSavedTeamSplits(storedPresets.teamSplits);
+      setActiveSlotId(storedPresets.activeSlotId || null);
+      setActiveSplitId(null);
       setIsLoadingAttendance(true);
     });
 
@@ -305,6 +349,19 @@ export default function ClassStudentPickerModal({
         if (!cancelled && attendanceReqIdRef.current === reqId) {
           setIsLoadingAttendance(false);
         }
+      });
+
+    classPickerPresetService
+      .getById(selectedClassId)
+      .then((cloudRaw) => {
+        if (cancelled || attendanceReqIdRef.current !== reqId || !cloudRaw) return;
+        const normalized = normalizeClassPickerPresetsDoc(cloudRaw, selectedClassId);
+        setSavedSlots(normalized.slots);
+        setSavedTeamSplits(normalized.teamSplits);
+        writeStoredClassPresets(selectedClassId, normalized);
+      })
+      .catch(() => {
+        // local cache remains available offline
       });
 
     return () => {
@@ -351,15 +408,120 @@ export default function ClassStudentPickerModal({
     [historyIds, entryById]
   );
 
-  const persistClassState = (nextHistoryIds: string[], nextExcludedIds: string[]) => {
+  const persistClassState = (
+    nextHistoryIds: string[],
+    nextExcludedIds: string[],
+    nextManualEntries: PickerStudentEntry[] = manualEntries
+  ) => {
     setHistoryIds(nextHistoryIds);
     setExcludedIds(nextExcludedIds);
     if (selectedClassId) {
       writeStoredClassState(selectedClassId, {
         historyIds: nextHistoryIds,
         excludedIds: nextExcludedIds,
+        manualEntries: nextManualEntries,
       });
     }
+  };
+
+  const persistPresetsDoc = async (
+    nextSlots: SavedPickerSlot[],
+    nextTeamSplits: SavedTeamSplitPreset[],
+    nextActiveSlotId?: string | null
+  ) => {
+    if (!selectedClassId) return;
+    const nowIso = new Date().toISOString();
+    const doc: ClassPickerPresetsDoc = {
+      classId: selectedClassId,
+      slots: nextSlots,
+      teamSplits: nextTeamSplits,
+      ...(nextActiveSlotId ? { activeSlotId: nextActiveSlotId } : {}),
+      updatedAt: nowIso,
+    };
+    setSavedSlots(nextSlots);
+    setSavedTeamSplits(nextTeamSplits);
+    writeStoredClassPresets(selectedClassId, doc);
+    try {
+      await classPickerPresetService.update(selectedClassId, doc);
+    } catch (err) {
+      console.warn('Picker presets RTDB sync deferred (cached locally):', err);
+    }
+  };
+
+  const handleSaveSlot = async (overwriteActive: boolean) => {
+    if (!selectedClassId || isSavingSlot) return;
+    setIsSavingSlot(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const existing = overwriteActive ? savedSlots.find((s) => s.id === activeSlotId) : undefined;
+      const defaultName = `វគ្គ ${savedSlots.length + 1} (${new Date().toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: '2-digit',
+      })})`;
+      const slot: SavedPickerSlot = {
+        id: existing?.id || `slot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: existing ? slotNameDraft.trim() || existing.name : slotNameDraft.trim() || defaultName,
+        historyIds: [...historyIds],
+        excludedIds: [...excludedIds],
+        manualEntries: [...manualEntries],
+        removeWinner,
+        includeAbsent,
+        hidePhotos,
+        updatedAt: nowIso,
+      };
+      const nextSlots = upsertSavedPickerSlot(savedSlots, slot);
+      setActiveSlotId(slot.id);
+      if (!overwriteActive) setSlotNameDraft('');
+      await persistPresetsDoc(nextSlots, savedTeamSplits, slot.id);
+    } finally {
+      setIsSavingSlot(false);
+    }
+  };
+
+  const handleLoadSlot = (slot: SavedPickerSlot) => {
+    setActiveSlotId(slot.id);
+    setManualEntries(slot.manualEntries || []);
+    setRemoveWinner(Boolean(slot.removeWinner));
+    setIncludeAbsent(Boolean(slot.includeAbsent));
+    setHidePhotos(Boolean(slot.hidePhotos));
+    persistClassState(slot.historyIds || [], slot.excludedIds || [], slot.manualEntries || []);
+  };
+
+  const handleDeleteSlot = async (slotId: string) => {
+    const nextSlots = savedSlots.filter((s) => s.id !== slotId);
+    const nextActive = activeSlotId === slotId ? null : activeSlotId;
+    if (activeSlotId === slotId) setActiveSlotId(null);
+    await persistPresetsDoc(nextSlots, savedTeamSplits, nextActive);
+  };
+
+  const handleSaveTeamSplitPreset = async (params: {
+    name: string;
+    groups: PickerStudentEntry[][];
+    balanceGender: boolean;
+  }) => {
+    if (!selectedClassId) return;
+    const nowIso = new Date().toISOString();
+    const split: SavedTeamSplitPreset = {
+      id: `split_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      name: params.name,
+      balanceGender: params.balanceGender,
+      numGroups: params.groups.length,
+      groups: params.groups.map((members, idx) => ({
+        id: `tgrp_${idx + 1}`,
+        name: `ក្រុមទី ${idx + 1}`,
+        members,
+      })),
+      updatedAt: nowIso,
+    };
+    const nextSplits = upsertSavedTeamSplit(savedTeamSplits, split);
+    setActiveSplitId(split.id);
+    await persistPresetsDoc(savedSlots, nextSplits, activeSlotId);
+  };
+
+  const handleDeleteTeamSplitPreset = async (splitId: string) => {
+    const nextSplits = savedTeamSplits.filter((s) => s.id !== splitId);
+    if (activeSplitId === splitId) setActiveSplitId(null);
+    await persistPresetsDoc(savedSlots, nextSplits, activeSlotId);
   };
 
   const fireConfetti = () => {
@@ -418,7 +580,9 @@ export default function ClassStudentPickerModal({
       todayAttendance: '',
       isManual: true,
     };
-    setManualEntries((prev) => [...prev, newEntry]);
+    const nextManuals = [...manualEntries, newEntry];
+    setManualEntries(nextManuals);
+    persistClassState(historyIds, excludedIds, nextManuals);
     setNewManualName('');
   };
 
@@ -583,6 +747,138 @@ export default function ClassStudentPickerModal({
             បន្ថែម
           </button>
         </form>
+
+        {/* Saved Picker Sessions / Multiple Name Lists */}
+        <div
+          style={{
+            marginTop: '0.3rem',
+            paddingTop: '0.55rem',
+            borderTop: '1px dashed var(--border-color)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.4rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+            <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--text-secondary)' }}>
+              💾 បញ្ជី/វគ្គ Save ទុក ({savedSlots.length})
+            </span>
+            {activeSlotId && (
+              <button
+                type="button"
+                disabled={isSavingSlot}
+                onClick={() => void handleSaveSlot(true)}
+                style={{
+                  border: 'none',
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  color: '#047857',
+                  borderRadius: '6px',
+                  padding: '0.16rem 0.45rem',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                ✓ អាប់ដេតឈុតនេះ
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.32rem' }}>
+            <input
+              type="text"
+              placeholder="ឈ្មោះវគ្គ/បញ្ជីថ្មី (ឧ. អានមេរៀន)..."
+              value={slotNameDraft}
+              onChange={(e) => setSlotNameDraft(e.target.value)}
+              className="input-field"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '0.34rem 0.52rem',
+                borderRadius: '7px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--main-bg)',
+                color: 'var(--text-primary)',
+                fontSize: '0.77rem',
+              }}
+            />
+            <button
+              type="button"
+              disabled={isSavingSlot}
+              onClick={() => void handleSaveSlot(false)}
+              style={{
+                padding: '0.34rem 0.62rem',
+                borderRadius: '7px',
+                border: '1px solid rgba(79, 70, 229, 0.4)',
+                background: 'rgba(79, 70, 229, 0.12)',
+                color: '#4338ca',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {isSavingSlot ? '...' : '+ Save ថ្មី'}
+            </button>
+          </div>
+
+          {savedSlots.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', maxHeight: '92px', overflowY: 'auto' }}>
+              {savedSlots.map((slot) => {
+                const isSel = activeSlotId === slot.id;
+                return (
+                  <div
+                    key={slot.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.24rem',
+                      padding: '0.18rem 0.45rem',
+                      borderRadius: '999px',
+                      border: isSel ? '1.5px solid var(--primary-color)' : '1px solid var(--border-color)',
+                      background: isSel ? 'color-mix(in srgb, var(--primary-color) 14%, var(--main-bg))' : 'var(--main-bg)',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSlot(slot)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: isSel ? 'var(--primary-color)' : 'var(--text-primary)',
+                        fontWeight: 700,
+                        fontSize: 'inherit',
+                      }}
+                      title={`បើកវគ្គ «${slot.name}» (ហៅរួច ${slot.historyIds.length} នាក់)`}
+                    >
+                      {slot.name} ({slot.historyIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSlot(slot.id)}
+                      title="លុបវគ្គនេះ"
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: '0 0.1rem',
+                        cursor: 'pointer',
+                        color: '#ef4444',
+                        fontWeight: 800,
+                        fontSize: '0.74rem',
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Waiting + Called Lists */}
@@ -1548,7 +1844,15 @@ export default function ClassStudentPickerModal({
                 )}
 
                 {activeTab === 'groups' && (
-                  <GroupGenerator entries={waitingEntries} hidePhotos={hidePhotos} />
+                  <GroupGenerator
+                    entries={waitingEntries}
+                    hidePhotos={hidePhotos}
+                    savedSplits={savedTeamSplits}
+                    activeSplitId={activeSplitId}
+                    onSaveSplit={handleSaveTeamSplitPreset}
+                    onLoadSplit={(sp) => setActiveSplitId(sp.id)}
+                    onDeleteSplit={handleDeleteTeamSplitPreset}
+                  />
                 )}
               </div>
             </div>
