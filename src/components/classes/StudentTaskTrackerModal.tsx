@@ -22,6 +22,22 @@ import {
   DEFAULT_SCHOOL_PROFILE,
   type SchoolProfileInfo,
 } from '@/components/settings/SchoolInfoSettingsPanel';
+import type { ScoreGradingMode, ScoreSyncMode } from './studentTaskTrackerModel';
+import {
+  autoCreateScoreTableForClassMonth,
+  computeAggregatedStudentScores,
+  inspectTargetScoreTable,
+  loadAvailableScoreColumnsForClassMonth,
+  pushScoresDirectlyToScoreTable,
+  resolveStudentScoreForTracker,
+  resolveTrackerTargetMonth,
+  type AggregatedStudentScoreResult,
+  type SelectableScoreColumn,
+  type TargetScoreTableInspection,
+} from './homeworkScoreSync';
+
+const scoreTimersByKey = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingScoreDraftsByTracker = new Map<string, Record<string, string>>();
 import {
   THEME_PALETTES,
   buildClassHomeworkOverview,
@@ -114,6 +130,28 @@ export default function StudentTaskTrackerModal({
   const [formColumns, setFormColumns] = useState<TrackerColumns>(2);
   const [formTheme, setFormTheme] = useState<TrackerThemeKey>('indigo');
   const [isSavingForm, setIsSavingForm] = useState(false);
+  const [formScoreEnabled, setFormScoreEnabled] = useState(false);
+  const [formScoreMax, setFormScoreMax] = useState('10');
+  const [formScoreColumnKey, setFormScoreColumnKey] = useState('homework');
+  const [formScoreTargetMonth, setFormScoreTargetMonth] = useState(() => getTodayYMD().slice(0, 7));
+  const [formScoreGradingMode, setFormScoreGradingMode] = useState<ScoreGradingMode>('full');
+  const [availableScoreColumns, setAvailableScoreColumns] = useState<SelectableScoreColumn[]>([]);
+  const [isLoadingScoreCols, setIsLoadingScoreCols] = useState(false);
+  const [scoreDrafts, setScoreDrafts] = useState<Record<string, string>>({});
+  const [scorePushOpen, setScorePushOpen] = useState(false);
+  const [scorePushLoading, setScorePushLoading] = useState(false);
+  const [scorePushSaving, setScorePushSaving] = useState(false);
+  const [scorePushAutoCreating, setScorePushAutoCreating] = useState(false);
+  const [scorePushError, setScorePushError] = useState<string | null>(null);
+  const [scorePushSuccess, setScorePushSuccess] = useState<string | null>(null);
+  const [scorePushSyncMode, setScorePushSyncMode] = useState<ScoreSyncMode>('sum');
+  const [scorePushAutoEnableCol, setScorePushAutoEnableCol] = useState(true);
+  const [scorePushInspection, setScorePushInspection] = useState<TargetScoreTableInspection | null>(null);
+  const [scorePushAggregation, setScorePushAggregation] = useState<{
+    linkedTrackers: ClassStudentTaskTracker[];
+    perStudent: Record<string, AggregatedStudentScoreResult>;
+  } | null>(null);
+  const [scorePushEdits, setScorePushEdits] = useState<Record<string, string>>({});
 
   // App Lesson / Post Catalog Search inside Form
   const [catalogPosts, setCatalogPosts] = useState<CatalogPostOption[]>([]);
@@ -265,6 +303,11 @@ export default function StudentTaskTrackerModal({
       const stCount = getStudentsForClass(clsObj, allStudents).length;
       setFormColumns(stCount > 20 ? 3 : stCount > 10 ? 2 : 1);
       setFormTheme(defaultTaskKind === 'homework' ? 'blue' : 'indigo');
+      setFormScoreEnabled(false);
+      setFormScoreMax('10');
+      setFormScoreColumnKey('homework');
+      setFormScoreTargetMonth(getTodayYMD().slice(0, 7));
+      setFormScoreGradingMode('full');
       setPostQuery('');
       setLinkSubtitleDraft('');
       setUploadErrorMsg('');
@@ -498,6 +541,11 @@ export default function StudentTaskTrackerModal({
     const stLen = getStudentsForClass(clsObj, allStudents).length;
     setFormColumns(stLen > 20 ? 3 : stLen > 10 ? 2 : 1);
     setFormTheme(kind === 'homework' ? 'blue' : 'indigo');
+    setFormScoreEnabled(false);
+    setFormScoreMax('10');
+    setFormScoreColumnKey('homework');
+    setFormScoreTargetMonth(getTodayYMD().slice(0, 7));
+    setFormScoreGradingMode('full');
     setPostQuery('');
     setLinkSubtitleDraft('');
     setUploadErrorMsg('');
@@ -518,6 +566,15 @@ export default function StudentTaskTrackerModal({
     setFormDueDate(tracker.dueDate || '');
     setFormColumns(tracker.columns || 2);
     setFormTheme(tracker.themeColor || 'indigo');
+    setFormScoreEnabled(Boolean(tracker.scoreEnabled));
+    setFormScoreMax(tracker.scoreMax && tracker.scoreMax > 0 ? String(tracker.scoreMax) : '10');
+    setFormScoreColumnKey(tracker.scoreColumnKey || 'homework');
+    setFormScoreTargetMonth(
+      tracker.scoreTargetMonth ||
+        (tracker.dueDate ? tracker.dueDate.slice(0, 7) : '') ||
+        getTodayYMD().slice(0, 7)
+    );
+    setFormScoreGradingMode(tracker.scoreGradingMode === 'actual' ? 'actual' : 'full');
     setPostQuery('');
     setLinkSubtitleDraft('');
     setUploadErrorMsg('');
@@ -618,6 +675,14 @@ export default function StudentTaskTrackerModal({
     setIsSavingForm(true);
     const nowIso = new Date().toISOString();
     try {
+      const parsedScoreMax = Math.max(0.5, Number(formScoreMax) || 10);
+      const normalizedScoreMonth = (
+        formScoreTargetMonth ||
+        formDueDate.trim().slice(0, 7) ||
+        getTodayYMD().slice(0, 7)
+      ).trim();
+      const matchedScoreCol = availableScoreColumns.find((c) => c.key === formScoreColumnKey);
+
       if (editingTrackerId) {
         const existing = allTrackers.find((t) => t.id === editingTrackerId);
         const patch = {
@@ -631,6 +696,16 @@ export default function StudentTaskTrackerModal({
           dueDate: formDueDate.trim(),
           columns: formColumns,
           themeColor: formTheme,
+          scoreEnabled: formScoreEnabled,
+          ...(formScoreEnabled
+            ? {
+                scoreMax: parsedScoreMax,
+                scoreColumnKey: formScoreColumnKey || 'homework',
+                scoreTargetMonth: normalizedScoreMonth,
+                scoreGradingMode: formScoreGradingMode,
+                ...(matchedScoreCol?.label ? { scoreSyncedColumnLabel: matchedScoreCol.label } : {}),
+              }
+            : {}),
           updatedAt: nowIso,
         };
         await homeworkR2Service.update(editingTrackerId, patch);
@@ -671,6 +746,17 @@ export default function StudentTaskTrackerModal({
             themeColor: formTheme,
             checkedMap: {},
             studentNotesMap: {},
+            scoreEnabled: formScoreEnabled,
+            ...(formScoreEnabled
+              ? {
+                  scoreMax: parsedScoreMax,
+                  scoreColumnKey: formScoreColumnKey || 'homework',
+                  scoreTargetMonth: normalizedScoreMonth,
+                  scoreGradingMode: formScoreGradingMode,
+                  studentScoresMap: {},
+                  ...(matchedScoreCol?.label ? { scoreSyncedColumnLabel: matchedScoreCol.label } : {}),
+                }
+              : {}),
             monthKey: resolvedMonthKey,
             ...(resolvedWeekKey ? { weekKey: resolvedWeekKey } : {}),
             ...(resolvedTeacherId ? { teacherId: resolvedTeacherId } : {}),
@@ -724,6 +810,17 @@ export default function StudentTaskTrackerModal({
         themeColor: tracker.themeColor,
         checkedMap: {},
         studentNotesMap: {},
+        ...(tracker.scoreEnabled
+          ? {
+              scoreEnabled: true,
+              scoreMax: tracker.scoreMax || 10,
+              scoreColumnKey: tracker.scoreColumnKey || 'homework',
+              scoreTargetMonth: getTodayYMD().slice(0, 7),
+              scoreGradingMode: tracker.scoreGradingMode || 'full',
+              studentScoresMap: {},
+              ...(tracker.scoreSyncedColumnLabel ? { scoreSyncedColumnLabel: tracker.scoreSyncedColumnLabel } : {}),
+            }
+          : {}),
         monthKey: tracker.monthKey || '',
         ...(tracker.weekKey ? { weekKey: tracker.weekKey } : {}),
         ...(tracker.teacherId ? { teacherId: tracker.teacherId } : {}),
@@ -761,7 +858,25 @@ export default function StudentTaskTrackerModal({
     if (!activeTracker) return;
     const nextVal = !activeTracker.checkedMap?.[studentId];
     const nextMap = { ...(activeTracker.checkedMap || {}), [studentId]: nextVal };
-    if (!nextVal) delete nextMap[studentId];
+    if (!nextVal) {
+      delete nextMap[studentId];
+      const timerKey = `${activeTracker.id}::${studentId}`;
+      const pendingTimer = scoreTimersByKey.get(timerKey);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        scoreTimersByKey.delete(timerKey);
+      }
+      const trackerDrafts = pendingScoreDraftsByTracker.get(activeTracker.id);
+      if (trackerDrafts) {
+        delete trackerDrafts[studentId];
+      }
+      setScoreDrafts((prev) => {
+        if (!(timerKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[timerKey];
+        return copy;
+      });
+    }
 
     const updatedAt = new Date().toISOString();
     const updatedTracker: ClassStudentTaskTracker = {
@@ -860,6 +975,264 @@ export default function StudentTaskTrackerModal({
       });
     } catch (err) {
       console.error('Failed to update tracker theme:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || !showForm) return;
+    const targetCid = formTargetClassIds[0] || activeClass?.id || selectedClassId || '';
+    const targetMonth = formScoreTargetMonth || (formDueDate || getTodayYMD()).slice(0, 7);
+    if (!targetMonth) return;
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => {
+        if (!cancelled) setIsLoadingScoreCols(true);
+        return loadAvailableScoreColumnsForClassMonth(targetCid, targetMonth);
+      })
+      .then((cols) => {
+        if (!cancelled) setAvailableScoreColumns(cols);
+      })
+      .catch((err: unknown) => {
+        console.error('Failed loading score columns:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingScoreCols(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, showForm, formTargetClassIds, activeClass?.id, selectedClassId, formScoreTargetMonth, formDueDate]);
+
+  const flushPendingStudentScoreSave = async (trackerObj?: ClassStudentTaskTracker | null): Promise<ClassStudentTaskTracker | null> => {
+    const target = trackerObj || activeTracker;
+    if (!target) return null;
+    const pendingDrafts = pendingScoreDraftsByTracker.get(target.id);
+    Array.from(scoreTimersByKey.entries()).forEach(([k, timer]) => {
+      if (k.startsWith(`${target.id}::`)) {
+        clearTimeout(timer);
+        scoreTimersByKey.delete(k);
+      }
+    });
+    if (!pendingDrafts || Object.keys(pendingDrafts).length === 0) return target;
+
+    const nextScoresMap: Record<string, number> = { ...(target.studentScoresMap || {}) };
+    const nextCheckedMap: Record<string, boolean> = { ...(target.checkedMap || {}) };
+    const maxScore = Math.max(0, Number(target.scoreMax) || 10);
+
+    Object.entries(pendingDrafts).forEach(([studentId, rawVal]) => {
+      const trimmed = String(rawVal ?? '').trim();
+      if (trimmed === '') {
+        delete nextScoresMap[studentId];
+      } else {
+        const parsed = parseFloat(trimmed);
+        if (Number.isFinite(parsed)) {
+          const clamped = Math.max(0, Math.min(maxScore > 0 ? maxScore : parsed, Math.round(parsed * 1000) / 1000));
+          nextScoresMap[studentId] = clamped;
+          if (clamped > 0) nextCheckedMap[studentId] = true;
+        }
+      }
+    });
+
+    pendingScoreDraftsByTracker.delete(target.id);
+    const updatedAt = new Date().toISOString();
+    const updated: ClassStudentTaskTracker = {
+      ...target,
+      checkedMap: nextCheckedMap,
+      studentScoresMap: nextScoresMap,
+      updatedAt,
+    };
+    setAllTrackers((prev) => prev.map((t) => (t.id === target.id ? updated : t)));
+    await homeworkR2Service.update(target.id, {
+      checkedMap: nextCheckedMap,
+      studentScoresMap: nextScoresMap,
+      updatedAt,
+    });
+    return updated;
+  };
+
+  const handleStudentScoreInputChange = (studentId: string, rawVal: string) => {
+    if (!activeTracker) return;
+    if (rawVal !== '' && !/^\d*\.?\d*$/.test(rawVal)) return;
+
+    const trackerId = activeTracker.id;
+    const draftKey = `${trackerId}::${studentId}`;
+    setScoreDrafts((prev) => ({ ...prev, [draftKey]: rawVal }));
+    const existingTrackerDrafts = pendingScoreDraftsByTracker.get(trackerId) || {};
+    existingTrackerDrafts[studentId] = rawVal;
+    pendingScoreDraftsByTracker.set(trackerId, existingTrackerDrafts);
+
+    const prevTimer = scoreTimersByKey.get(draftKey);
+    if (prevTimer) clearTimeout(prevTimer);
+    scoreTimersByKey.set(
+      draftKey,
+      setTimeout(() => {
+        void flushPendingStudentScoreSave(activeTracker);
+      }, 350)
+    );
+  };
+
+  const handleChangeActiveGradingMode = async (mode: ScoreGradingMode) => {
+    if (!activeTracker) return;
+    const flushed = (await flushPendingStudentScoreSave(activeTracker)) || activeTracker;
+    const updatedAt = new Date().toISOString();
+    const updated: ClassStudentTaskTracker = {
+      ...flushed,
+      scoreGradingMode: mode,
+      updatedAt,
+    };
+    setAllTrackers((prev) => prev.map((t) => (t.id === flushed.id ? updated : t)));
+    try {
+      await homeworkR2Service.update(flushed.id, {
+        scoreGradingMode: mode,
+        updatedAt,
+      });
+    } catch (err: unknown) {
+      console.error('Failed to update grading mode:', err);
+    }
+  };
+
+  const loadScorePushPreview = async (
+    trackerObj: ClassStudentTaskTracker,
+    modeOverride?: ScoreSyncMode
+  ) => {
+    if (!activeClass) return;
+    const mode = modeOverride ?? scorePushSyncMode;
+    const targetMonth = resolveTrackerTargetMonth(trackerObj);
+    const targetColumnKey = String(trackerObj.scoreColumnKey || 'homework').trim() || 'homework';
+    setScorePushLoading(true);
+    setScorePushError(null);
+    setScorePushSuccess(null);
+    try {
+      const inspection = await inspectTargetScoreTable({
+        classId: activeClass.id,
+        targetMonth,
+        targetColumnKey,
+      });
+      const latestTrackers = allTrackers.map((t) => (t.id === trackerObj.id ? trackerObj : t));
+      const agg = computeAggregatedStudentScores({
+        activeTracker: trackerObj,
+        allTrackers: latestTrackers,
+        studentIds: classStudents.map((s) => String(s.id || '')).filter(Boolean),
+        targetMonth,
+        targetColumnKey: inspection.targetColumnKey,
+        syncMode: mode,
+      });
+      const nextEdits: Record<string, string> = {};
+      classStudents.forEach((st) => {
+        const sid = String(st.id || '').trim();
+        if (!sid) return;
+        const val = agg.perStudent[sid]?.totalLinkedScore;
+        nextEdits[sid] = Number.isFinite(val) ? String(val) : '0';
+      });
+      setScorePushInspection(inspection);
+      setScorePushAggregation(agg);
+      setScorePushEdits(nextEdits);
+    } catch (err: unknown) {
+      console.error('Failed inspecting score table:', err);
+      setScorePushError(err instanceof Error ? err.message : 'មិនអាចទាញទិន្នន័យតារាងពិន្ទុបានទេ');
+    } finally {
+      setScorePushLoading(false);
+    }
+  };
+
+  const handleOpenScorePushModal = async () => {
+    if (!activeTracker) return;
+    const flushed = (await flushPendingStudentScoreSave(activeTracker)) || activeTracker;
+    setScorePushSyncMode('sum');
+    setScorePushAutoEnableCol(true);
+    setScorePushOpen(true);
+    await loadScorePushPreview(flushed, 'sum');
+  };
+
+  const handleSwitchScorePushSyncMode = async (nextMode: ScoreSyncMode) => {
+    if (!activeTracker) return;
+    setScorePushSyncMode(nextMode);
+    await loadScorePushPreview(activeTracker, nextMode);
+  };
+
+  const handleAutoCreateScoreTable = async () => {
+    if (!activeTracker || !activeClass) return;
+    const targetMonth = resolveTrackerTargetMonth(activeTracker);
+    const targetColumnKey = String(activeTracker.scoreColumnKey || 'homework').trim() || 'homework';
+    setScorePushAutoCreating(true);
+    setScorePushError(null);
+    try {
+      const created = await autoCreateScoreTableForClassMonth({
+        cls: activeClass,
+        allStudents,
+        targetMonth,
+        ensureColumnKey: targetColumnKey,
+      });
+      await loadScorePushPreview(activeTracker, scorePushSyncMode);
+      if (created > 0) {
+        setScorePushSuccess(`បានបង្កើតតារាងពិន្ទុ និងទាញសិស្សចំនួន ${created} នាក់សម្រាប់ខែ ${targetMonth} រួចរាល់! សូមចុច «បញ្ជាក់បញ្ចូលពិន្ទុ» ខាងក្រោម។`);
+      } else {
+        setScorePushError('មិនមានសិស្សសកម្មនៅក្នុងថ្នាក់នេះសម្រាប់បង្កើតតារាងទេ។');
+      }
+    } catch (err: unknown) {
+      console.error('Failed auto-creating score table:', err);
+      setScorePushError(err instanceof Error ? err.message : 'មិនអាចបង្កើតតារាងពិន្ទុស្វ័យប្រវត្តិបានទេ');
+    } finally {
+      setScorePushAutoCreating(false);
+    }
+  };
+
+  const handleConfirmPushScores = async () => {
+    if (!activeTracker || !scorePushInspection || !scorePushInspection.tableExists) return;
+    if (scorePushInspection.columnInputMode === 'evaluation') {
+      setScorePushError('ក្រឡោននេះជាប្រភេទវាយតម្លៃអក្សរ (A/B/C/D) មិនអាចបញ្ចូលពិន្ទុលេខបានទេ។');
+      return;
+    }
+    setScorePushSaving(true);
+    setScorePushError(null);
+    setScorePushSuccess(null);
+    try {
+      const valueByScoreRowId: Record<string, string> = {};
+      let mappedCount = 0;
+      classStudents.forEach((st) => {
+        const sid = String(st.id || '').trim();
+        const row = scorePushInspection.scoreRowByStudentId[sid];
+        if (!row?.id) return;
+        const raw = String(scorePushEdits[sid] ?? '0').trim();
+        const num = parseFloat(raw);
+        valueByScoreRowId[String(row.id)] = raw === '' ? '' : Number.isFinite(num) ? String(Math.round(num * 1000) / 1000) : '0';
+        mappedCount++;
+      });
+
+      const { updatedCount } = await pushScoresDirectlyToScoreTable({
+        inspection: scorePushInspection,
+        valueByScoreRowId,
+        allStudents,
+        enableColumnIfNeeded: scorePushAutoEnableCol,
+      });
+
+      const syncedAt = new Date().toISOString();
+      const colLabel = scorePushInspection.targetColumnLabel || scorePushInspection.targetColumnKey;
+      setAllTrackers((prev) =>
+        prev.map((t) =>
+          t.id === activeTracker.id
+            ? {
+                ...t,
+                scoreSyncedAt: syncedAt,
+                scoreSyncedColumnLabel: colLabel,
+              }
+            : t
+        )
+      );
+      await homeworkR2Service.update(activeTracker.id, {
+        scoreSyncedAt: syncedAt,
+        scoreSyncedColumnLabel: colLabel,
+        updatedAt: syncedAt,
+      });
+      await loadScorePushPreview({ ...activeTracker, scoreSyncedAt: syncedAt, scoreSyncedColumnLabel: colLabel }, scorePushSyncMode);
+      setScorePushSuccess(
+        `✅ បានបញ្ចូលពិន្ទុសិស្សចំនួន ${updatedCount || mappedCount} នាក់ ទៅក្រឡោន «${colLabel}» (${scorePushInspection.targetMonth}) ដោយជោគជ័យ!`
+      );
+    } catch (err: unknown) {
+      console.error('Failed pushing scores to score table:', err);
+      setScorePushError(err instanceof Error ? err.message : 'មានបញ្ហាក្នុងការបញ្ចូលពិន្ទុទៅតារាង');
+    } finally {
+      setScorePushSaving(false);
     }
   };
 
@@ -1098,6 +1471,90 @@ export default function StudentTaskTrackerModal({
               )}
             </div>
           </button>
+
+          {activeTracker.scoreEnabled && (() => {
+            const maxPts = Math.max(0, Number(activeTracker.scoreMax) || 10);
+            const gMode = activeTracker.scoreGradingMode === 'actual' ? 'actual' : 'full';
+            if (!isDone) {
+              return (
+                <span
+                  className="no-screenshot"
+                  title="មិនបានធ្វើ = 0 ពិន្ទុ"
+                  style={{
+                    padding: '0.12rem 0.34rem',
+                    borderRadius: '6px',
+                    background: 'rgba(225, 29, 72, 0.12)',
+                    color: '#be123c',
+                    fontSize: '0.65rem',
+                    fontWeight: 800,
+                    flexShrink: 0,
+                  }}
+                >
+                  0pt
+                </span>
+              );
+            }
+            if (gMode === 'full') {
+              return (
+                <span
+                  className="no-screenshot"
+                  title={`បានធ្វើ = ពិន្ទុពេញ ${maxPts}`}
+                  style={{
+                    padding: '0.12rem 0.36rem',
+                    borderRadius: '6px',
+                    background: 'rgba(16, 185, 129, 0.16)',
+                    color: '#047857',
+                    fontSize: '0.65rem',
+                    fontWeight: 800,
+                    flexShrink: 0,
+                  }}
+                >
+                  +{maxPts}pt
+                </span>
+              );
+            }
+            const storedScore = activeTracker.studentScoresMap?.[student.id];
+            const draftKey = `${activeTracker.id}::${student.id}`;
+            const draftVal =
+              scoreDrafts[draftKey] !== undefined
+                ? scoreDrafts[draftKey]
+                : storedScore !== undefined && Number.isFinite(Number(storedScore))
+                  ? String(storedScore)
+                  : String(maxPts);
+            return (
+              <div
+                className="no-screenshot"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.14rem',
+                  flexShrink: 0,
+                }}
+              >
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={draftVal}
+                  onChange={(e) => handleStudentScoreInputChange(student.id, e.target.value)}
+                  onBlur={() => void flushPendingStudentScoreSave(activeTracker)}
+                  title={`ដាក់ពិន្ទុជាក់ស្តែង (អតិបរមា ${maxPts})`}
+                  style={{
+                    width: '42px',
+                    padding: '0.12rem 0.24rem',
+                    borderRadius: '5px',
+                    border: '1px solid rgba(37, 99, 235, 0.45)',
+                    background: '#ffffff',
+                    color: '#1d4ed8',
+                    fontSize: '0.69rem',
+                    fontWeight: 800,
+                    textAlign: 'center',
+                  }}
+                />
+                <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#64748b' }}>/{maxPts}</span>
+              </div>
+            );
+          })()}
 
           <button
             type="button"
@@ -2352,6 +2809,253 @@ export default function StudentTaskTrackerModal({
                     </div>
                   </div>
 
+                  {/* 3. Score Table Connection (ពិន្ទុ) */}
+                  <div
+                    style={{
+                      padding: '0.68rem 0.78rem',
+                      borderRadius: '10px',
+                      border: formScoreEnabled
+                        ? '1px solid rgba(16, 185, 129, 0.45)'
+                        : '1px solid var(--border-color)',
+                      background: formScoreEnabled
+                        ? 'rgba(16, 185, 129, 0.07)'
+                        : 'var(--main-bg)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.55rem',
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem', fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                        <input
+                          type="checkbox"
+                          checked={formScoreEnabled}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setFormScoreEnabled(checked);
+                            if (checked && !formScoreTargetMonth) {
+                              setFormScoreTargetMonth((formDueDate || getTodayYMD()).slice(0, 7));
+                            }
+                          }}
+                        />
+                        <span>🏆 ភ្ជាប់ពិន្ទុជាមួយតារាងបញ្ចូលពិន្ទុ (Scores)</span>
+                      </span>
+                      <span style={{ fontSize: '0.69rem', fontWeight: 700, color: formScoreEnabled ? '#059669' : 'var(--text-secondary)' }}>
+                        {formScoreEnabled ? 'បានបើកការភ្ជាប់ពិន្ទុ' : 'មិនភ្ជាប់ពិន្ទុ'}
+                      </span>
+                    </label>
+
+                    {formScoreEnabled && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: isMobileViewport ? '1fr' : '1.2fr 1.2fr 1fr', gap: '0.5rem' }}>
+                          {/* Column Select */}
+                          <div>
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.2rem', color: 'var(--text-secondary)' }}>
+                              ភ្ជាប់ចូលក្រឡោនពិន្ទុ {isLoadingScoreCols ? '(កំពុងផ្ទុក...)' : ''}
+                            </div>
+                            <select
+                              value={formScoreColumnKey}
+                              onChange={(e) => setFormScoreColumnKey(e.target.value)}
+                              style={{
+                                width: '100%',
+                                padding: '0.4rem 0.52rem',
+                                borderRadius: '8px',
+                                border: '1px solid var(--border-color)',
+                                background: 'var(--card-bg)',
+                                color: 'var(--text-primary)',
+                                fontSize: '0.78rem',
+                                fontWeight: 700,
+                              }}
+                            >
+                              {(() => {
+                                const numericCols = availableScoreColumns.filter((c) => c.inputMode !== 'evaluation');
+                                const hasSelected = numericCols.some((c) => c.key === formScoreColumnKey);
+                                return (
+                                  <>
+                                    {!hasSelected && formScoreColumnKey && (
+                                      <option value={formScoreColumnKey}>{formScoreColumnKey}</option>
+                                    )}
+                                    {numericCols.length > 0 ? (
+                                      numericCols.map((col) => (
+                                        <option key={col.key} value={col.key}>
+                                          {col.label}
+                                          {col.isEnabled ? '' : ' [លាក់]'}
+                                        </option>
+                                      ))
+                                    ) : (
+                                      <>
+                                        <option value="homework">កិច្ចការផ្ទះ (Homework)</option>
+                                        <option value="reading">អាន (Reading)</option>
+                                        <option value="writing">សរសេរ (Writing)</option>
+                                        <option value="dictation">តាមអាន (Dictation)</option>
+                                        <option value="quiz">សំណួរខ្លី (Quiz)</option>
+                                        <option value="exercise">លំហាត់ (Exercise)</option>
+                                        <option value="speaking">និយាយ (Speaking)</option>
+                                        <option value="listening">ស្តាប់ (Listening)</option>
+                                        <option value="presentation">បទបង្ហាញ (Presentation)</option>
+                                        <option value="spelling">ប្រកបអក្សរ (Spelling)</option>
+                                        <option value="test">ប្រឡង (Test)</option>
+                                      </>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                            </select>
+                          </div>
+
+                          {/* Max Score + Presets */}
+                          <div>
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.2rem', color: 'var(--text-secondary)' }}>
+                              ពិន្ទុពេញសម្រាប់កិច្ចការនេះ
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap' }}>
+                              <input
+                                type="number"
+                                min="0.5"
+                                step="0.5"
+                                value={formScoreMax}
+                                onChange={(e) => setFormScoreMax(e.target.value)}
+                                style={{
+                                  width: '68px',
+                                  padding: '0.38rem 0.45rem',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-color)',
+                                  background: 'var(--card-bg)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.8rem',
+                                  fontWeight: 800,
+                                }}
+                              />
+                              {['1', '2', '5', '10', '20'].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setFormScoreMax(preset)}
+                                  style={{
+                                    padding: '0.24rem 0.42rem',
+                                    borderRadius: '6px',
+                                    border:
+                                      formScoreMax === preset
+                                        ? '1px solid #059669'
+                                        : '1px solid var(--border-color)',
+                                    background:
+                                      formScoreMax === preset
+                                        ? 'rgba(16, 185, 129, 0.16)'
+                                        : 'var(--card-bg)',
+                                    color:
+                                      formScoreMax === preset
+                                        ? '#059669'
+                                        : 'var(--text-secondary)',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Target Month */}
+                          <div>
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: '0.2rem', color: 'var(--text-secondary)' }}>
+                              ខែនៃតារាងពិន្ទុ
+                            </div>
+                            <input
+                              type="month"
+                              value={formScoreTargetMonth}
+                              onChange={(e) => setFormScoreTargetMonth(e.target.value)}
+                              style={{
+                                width: '100%',
+                                padding: '0.38rem 0.5rem',
+                                borderRadius: '8px',
+                                border: '1px solid var(--border-color)',
+                                background: 'var(--card-bg)',
+                                color: 'var(--text-primary)',
+                                fontSize: '0.78rem',
+                                fontWeight: 700,
+                                boxSizing: 'border-box',
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Grading Mode Selection */}
+                        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => setFormScoreGradingMode('full')}
+                            style={{
+                              flex: 1,
+                              minWidth: '185px',
+                              padding: '0.42rem 0.62rem',
+                              borderRadius: '8px',
+                              border:
+                                formScoreGradingMode === 'full'
+                                  ? '1.5px solid #059669'
+                                  : '1px solid var(--border-color)',
+                              background:
+                                formScoreGradingMode === 'full'
+                                  ? 'rgba(16, 185, 129, 0.14)'
+                                  : 'var(--card-bg)',
+                              color: formScoreGradingMode === 'full' ? '#047857' : 'var(--text-secondary)',
+                              fontSize: '0.74rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            ✅ ឱ្យពិន្ទុពេញ ({formScoreMax || '10'} ពិន្ទុ)
+                            <div style={{ fontSize: '0.67rem', fontWeight: 600, opacity: 0.85, marginTop: '0.08rem' }}>
+                              សិស្សគ្រីសរួចទទួល {formScoreMax || '10'} ពេញ · មិនធ្វើ = 0
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormScoreGradingMode('actual')}
+                            style={{
+                              flex: 1,
+                              minWidth: '185px',
+                              padding: '0.42rem 0.62rem',
+                              borderRadius: '8px',
+                              border:
+                                formScoreGradingMode === 'actual'
+                                  ? '1.5px solid #2563eb'
+                                  : '1px solid var(--border-color)',
+                              background:
+                                formScoreGradingMode === 'actual'
+                                  ? 'rgba(59, 130, 246, 0.14)'
+                                  : 'var(--card-bg)',
+                              color: formScoreGradingMode === 'actual' ? '#1d4ed8' : 'var(--text-secondary)',
+                              fontSize: '0.74rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            ✍️ ដាក់តាមជាក់ស្តែង (0 ~ {formScoreMax || '10'})
+                            <div style={{ fontSize: '0.67rem', fontWeight: 600, opacity: 0.85, marginTop: '0.08rem' }}>
+                              វាយពិន្ទុជាក់ស្តែងសិស្សម្នាក់ៗ · មិនធ្វើ = 0
+                            </div>
+                          </button>
+                        </div>
+
+                        <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                          💡 សិស្សមិនទាន់ធ្វើ (✗) ស្មើ <strong>0</strong> ដោយស្វ័យប្រវត្តិ។ ប្រសិនបើក្នុងខែតែមួយមានកិច្ចការច្រើនភ្ជាប់ទៅក្រឡោនដូចគ្នា ពេលចុច «បញ្ចូលពិន្ទុ Direct» ប្រព័ន្ធនឹង <strong>បូកសរុប (Sum)</strong> ឱ្យស្វ័យប្រវត្តិ។
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Theme Colors + Save Bar */}
                   <div
                     style={{
@@ -3135,6 +3839,35 @@ export default function StudentTaskTrackerModal({
                       <AppIcon name="camera" size={13} />
                       <span>{captureFeedback || 'Screenshot'}</span>
                     </button>
+
+                    {activeTracker.scoreEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenScorePushModal()}
+                        title={`បញ្ចូលពិន្ទុ Direct ទៅតារាងពិន្ទុ (${resolveTrackerTargetMonth(activeTracker)})`}
+                        style={{
+                          padding: '0.34rem 0.72rem',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(16, 185, 129, 0.45)',
+                          background: activeTracker.scoreSyncedAt
+                            ? 'linear-gradient(135deg, #059669 0%, #0d9488 100%)'
+                            : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                          color: '#ffffff',
+                          fontSize: '0.75rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.28rem',
+                          boxShadow: '0 2px 6px rgba(5, 150, 105, 0.25)',
+                        }}
+                      >
+                        <span>🏆</span>
+                        <span>
+                          {activeTracker.scoreSyncedAt ? 'បញ្ចូលពិន្ទុ Direct ✓' : 'បញ្ចូលពិន្ទុ Direct'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -3199,6 +3932,62 @@ export default function StudentTaskTrackerModal({
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                    {activeTracker.scoreEnabled && (
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.24rem',
+                          padding: '0.16rem 0.42rem',
+                          borderRadius: '7px',
+                          border: '1px solid rgba(16, 185, 129, 0.35)',
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          color: '#047857',
+                        }}
+                      >
+                        <span>🏆 {activeTracker.scoreMax || 10}pt</span>
+                        <span style={{ opacity: 0.6 }}>·</span>
+                        <span>{activeTracker.scoreSyncedColumnLabel || activeTracker.scoreColumnKey || 'homework'}</span>
+                        <span style={{ opacity: 0.6 }}>({resolveTrackerTargetMonth(activeTracker)})</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleChangeActiveGradingMode('full')}
+                          style={{
+                            marginLeft: '0.18rem',
+                            padding: '0.12rem 0.34rem',
+                            borderRadius: '5px',
+                            border: 'none',
+                            background: (activeTracker.scoreGradingMode || 'full') === 'full' ? '#059669' : 'transparent',
+                            color: (activeTracker.scoreGradingMode || 'full') === 'full' ? '#ffffff' : '#047857',
+                            fontSize: '0.66rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                          title="សិស្សគ្រីសរួចទទួលពិន្ទុពេញ"
+                        >
+                          ពេញ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleChangeActiveGradingMode('actual')}
+                          style={{
+                            padding: '0.12rem 0.34rem',
+                            borderRadius: '5px',
+                            border: 'none',
+                            background: activeTracker.scoreGradingMode === 'actual' ? '#2563eb' : 'transparent',
+                            color: activeTracker.scoreGradingMode === 'actual' ? '#ffffff' : '#1d4ed8',
+                            fontSize: '0.66rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                          title="កែពិន្ទុជាក់ស្តែងសិស្សម្នាក់ៗ"
+                        >
+                          ជាក់ស្តែង
+                        </button>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditForm(activeTracker)}
@@ -3667,6 +4456,544 @@ export default function StudentTaskTrackerModal({
         title={viewerState?.title}
         onClose={() => setViewerState(null)}
       />
+
+      {scorePushOpen && activeTracker && activeClass && (
+        <div
+          onClick={() => !scorePushSaving && !scorePushAutoCreating && setScorePushOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10060,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: isMobileViewport ? '0.5rem' : '1rem',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '780px',
+              maxHeight: '90vh',
+              background: 'var(--card-bg)',
+              color: 'var(--text-primary)',
+              borderRadius: '16px',
+              border: '1px solid var(--border-color)',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.38)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            {/* Header */}
+            <div
+              style={{
+                padding: '0.85rem 1.1rem',
+                borderBottom: '1px solid var(--border-color)',
+                background: 'linear-gradient(135deg, rgba(16,185,129,0.12) 0%, rgba(13,148,136,0.08) 100%)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.96rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <span>🏆</span>
+                  <span>បញ្ចូលពិន្ទុ Direct ទៅតារាងបញ្ចូលពិន្ទុ</span>
+                </div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.16rem' }}>
+                  ថ្នាក់ <strong>{activeClass.className}</strong> · ខែ{' '}
+                  <strong>{resolveTrackerTargetMonth(activeTracker)}</strong> · ក្រឡោន{' '}
+                  <strong>{scorePushInspection?.targetColumnLabel || activeTracker.scoreColumnKey || 'homework'}</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={scorePushSaving || scorePushAutoCreating}
+                onClick={() => setScorePushOpen(false)}
+                style={{
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--main-bg)',
+                  color: 'var(--text-primary)',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '8px',
+                  fontSize: '0.95rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '0.9rem 1.05rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {/* Sync Mode Toggle */}
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={scorePushLoading || scorePushSaving}
+                    onClick={() => void handleSwitchScorePushSyncMode('sum')}
+                    style={{
+                      padding: '0.38rem 0.7rem',
+                      borderRadius: '8px',
+                      border: scorePushSyncMode === 'sum' ? '1.5px solid #059669' : '1px solid var(--border-color)',
+                      background: scorePushSyncMode === 'sum' ? 'rgba(16,185,129,0.14)' : 'var(--main-bg)',
+                      color: scorePushSyncMode === 'sum' ? '#047857' : 'var(--text-secondary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ➕ បូកសរុបកិច្ចការក្នុងខែ (Sum)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={scorePushLoading || scorePushSaving}
+                    onClick={() => void handleSwitchScorePushSyncMode('replace')}
+                    style={{
+                      padding: '0.38rem 0.7rem',
+                      borderRadius: '8px',
+                      border: scorePushSyncMode === 'replace' ? '1.5px solid #2563eb' : '1px solid var(--border-color)',
+                      background: scorePushSyncMode === 'replace' ? 'rgba(59,130,246,0.14)' : 'var(--main-bg)',
+                      color: scorePushSyncMode === 'replace' ? '#1d4ed8' : 'var(--text-secondary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🎯 ដាក់តែកិច្ចការនេះ (Replace)
+                  </button>
+                </div>
+
+                {scorePushAggregation && (
+                  <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    ពិន្ទុអតិបរមាសរុប៖{' '}
+                    <strong style={{ color: '#059669' }}>
+                      {Math.round(
+                        scorePushAggregation.linkedTrackers.reduce(
+                          (acc, lt) => acc + (Number(lt.scoreMax) > 0 ? Number(lt.scoreMax) : 0),
+                          0
+                        ) * 1000
+                      ) / 1000}
+                    </strong>{' '}
+                    pt
+                  </div>
+                )}
+              </div>
+
+              {/* Matched Trackers Breakdown */}
+              {scorePushAggregation && scorePushAggregation.linkedTrackers.length > 0 && (
+                <div
+                  style={{
+                    padding: '0.5rem 0.68rem',
+                    borderRadius: '9px',
+                    background: 'var(--main-bg)',
+                    border: '1px solid var(--border-color)',
+                    fontSize: '0.72rem',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.35rem',
+                    alignItems: 'center',
+                  }}
+                >
+                  <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    ប្រភពកិច្ចការ ({scorePushAggregation.linkedTrackers.length})៖
+                  </span>
+                  {scorePushAggregation.linkedTrackers.map((mt) => (
+                    <span
+                      key={mt.id}
+                      style={{
+                        padding: '0.16rem 0.45rem',
+                        borderRadius: '999px',
+                        background: mt.id === activeTracker.id ? 'rgba(16,185,129,0.15)' : 'rgba(148,163,184,0.16)',
+                        color: mt.id === activeTracker.id ? '#047857' : 'var(--text-primary)',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {mt.title} ({mt.scoreMax || 0}pt)
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {scorePushError && (
+                <div
+                  style={{
+                    padding: '0.62rem 0.8rem',
+                    borderRadius: '9px',
+                    border: '1px solid rgba(239, 68, 68, 0.4)',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    color: '#dc2626',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  ⚠️ {scorePushError}
+                </div>
+              )}
+
+              {scorePushSuccess && (
+                <div
+                  style={{
+                    padding: '0.68rem 0.82rem',
+                    borderRadius: '9px',
+                    border: '1px solid rgba(16, 185, 129, 0.45)',
+                    background: 'rgba(16, 185, 129, 0.12)',
+                    color: '#047857',
+                    fontSize: '0.77rem',
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                  }}
+                >
+                  <span>{scorePushSuccess}</span>
+                  <a
+                    href="/dashboard/scores"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      padding: '0.26rem 0.58rem',
+                      borderRadius: '7px',
+                      background: '#059669',
+                      color: '#ffffff',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    📊 បើកតារាងពិន្ទុ
+                  </a>
+                </div>
+              )}
+
+              {scorePushLoading ? (
+                <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                  ⏳ កំពុងពិនិត្យតារាងបញ្ចូលពិន្ទុខែ {resolveTrackerTargetMonth(activeTracker)}...
+                </div>
+              ) : scorePushInspection && !scorePushInspection.tableExists ? (
+                <div
+                  style={{
+                    padding: '1rem',
+                    borderRadius: '12px',
+                    border: '1.5px dashed rgba(245, 158, 11, 0.55)',
+                    background: 'rgba(245, 158, 11, 0.08)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.65rem',
+                  }}
+                >
+                  <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#b45309' }}>
+                    ⚠️ មិនទាន់បានបង្កើតតារាងពិន្ទុសម្រាប់ថ្នាក់ «{activeClass.className}» ក្នុងខែ «{scorePushInspection.targetMonth}» ទេ!
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    ដើម្បីបញ្ចូលពិន្ទុ Direct បាន តារាងបញ្ចូលពិន្ទុត្រូវមានឈ្មោះសិស្សសម្រាប់ខែនេះជាមុនសិន។ អ្នកអាចចុចប៊ូតុងខាងក្រោមដើម្បីបង្កើត និងទាញសិស្សចូលស្វ័យប្រវត្តិ (ដោយរក្សាអាកប្បកិរិយាពីខែមុនៗផងដែរ) ឬចូលទៅបង្កើតផ្ទាល់នៅទំព័របញ្ចូលពិន្ទុ។
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
+                    <button
+                      type="button"
+                      disabled={scorePushAutoCreating}
+                      onClick={() => void handleAutoCreateScoreTable()}
+                      style={{
+                        padding: '0.48rem 0.85rem',
+                        borderRadius: '9px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #059669 0%, #0d9488 100%)',
+                        color: '#ffffff',
+                        fontSize: '0.77rem',
+                        fontWeight: 800,
+                        cursor: scorePushAutoCreating ? 'wait' : 'pointer',
+                      }}
+                    >
+                      {scorePushAutoCreating
+                        ? '⏳ កំពុងបង្កើតតារាងពិន្ទុ...'
+                        : '✨ បង្កើតតារាងពិន្ទុ + ទាញសិស្សខែនេះស្វ័យប្រវត្តិ'}
+                    </button>
+                    <a
+                      href="/dashboard/scores"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.3rem',
+                        padding: '0.46rem 0.82rem',
+                        borderRadius: '9px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--card-bg)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      📊 ទៅទំព័របញ្ចូលពិន្ទុ
+                    </a>
+                  </div>
+                </div>
+              ) : scorePushInspection ? (
+                <>
+                  {scorePushInspection.columnInputMode === 'evaluation' && (
+                    <div
+                      style={{
+                        padding: '0.68rem 0.8rem',
+                        borderRadius: '9px',
+                        border: '1px solid rgba(239, 68, 68, 0.4)',
+                        background: 'rgba(239, 68, 68, 0.09)',
+                        color: '#dc2626',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      ⛔ ក្រឡោន «{scorePushInspection.targetColumnLabel}» ជាប្រភេទវាយតម្លៃ A/B/C/D មិនទទួលលេខទេ។ សូមកែប្រែកិច្ចការនេះដើម្បីជ្រើសក្រឡោនពិន្ទុលេខ (ដូចជា Homework / Reading)។
+                    </div>
+                  )}
+
+                  {!scorePushInspection.columnEnabled && scorePushInspection.columnInputMode !== 'evaluation' && (
+                    <label
+                      style={{
+                        padding: '0.58rem 0.78rem',
+                        borderRadius: '9px',
+                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                        background: 'rgba(245, 158, 11, 0.09)',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        color: '#b45309',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={scorePushAutoEnableCol}
+                        onChange={(e) => setScorePushAutoEnableCol(e.target.checked)}
+                      />
+                      <span>
+                        ក្រឡោន «{scorePushInspection.targetColumnLabel}» កំពុងត្រូវបានលាក់ក្នុងខែនេះ — បើកបង្ហាញក្រឡោននេះក្នុងតារាងពិន្ទុស្វ័យប្រវត្តិ
+                      </span>
+                    </label>
+                  )}
+
+                  {/* Missing late-enrolled students notice */}
+                  {classStudents.some((s) => s?.id && !scorePushInspection.scoreRowByStudentId[String(s.id)]) && (
+                    <div
+                      style={{
+                        padding: '0.5rem 0.74rem',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                        background: 'rgba(59, 130, 246, 0.08)',
+                        fontSize: '0.72rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>
+                        ℹ️ មានសិស្ស{' '}
+                        {classStudents.filter((s) => s?.id && !scorePushInspection.scoreRowByStudentId[String(s.id)]).length}{' '}
+                        នាក់ក្នុងថ្នាក់មិនទាន់មានឈ្មោះក្នុងតារាងពិន្ទុខែនេះ។
+                      </span>
+                      <button
+                        type="button"
+                        disabled={scorePushAutoCreating}
+                        onClick={() => void handleAutoCreateScoreTable()}
+                        style={{
+                          padding: '0.24rem 0.52rem',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: '#2563eb',
+                          color: '#ffffff',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {scorePushAutoCreating ? 'កំពុងទាញ...' : '+ ទាញសិស្សខ្វះចូលតារាង'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Student Score Table */}
+                  <div style={{ border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
+                      <thead>
+                        <tr style={{ background: 'var(--main-bg)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
+                          <th style={{ padding: '0.45rem 0.55rem', width: '36px' }}>#</th>
+                          <th style={{ padding: '0.45rem 0.55rem' }}>សិស្ស</th>
+                          <th style={{ padding: '0.45rem 0.55rem' }}>កិច្ចការនេះ</th>
+                          <th style={{ padding: '0.45rem 0.55rem', textAlign: 'center' }}>ពិន្ទុចាស់</th>
+                          <th style={{ padding: '0.45rem 0.55rem', textAlign: 'right' }}>→ ពិន្ទុថ្មីនឹងបញ្ចូល</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {classStudents.map((st, idx) => {
+                          const sid = String(st.id || '').trim();
+                          const scoreRow = scorePushInspection.scoreRowByStudentId[sid];
+                          const isDoneThis = Boolean(activeTracker.checkedMap?.[sid]);
+                          const thisPts = resolveStudentScoreForTracker(activeTracker, sid);
+                          const oldValRaw = scoreRow ? scoreRow[scorePushInspection.targetColumnKey] : undefined;
+                          const oldValText =
+                            oldValRaw !== undefined && oldValRaw !== null && String(oldValRaw) !== ''
+                              ? String(oldValRaw)
+                              : '—';
+                          return (
+                            <tr
+                              key={sid || idx}
+                              style={{
+                                borderBottom: '1px solid var(--border-color)',
+                                opacity: scoreRow ? 1 : 0.55,
+                              }}
+                            >
+                              <td style={{ padding: '0.4rem 0.55rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                                {idx + 1}
+                              </td>
+                              <td style={{ padding: '0.4rem 0.55rem' }}>
+                                <div style={{ fontWeight: 700 }}>{st.fullName || st.name}</div>
+                                {st.studentId && (
+                                  <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)' }}>{st.studentId}</div>
+                                )}
+                              </td>
+                              <td style={{ padding: '0.4rem 0.55rem' }}>
+                                <span
+                                  style={{
+                                    padding: '0.12rem 0.42rem',
+                                    borderRadius: '999px',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    background: isDoneThis ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.12)',
+                                    color: isDoneThis ? '#059669' : '#dc2626',
+                                  }}
+                                >
+                                  {isDoneThis ? `✓ ${thisPts}pt` : '✗ 0pt'}
+                                </span>
+                              </td>
+                              <td style={{ padding: '0.4rem 0.55rem', textAlign: 'center', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                                {scoreRow ? oldValText : 'គ្មានក្នុងតារាង'}
+                              </td>
+                              <td style={{ padding: '0.4rem 0.55rem', textAlign: 'right' }}>
+                                {scoreRow ? (
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.5"
+                                    value={scorePushEdits[sid] ?? '0'}
+                                    onChange={(e) =>
+                                      setScorePushEdits((prev) => ({
+                                        ...prev,
+                                        [sid]: e.target.value,
+                                      }))
+                                    }
+                                    style={{
+                                      width: '74px',
+                                      padding: '0.26rem 0.4rem',
+                                      borderRadius: '6px',
+                                      border: '1px solid rgba(16,185,129,0.45)',
+                                      background: 'var(--main-bg)',
+                                      color: 'var(--text-primary)',
+                                      fontSize: '0.78rem',
+                                      fontWeight: 800,
+                                      textAlign: 'right',
+                                    }}
+                                  />
+                                ) : (
+                                  <span style={{ fontSize: '0.69rem', color: 'var(--text-secondary)' }}>—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+            </div>
+
+            {/* Footer */}
+            <div
+              style={{
+                padding: '0.75rem 1.05rem',
+                borderTop: '1px solid var(--border-color)',
+                background: 'var(--main-bg)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.6rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <a
+                href="/dashboard/scores"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  color: 'var(--text-secondary)',
+                  textDecoration: 'underline',
+                }}
+              >
+                📊 បើកទំព័របញ្ចូលពិន្ទុ
+              </a>
+              <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  disabled={scorePushSaving || scorePushAutoCreating}
+                  onClick={() => setScorePushOpen(false)}
+                  style={{
+                    padding: '0.42rem 0.85rem',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--card-bg)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.77rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  បិទ
+                </button>
+                {scorePushInspection?.tableExists && scorePushInspection.columnInputMode !== 'evaluation' && (
+                  <button
+                    type="button"
+                    disabled={scorePushSaving || scorePushLoading}
+                    onClick={() => void handleConfirmPushScores()}
+                    style={{
+                      padding: '0.45rem 0.95rem',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: scorePushSaving
+                        ? '#94a3b8'
+                        : 'linear-gradient(135deg, #059669 0%, #0d9488 100%)',
+                      color: '#ffffff',
+                      fontSize: '0.78rem',
+                      fontWeight: 800,
+                      cursor: scorePushSaving ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {scorePushSaving
+                      ? '⏳ កំពុងបញ្ចូលពិន្ទុ...'
+                      : `💾 បញ្ជាក់បញ្ចូលពិន្ទុ (${classStudents.filter((s) => s?.id && scorePushInspection.scoreRowByStudentId[String(s.id)]).length} នាក់)`}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 

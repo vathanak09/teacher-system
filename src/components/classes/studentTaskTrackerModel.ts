@@ -16,6 +16,8 @@ export type TrackerThemeKey = 'indigo' | 'emerald' | 'blue' | 'rose' | 'amber' |
 export type TaskKind = 'homework' | 'task';
 export type ParentReportViewMode = 'all' | 'pending_only' | 'done_only';
 export type ParentReportDisplayLayout = 'grid' | 'grouped';
+export type ScoreGradingMode = 'full' | 'actual';
+export type ScoreSyncMode = 'sum' | 'replace';
 
 export interface HomeworkLinkedPost {
   postCode: string;
@@ -56,6 +58,14 @@ export interface ClassStudentTaskTracker {
   themeColor: TrackerThemeKey;
   checkedMap: Record<string, boolean>;
   studentNotesMap?: Record<string, string>;
+  scoreEnabled?: boolean;
+  scoreMax?: number;
+  scoreColumnKey?: string;
+  scoreTargetMonth?: string;
+  scoreGradingMode?: ScoreGradingMode;
+  studentScoresMap?: Record<string, number>;
+  scoreSyncedAt?: string;
+  scoreSyncedColumnLabel?: string;
   monthKey?: string;
   weekKey?: WeekKey;
   teacherId?: string;
@@ -253,6 +263,24 @@ export function normalizeTaskTracker(raw: any): ClassStudentTaskTracker | null {
     if (cleanNote) studentNotesMap[String(k)] = cleanNote;
   }
 
+  const scoresRaw = raw.studentScoresMap && typeof raw.studentScoresMap === 'object' ? raw.studentScoresMap : {};
+  const studentScoresMap: Record<string, number> = {};
+  for (const [k, v] of Object.entries(scoresRaw)) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) {
+      studentScoresMap[String(k)] = Math.round(n * 1000) / 1000;
+    }
+  }
+
+  const parsedScoreMax = Number(raw.scoreMax);
+  const scoreMax =
+    Number.isFinite(parsedScoreMax) && parsedScoreMax > 0
+      ? Math.round(parsedScoreMax * 1000) / 1000
+      : undefined;
+
+  const scoreTargetMonthRaw = typeof raw.scoreTargetMonth === 'string' ? raw.scoreTargetMonth.trim() : '';
+  const scoreTargetMonth = /^\d{4}-\d{2}$/.test(scoreTargetMonthRaw) ? scoreTargetMonthRaw : '';
+
   const weekRaw = String(raw.weekKey || '').trim() as WeekKey;
   return {
     id: String(raw.id),
@@ -275,6 +303,15 @@ export function normalizeTaskTracker(raw: any): ClassStudentTaskTracker | null {
           : 'indigo',
     checkedMap,
     studentNotesMap,
+    scoreEnabled: Boolean(raw.scoreEnabled),
+    ...(scoreMax !== undefined ? { scoreMax } : {}),
+    scoreColumnKey: typeof raw.scoreColumnKey === 'string' ? raw.scoreColumnKey.trim() : 'homework',
+    scoreTargetMonth,
+    scoreGradingMode: raw.scoreGradingMode === 'actual' ? 'actual' : 'full',
+    studentScoresMap,
+    scoreSyncedAt: typeof raw.scoreSyncedAt === 'string' ? raw.scoreSyncedAt.trim() : '',
+    scoreSyncedColumnLabel:
+      typeof raw.scoreSyncedColumnLabel === 'string' ? raw.scoreSyncedColumnLabel.trim() : '',
     monthKey: typeof raw.monthKey === 'string' ? raw.monthKey.trim() : '',
     weekKey: VALID_WEEKS.has(weekRaw) ? weekRaw : undefined,
     teacherId: typeof raw.teacherId === 'string' ? raw.teacherId.trim() : '',
