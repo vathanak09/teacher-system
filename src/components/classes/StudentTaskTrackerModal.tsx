@@ -24,10 +24,12 @@ import {
 } from '@/components/settings/SchoolInfoSettingsPanel';
 import {
   THEME_PALETTES,
+  buildClassHomeworkOverview,
   buildParentReportTextSummary,
   filterStudentEntriesByViewMode,
   getStudentsForClass,
   getTodayYMD,
+  getTrackerAuthorName,
   normalizeTaskTracker,
   resolveWeekKeyForDate,
   sortTrackersNewestFirst,
@@ -56,6 +58,8 @@ export type {
   TrackerThemeKey,
 } from './studentTaskTrackerModel';
 
+const ALL_CLASSES_KEY = '__ALL__';
+
 export interface StudentTaskTrackerModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -64,6 +68,8 @@ export interface StudentTaskTrackerModalProps {
   initialClassId?: string | null;
   initialTrackerId?: string | null;
   currentUserName?: string;
+  isAdmin?: boolean;
+  initialViewAllClasses?: boolean;
   defaultOpenCreateForm?: boolean;
   defaultTaskKind?: TaskKind;
   weekContext?: HomeworkWeekContext | null;
@@ -78,6 +84,8 @@ export default function StudentTaskTrackerModal({
   initialClassId,
   initialTrackerId,
   currentUserName,
+  isAdmin,
+  initialViewAllClasses = false,
   defaultOpenCreateForm = false,
   defaultTaskKind = 'task',
   weekContext = null,
@@ -143,6 +151,14 @@ export default function StudentTaskTrackerModal({
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [showTrackerListOnMobile, setShowTrackerListOnMobile] = useState(false);
 
+  // Admin "All Classes" combined overview filters & navigation
+  const [roleIsAdmin, setRoleIsAdmin] = useState(Boolean(isAdmin));
+  const [adminPeriodFilter, setAdminPeriodFilter] = useState<string>('all');
+  const [adminTeacherFilter, setAdminTeacherFilter] = useState<string>('all');
+  const [adminKindFilter, setAdminKindFilter] = useState<'all' | TaskKind>('all');
+  const [adminSearchQuery, setAdminSearchQuery] = useState('');
+  const [returnToAllClasses, setReturnToAllClasses] = useState(false);
+
   // Screenshot capture & Cloudflare R2 database sync state
   const [exportScale, setExportScale] = useState<2 | 3 | 4 | 5>(3);
   const [captureStatus, setCaptureStatus] = useState<
@@ -152,10 +168,19 @@ export default function StudentTaskTrackerModal({
   const [r2SyncState, setR2SyncState] = useState<R2HomeworkSyncState>({ status: 'idle' });
   const captureCardRef = useRef<HTMLDivElement | null>(null);
   const initOpenKeyRef = useRef<string>('');
+  const appliedInitialTrackerRef = useRef<string>('');
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    if (typeof isAdmin === 'boolean') {
+      setRoleIsAdmin(isAdmin);
+    } else if (typeof window !== 'undefined') {
+      setRoleIsAdmin(localStorage.getItem('userRole') === 'admin');
+    }
+  }, [isAdmin]);
+
+  const effectiveIsAdmin = isAdmin ?? roleIsAdmin;
+  const isAllClassesView = effectiveIsAdmin && selectedClassId === ALL_CLASSES_KEY;
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
@@ -193,18 +218,28 @@ export default function StudentTaskTrackerModal({
   useEffect(() => {
     if (!isOpen) {
       initOpenKeyRef.current = '';
+      appliedInitialTrackerRef.current = '';
+      setReturnToAllClasses(false);
       return;
     }
-    const resolvedClassId =
-      initialClassId && classes.some((c) => c.id === initialClassId)
+    const wantAll = Boolean(
+      effectiveIsAdmin && initialViewAllClasses && !initialClassId && !initialTrackerId
+    );
+    const resolvedClassId = wantAll
+      ? ALL_CLASSES_KEY
+      : initialClassId && classes.some((c) => c.id === initialClassId)
         ? initialClassId
-        : classes[0]?.id || '';
+        : classes[0]?.id || (effectiveIsAdmin ? ALL_CLASSES_KEY : '');
     const openKey = `${resolvedClassId}|${initialTrackerId || ''}|${
       defaultOpenCreateForm ? 'new' : 'view'
-    }|${defaultTaskKind}|${weekContext?.monthKey || ''}|${weekContext?.weekKey || ''}`;
+    }|${defaultTaskKind}|${weekContext?.monthKey || ''}|${weekContext?.weekKey || ''}|${
+      initialViewAllClasses ? 'all' : 'single'
+    }`;
 
     if (initOpenKeyRef.current === openKey) return;
     initOpenKeyRef.current = openKey;
+    appliedInitialTrackerRef.current = '';
+    setReturnToAllClasses(false);
 
     if (resolvedClassId) {
       setSelectedClassId(resolvedClassId);
@@ -215,9 +250,10 @@ export default function StudentTaskTrackerModal({
       return;
     }
     if (defaultOpenCreateForm) {
+      const formClsId = resolvedClassId === ALL_CLASSES_KEY ? classes[0]?.id || '' : resolvedClassId;
       setEditingTrackerId(null);
       setFormTaskKind(defaultTaskKind);
-      setFormTargetClassIds(resolvedClassId ? [resolvedClassId] : []);
+      setFormTargetClassIds(formClsId ? [formClsId] : []);
       setFormTitle('');
       setFormSubtitle(weekContext?.weekLabel ? `${weekContext.weekLabel}` : '');
       setFormContentText('');
@@ -225,7 +261,7 @@ export default function StudentTaskTrackerModal({
       setFormExternalUrl('');
       setFormAttachments([]);
       setFormDueDate(getTodayYMD());
-      const clsObj = classes.find((c) => c.id === resolvedClassId) || classes[0];
+      const clsObj = classes.find((c) => c.id === formClsId) || classes[0];
       const stCount = getStudentsForClass(clsObj, allStudents).length;
       setFormColumns(stCount > 20 ? 3 : stCount > 10 ? 2 : 1);
       setFormTheme(defaultTaskKind === 'homework' ? 'blue' : 'indigo');
@@ -233,11 +269,15 @@ export default function StudentTaskTrackerModal({
       setLinkSubtitleDraft('');
       setUploadErrorMsg('');
       setShowForm(true);
+    } else {
+      setShowForm(false);
     }
   }, [
     isOpen,
     initialClassId,
     initialTrackerId,
+    initialViewAllClasses,
+    effectiveIsAdmin,
     defaultOpenCreateForm,
     defaultTaskKind,
     weekContext,
@@ -294,30 +334,67 @@ export default function StudentTaskTrackerModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose, viewerState, showPostSuggestions]);
 
-  const activeClass = useMemo(
-    () => classes.find((c) => c.id === selectedClassId) || classes[0] || null,
-    [classes, selectedClassId]
-  );
+  const activeClass = useMemo(() => {
+    if (isAllClassesView) {
+      const targetTr = activeTrackerId
+        ? allTrackers.find((t) => t.id === activeTrackerId)
+        : null;
+      if (targetTr) {
+        return classes.find((c) => c.id === targetTr.classId) || classes[0] || null;
+      }
+      return classes[0] || null;
+    }
+    return classes.find((c) => c.id === selectedClassId) || classes[0] || null;
+  }, [isAllClassesView, activeTrackerId, allTrackers, classes, selectedClassId]);
+
+  const adminOverview = useMemo(() => {
+    if (!effectiveIsAdmin) return null;
+    return buildClassHomeworkOverview({
+      trackers: allTrackers,
+      classes,
+      allStudents,
+      periodFilter: adminPeriodFilter,
+      teacherFilter: adminTeacherFilter,
+      kindFilter: adminKindFilter,
+      searchQuery: adminSearchQuery,
+    });
+  }, [
+    effectiveIsAdmin,
+    allTrackers,
+    classes,
+    allStudents,
+    adminPeriodFilter,
+    adminTeacherFilter,
+    adminKindFilter,
+    adminSearchQuery,
+  ]);
 
   const classTrackers = useMemo(() => {
+    if (isAllClassesView) return [];
     return allTrackers.filter((t) => {
       if (!activeClass || t.classId !== activeClass.id) return false;
       if (trackerListFilter === 'homework' && t.taskKind !== 'homework') return false;
       if (trackerListFilter === 'task' && t.taskKind === 'homework') return false;
       return true;
     });
-  }, [allTrackers, activeClass, trackerListFilter]);
+  }, [allTrackers, activeClass, trackerListFilter, isAllClassesView]);
 
   useEffect(() => {
     if (!isOpen) return;
-    if (initialTrackerId && allTrackers.some((t) => t.id === initialTrackerId)) {
+    if (
+      initialTrackerId &&
+      appliedInitialTrackerRef.current !== initialTrackerId &&
+      allTrackers.some((t) => t.id === initialTrackerId)
+    ) {
       const target = allTrackers.find((t) => t.id === initialTrackerId);
+      appliedInitialTrackerRef.current = initialTrackerId;
       if (target && target.classId !== selectedClassId) {
         setSelectedClassId(target.classId);
       }
       setActiveTrackerId(initialTrackerId);
       return;
     }
+    if (isAllClassesView) return;
     if (classTrackers.length === 0) {
       setActiveTrackerId(null);
       return;
@@ -325,7 +402,7 @@ export default function StudentTaskTrackerModal({
     if (!activeTrackerId || !classTrackers.some((t) => t.id === activeTrackerId)) {
       setActiveTrackerId(classTrackers[0].id);
     }
-  }, [isOpen, classTrackers, activeTrackerId, initialTrackerId, allTrackers, selectedClassId]);
+  }, [isOpen, isAllClassesView, classTrackers, activeTrackerId, initialTrackerId, allTrackers, selectedClassId]);
 
   const activeTracker = useMemo(
     () => classTrackers.find((t) => t.id === activeTrackerId) || classTrackers[0] || null,
@@ -401,10 +478,15 @@ export default function StudentTaskTrackerModal({
     [catalogPosts, postQuery]
   );
 
-  const openCreateForm = (kind: TaskKind = defaultTaskKind) => {
+  const openCreateForm = (kind: TaskKind = defaultTaskKind, overrideClassId?: string) => {
     setEditingTrackerId(null);
     setFormTaskKind(kind);
-    setFormTargetClassIds(activeClass?.id ? [activeClass.id] : classes[0]?.id ? [classes[0].id] : []);
+    const defaultCid =
+      overrideClassId ||
+      (isAllClassesView ? classes[0]?.id : activeClass?.id) ||
+      classes[0]?.id ||
+      '';
+    setFormTargetClassIds(defaultCid ? [defaultCid] : []);
     setFormTitle('');
     setFormSubtitle(weekContext?.weekLabel ? `${weekContext.weekLabel}` : '');
     setFormContentText('');
@@ -412,7 +494,9 @@ export default function StudentTaskTrackerModal({
     setFormExternalUrl('');
     setFormAttachments([]);
     setFormDueDate(getTodayYMD());
-    setFormColumns(classStudents.length > 20 ? 3 : classStudents.length > 10 ? 2 : 1);
+    const clsObj = classes.find((c) => c.id === defaultCid) || activeClass;
+    const stLen = getStudentsForClass(clsObj, allStudents).length;
+    setFormColumns(stLen > 20 ? 3 : stLen > 10 ? 2 : 1);
     setFormTheme(kind === 'homework' ? 'blue' : 'indigo');
     setPostQuery('');
     setLinkSubtitleDraft('');
@@ -1219,12 +1303,47 @@ export default function StudentTaskTrackerModal({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', flexWrap: 'wrap' }}>
+            {effectiveIsAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  if (isAllClassesView) {
+                    setSelectedClassId(classes[0]?.id || '');
+                    setReturnToAllClasses(false);
+                  } else {
+                    setSelectedClassId(ALL_CLASSES_KEY);
+                    setReturnToAllClasses(false);
+                  }
+                }}
+                style={{
+                  padding: '0.38rem 0.68rem',
+                  borderRadius: '8px',
+                  border: isAllClassesView
+                    ? '1px solid #4f46e5'
+                    : '1px solid rgba(79, 70, 229, 0.35)',
+                  background: isAllClassesView
+                    ? 'linear-gradient(135deg, #4338ca, #6366f1)'
+                    : 'rgba(99, 102, 241, 0.1)',
+                  color: isAllClassesView ? '#ffffff' : '#4f46e5',
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+                title="មើលកិច្ចការផ្ទះរួមតាមថ្នាក់ទាំងអស់ (Admin)"
+              >
+                🌐 គ្រប់ថ្នាក់ ({classes.length})
+              </button>
+            )}
+
             <select
               aria-label="ជ្រើសរើសថ្នាក់រៀន"
-              value={activeClass?.id || ''}
+              value={isAllClassesView ? ALL_CLASSES_KEY : activeClass?.id || ''}
               onChange={(e) => {
                 setSelectedClassId(e.target.value);
                 setShowForm(false);
+                setReturnToAllClasses(false);
               }}
               style={{
                 padding: '0.38rem 0.65rem',
@@ -1234,9 +1353,14 @@ export default function StudentTaskTrackerModal({
                 color: 'var(--text-primary)',
                 fontSize: '0.82rem',
                 fontWeight: 700,
-                maxWidth: '230px',
+                maxWidth: '240px',
               }}
             >
+              {effectiveIsAdmin && (
+                <option value={ALL_CLASSES_KEY}>
+                  🌐 គ្រប់ថ្នាក់ទាំងអស់ ({classes.length} ថ្នាក់)
+                </option>
+              )}
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
                   ថ្នាក់ {c.className} {c.classCode ? `(${c.classCode})` : ''}
@@ -1244,7 +1368,7 @@ export default function StudentTaskTrackerModal({
               ))}
             </select>
 
-            {isMobileViewport && (
+            {isMobileViewport && !isAllClassesView && (
               <button
                 type="button"
                 onClick={() => setShowTrackerListOnMobile((v) => !v)}
@@ -1295,8 +1419,9 @@ export default function StudentTaskTrackerModal({
             overflow: 'hidden',
           }}
         >
-          {/* Left Panel: Trackers & Homeworks List */}
-          {(!isMobileViewport || showTrackerListOnMobile || (classTrackers.length === 0 && !showForm)) && (
+          {/* Left Panel: Trackers & Homeworks List (Hidden in Admin All-Classes Overview) */}
+          {!isAllClassesView &&
+            (!isMobileViewport || showTrackerListOnMobile || (classTrackers.length === 0 && !showForm)) && (
             <aside
               style={{
                 width: isMobileViewport ? '100%' : '290px',
@@ -1482,11 +1607,24 @@ export default function StudentTaskTrackerModal({
                                 {tr.title}
                               </div>
                             </div>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: '0.1rem' }}>
-                              {tr.dueDate ? formatDateToDMY(tr.dueDate) : 'គ្មានថ្ងៃកំណត់'}
-                              {tr.attachments && tr.attachments.length > 0 ? ` · 📎${tr.attachments.length}` : ''}
-                              {tr.linkedPosts && tr.linkedPosts.length > 0 ? ` · 🔗${tr.linkedPosts.length}` : ''}
-                              {tr.r2RecordKey ? ' · ☁️R2' : ''}
+                            <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: '0.1rem', display: 'flex', flexWrap: 'wrap', gap: '0.24rem', alignItems: 'center' }}>
+                              <span>{tr.dueDate ? formatDateToDMY(tr.dueDate) : 'គ្មានថ្ងៃកំណត់'}</span>
+                              {getTrackerAuthorName(tr, activeClass) && (
+                                <span
+                                  style={{
+                                    padding: '0.02rem 0.3rem',
+                                    borderRadius: '999px',
+                                    background: 'rgba(100, 116, 139, 0.14)',
+                                    color: 'var(--text-primary)',
+                                    fontWeight: 700,
+                                    fontSize: '0.62rem',
+                                  }}
+                                >
+                                  👨‍🏫 {getTrackerAuthorName(tr, activeClass)}
+                                </span>
+                              )}
+                              {tr.attachments && tr.attachments.length > 0 && <span>· 📎{tr.attachments.length}</span>}
+                              {tr.linkedPosts && tr.linkedPosts.length > 0 && <span>· 🔗{tr.linkedPosts.length}</span>}
                             </div>
                           </div>
                           <span
@@ -2285,6 +2423,421 @@ export default function StudentTaskTrackerModal({
                   </div>
                 </form>
               </div>
+            ) : isAllClassesView && adminOverview ? (
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: 'auto',
+                  padding: isMobileViewport ? '0.75rem' : '1rem 1.25rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.85rem',
+                }}
+              >
+                {/* Admin All-Classes Toolbar + Filters */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '12px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--bg-secondary)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => openCreateForm('homework')}
+                      style={{
+                        padding: '0.44rem 0.85rem',
+                        borderRadius: '9px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #2563eb, #4f46e5)',
+                        color: '#ffffff',
+                        fontSize: '0.79rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.28rem',
+                      }}
+                    >
+                      <AppIcon name="plus" size={14} />
+                      <span>+ កិច្ចការផ្ទះ</span>
+                    </button>
+
+                    <select
+                      aria-label="ច្រោះតាមគ្រូបង្រៀន"
+                      value={adminTeacherFilter}
+                      onChange={(e) => setAdminTeacherFilter(e.target.value)}
+                      style={{
+                        padding: '0.38rem 0.58rem',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--main-bg)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <option value="all">👨‍🏫 គ្រូទាំងអស់ ({adminOverview.teacherOptions.length})</option>
+                      {adminOverview.teacherOptions.map((tName) => (
+                        <option key={tName} value={tName}>
+                          {tName}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="ច្រោះតាមរយៈពេល"
+                      value={adminPeriodFilter}
+                      onChange={(e) => setAdminPeriodFilter(e.target.value)}
+                      style={{
+                        padding: '0.38rem 0.58rem',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--main-bg)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <option value="all">📅 គ្រប់ពេលវេលា</option>
+                      <option value="this_week">📅 សប្តាហ៍នេះ</option>
+                      <option value="this_month">📅 ខែនេះ</option>
+                      {adminOverview.monthOptions.map((ym) => (
+                        <option key={ym} value={ym}>
+                          ខែ {ym}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="ច្រោះតាមប្រភេទកិច្ចការ"
+                      value={adminKindFilter}
+                      onChange={(e) => setAdminKindFilter(e.target.value as 'all' | TaskKind)}
+                      style={{
+                        padding: '0.38rem 0.58rem',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--main-bg)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <option value="all">ទាំងអស់</option>
+                      <option value="homework">📚 Homework</option>
+                      <option value="task">✓ ផ្សេងៗ</option>
+                    </select>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={adminSearchQuery}
+                    onChange={(e) => setAdminSearchQuery(e.target.value)}
+                    placeholder="ស្វែងរកថ្នាក់, គ្រូ, ឬចំណងជើង Homework..."
+                    style={{
+                      padding: '0.38rem 0.65rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--main-bg)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.78rem',
+                      minWidth: isMobileViewport ? '100%' : '230px',
+                      flex: isMobileViewport ? '1 1 100%' : '0 1 250px',
+                    }}
+                  />
+                </div>
+
+                {/* Admin Summary KPI Strip */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+                    gap: '0.55rem',
+                  }}
+                >
+                  {[
+                    {
+                      label: 'ថ្នាក់សរុប (តាមតម្រង)',
+                      val: `${adminOverview.summary.totalClasses}`,
+                      color: '#4f46e5',
+                      bg: 'rgba(79, 70, 229, 0.1)',
+                    },
+                    {
+                      label: 'ថ្នាក់មានកិច្ចការ',
+                      val: `${adminOverview.summary.classesWithItems}`,
+                      color: '#059669',
+                      bg: 'rgba(16, 185, 129, 0.1)',
+                    },
+                    {
+                      label: 'ថ្នាក់មិនទាន់មាន',
+                      val: `${adminOverview.summary.classesWithoutItems}`,
+                      color: adminOverview.summary.classesWithoutItems > 0 ? '#d97706' : '#059669',
+                      bg:
+                        adminOverview.summary.classesWithoutItems > 0
+                          ? 'rgba(245, 158, 11, 0.12)'
+                          : 'rgba(16, 185, 129, 0.1)',
+                    },
+                    {
+                      label: 'អត្រាសិស្សធ្វើរួចមធ្យម',
+                      val: `${adminOverview.summary.avgCompletionPct}% (${adminOverview.summary.totalItems})`,
+                      color: '#0284c7',
+                      bg: 'rgba(14, 165, 233, 0.1)',
+                    },
+                  ].map((kpi) => (
+                    <div
+                      key={kpi.label}
+                      style={{
+                        padding: '0.62rem 0.78rem',
+                        borderRadius: '11px',
+                        border: '1px solid var(--border-color)',
+                        background: kpi.bg,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.12rem',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.71rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                        {kpi.label}
+                      </span>
+                      <span style={{ fontSize: '1.05rem', fontWeight: 900, color: kpi.color }}>
+                        {kpi.val}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Missing Homework Classes Quick Chips */}
+                {adminOverview.summary.missingClasses.length > 0 && (
+                  <div
+                    style={{
+                      padding: '0.58rem 0.78rem',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      background: 'rgba(245, 158, 11, 0.08)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: '0.38rem',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#b45309' }}>
+                      ⏳ ថ្នាក់មិនទាន់មានកិច្ចការ ({adminOverview.summary.missingClasses.length}):
+                    </span>
+                    {adminOverview.summary.missingClasses.map((mc) => (
+                      <button
+                        key={mc.classId}
+                        type="button"
+                        onClick={() => openCreateForm('homework', mc.classId)}
+                        style={{
+                          padding: '0.18rem 0.5rem',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(217, 119, 6, 0.35)',
+                          background: 'var(--main-bg)',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.71rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                        title={`ចុចដើម្បីដាក់ Homework ឱ្យថ្នាក់ ${mc.className}`}
+                      >
+                        + {mc.className}
+                        {mc.teacherLabel ? ` (${mc.teacherLabel})` : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Per-Class Homework Cards Grid */}
+                {isLoading ? (
+                  <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                    កំពុងទាញទិន្នន័យពី Cloudflare R2...
+                  </div>
+                ) : adminOverview.classGroups.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '2rem',
+                      textAlign: 'center',
+                      color: 'var(--text-secondary)',
+                      borderRadius: '12px',
+                      border: '1px dashed var(--border-color)',
+                    }}
+                  >
+                    គ្មានថ្នាក់រៀនត្រូវនឹងតម្រងស្វែងរកទេ។
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    {adminOverview.classGroups.map((grp) => (
+                      <div
+                        key={grp.classId}
+                        style={{
+                          borderRadius: '12px',
+                          border: '1px solid var(--border-color)',
+                          background: 'var(--main-bg)',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                        }}
+                      >
+                        <div
+                          style={{
+                            padding: '0.62rem 0.78rem',
+                            borderBottom: '1px solid var(--border-color)',
+                            background: 'var(--bg-secondary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.45rem',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: '0.86rem',
+                                fontWeight: 800,
+                                color: 'var(--text-primary)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span>{grp.className}</span>
+                              {grp.classCode && (
+                                <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                                  ({grp.classCode})
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: '0.08rem' }}>
+                              {grp.teacherLabel ? `👨‍🏫 ${grp.teacherLabel} • ` : ''}
+                              👥 {grp.activeStudentsCount} សិស្ស • 📚 {grp.items.length} កិច្ចការ
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              onClick={() => openCreateForm('homework', grp.classId)}
+                              style={{
+                                padding: '0.24rem 0.5rem',
+                                borderRadius: '7px',
+                                border: '1px solid rgba(37, 99, 235, 0.35)',
+                                background: 'rgba(37, 99, 235, 0.1)',
+                                color: '#2563eb',
+                                fontSize: '0.7rem',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                              }}
+                              title="ដាក់ Homework ថ្មីឱ្យថ្នាក់នេះ"
+                            >
+                              + Homework
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedClassId(grp.classId);
+                                setReturnToAllClasses(true);
+                                setShowForm(false);
+                              }}
+                              style={{
+                                padding: '0.24rem 0.5rem',
+                                borderRadius: '7px',
+                                border: '1px solid var(--border-color)',
+                                background: 'var(--main-bg)',
+                                color: 'var(--text-primary)',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ចូលថ្នាក់ ›
+                            </button>
+                          </div>
+                        </div>
+
+                        <div style={{ padding: '0.6rem 0.72rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          {grp.items.length === 0 ? (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textAlign: 'center', padding: '0.65rem 0.3rem' }}>
+                              មិនទាន់មានកិច្ចការត្រូវនឹងតម្រងនេះទេ
+                            </div>
+                          ) : (
+                            grp.items.map(({ tracker: tr, doneCount, totalCount, pct, authorName }) => {
+                              const trPal = THEME_PALETTES[tr.themeColor] || THEME_PALETTES.indigo;
+                              return (
+                                <div
+                                  key={tr.id}
+                                  onClick={() => {
+                                    setSelectedClassId(grp.classId);
+                                    setActiveTrackerId(tr.id);
+                                    setReturnToAllClasses(true);
+                                    setShowForm(false);
+                                  }}
+                                  style={{
+                                    padding: '0.5rem 0.62rem',
+                                    borderRadius: '9px',
+                                    border: `1px solid ${trPal.border}`,
+                                    background: trPal.softBg,
+                                    color: '#0f172a',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '0.26rem',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.35rem' }}>
+                                    <div style={{ minWidth: 0, flex: 1 }}>
+                                      <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
+                                        {tr.taskKind === 'homework' ? '📚 ' : '✅ '}
+                                        {tr.title}
+                                      </div>
+                                      <div style={{ fontSize: '0.68rem', color: '#475569', display: 'flex', flexWrap: 'wrap', gap: '0.28rem', marginTop: '0.08rem' }}>
+                                        {authorName && <span style={{ fontWeight: 700 }}>👨‍🏫 {authorName}</span>}
+                                        {tr.dueDate && <span>• {formatDateToDMY(tr.dueDate)}</span>}
+                                        {tr.attachments && tr.attachments.length > 0 && <span>• 📎{tr.attachments.length}</span>}
+                                        {tr.linkedPosts && tr.linkedPosts.length > 0 && <span>• 🔗{tr.linkedPosts.length}</span>}
+                                      </div>
+                                    </div>
+                                    <span
+                                      style={{
+                                        padding: '0.1rem 0.42rem',
+                                        borderRadius: '999px',
+                                        background: pct === 100 && totalCount > 0 ? '#059669' : trPal.accent,
+                                        color: '#ffffff',
+                                        fontSize: '0.68rem',
+                                        fontWeight: 800,
+                                        whiteSpace: 'nowrap',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {doneCount}/{totalCount} ({pct}%)
+                                    </span>
+                                  </div>
+                                  <div style={{ width: '100%', height: '4px', borderRadius: '999px', background: 'rgba(15, 23, 42, 0.12)', overflow: 'hidden' }}>
+                                    <div style={{ width: `${pct}%`, height: '100%', background: pct === 100 && totalCount > 0 ? '#059669' : trPal.accent, borderRadius: '999px' }} />
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : !activeTracker ? (
               <div
                 style={{
@@ -2351,6 +2904,29 @@ export default function StudentTaskTrackerModal({
                   }}
                 >
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem' }}>
+                    {returnToAllClasses && effectiveIsAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedClassId(ALL_CLASSES_KEY);
+                          setReturnToAllClasses(false);
+                        }}
+                        style={{
+                          padding: '0.3rem 0.56rem',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(79, 70, 229, 0.35)',
+                          background: 'rgba(79, 70, 229, 0.1)',
+                          color: '#4f46e5',
+                          fontSize: '0.73rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        ← ត្រឡប់ទៅគ្រប់ថ្នាក់
+                      </button>
+                    )}
+
                     {/* Parent View Mode Switcher (២ អាចឆ្លាស់បាន) */}
                     <div
                       style={{

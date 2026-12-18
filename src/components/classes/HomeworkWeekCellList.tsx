@@ -9,6 +9,7 @@ import { buildTopicPostViewHref, type TopicPrintAttachment } from '@/components/
 import { TopicAttachmentViewerModal } from '@/components/teacher-tracking/TopicAttachmentViewerModal';
 import {
   getStudentsForClass,
+  getTrackerAuthorName,
   toTopicAttachmentViewerItem,
   type ClassStudentTaskTracker,
 } from './studentTaskTrackerModel';
@@ -73,6 +74,8 @@ export function HomeworkWeekCellList({
         const allDone = total > 0 && pending === 0;
         const linkedPosts = hw.linkedPosts || [];
         const attachments = hw.attachments || [];
+        const authorName = getTrackerAuthorName(hw, clsObj);
+        const isHomework = (hw.taskKind || 'homework') === 'homework';
 
         return (
           <div
@@ -106,7 +109,7 @@ export function HomeworkWeekCellList({
                   }}
                   title="ចុចដើម្បី Check សិស្ស និង Screenshot ផ្ញើមាតាបិតា"
                 >
-                  📚 {hw.title}
+                  {isHomework ? '📚' : '✅'} {hw.title}
                 </div>
                 {hw.contentText?.trim() && (
                   <div
@@ -229,6 +232,20 @@ export function HomeworkWeekCellList({
                 {clsObj && (
                   <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
                     {clsObj.className || clsObj.classCode}
+                  </span>
+                )}
+                {authorName && (
+                  <span
+                    style={{
+                      padding: '0.04rem 0.34rem',
+                      borderRadius: '999px',
+                      background: 'rgba(100, 116, 139, 0.12)',
+                      color: 'var(--text-primary)',
+                      fontWeight: 700,
+                      fontSize: '0.64rem',
+                    }}
+                  >
+                    👨‍🏫 {authorName}
                   </span>
                 )}
                 {hw.dueDate && <span>• {formatDateToDMY(hw.dueDate)}</span>}

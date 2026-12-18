@@ -6,7 +6,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { teacherService, classService, studentService, settingsService, teachingRecordService, taskService, postService, monthlyPaymentService } from '@/services/db';
+import { teacherService, classService, studentService, settingsService, teachingRecordService, taskService, postService, monthlyPaymentService, homeworkR2Service } from '@/services/db';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import MultiSortDropdown, { type SortRule } from '@/components/MultiSortDropdown';
 import ColumnHeaderControl, { ActiveColumnFiltersBar } from '@/components/table/ColumnHeaderControl';
@@ -29,6 +29,13 @@ import { AppIcon } from '@/components/AppIcons';
 import ClassPhotoPrintModal from '@/components/classes/ClassPhotoPrintModal';
 import StudentInfoVerifyPrintModal from '@/components/classes/StudentInfoVerifyPrintModal';
 import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
+import { HomeworkWeekCellList } from '@/components/classes/HomeworkWeekCellList';
+import {
+  normalizeTaskTracker,
+  sortTrackersNewestFirst,
+  type ClassStudentTaskTracker,
+  type TaskKind,
+} from '@/components/classes/studentTaskTrackerModel';
 import ClassTodoListPanel from '@/components/classes/ClassTodoListPanel';
 import { useBackClose } from '@/utils/useBackClose';
 import {
@@ -93,6 +100,13 @@ export default function ClassesPage() {
   const [isInfoVerifyPrintOpen, setIsInfoVerifyPrintOpen] = useState(false);
   const [infoVerifyInitialStudentId, setInfoVerifyInitialStudentId] = useState<string | null>(null);
   const [isStudentTaskTrackerOpen, setIsStudentTaskTrackerOpen] = useState(false);
+  const [allTrackers, setAllTrackers] = useState<ClassStudentTaskTracker[]>([]);
+  const [trackerModalOptions, setTrackerModalOptions] = useState<{
+    initialTrackerId?: string | null;
+    defaultOpenCreateForm?: boolean;
+    defaultTaskKind?: TaskKind;
+    initialViewAllClasses?: boolean;
+  }>({});
   const [classEditId, setClassEditId] = useState<string | null>(null);
 
   // Student interaction states
@@ -422,6 +436,15 @@ export default function ClassesPage() {
     const unsubscribeRecords = teachingRecordService.subscribeAll(setTeachingRecords);
     const unsubscribeTasks = taskService.subscribeAll(setClassTasks);
     const unsubscribePosts = postService.subscribeAll(setPosts);
+    const unsubscribeTrackers = homeworkR2Service.subscribeAll((items) => {
+      setAllTrackers(
+        sortTrackersNewestFirst(
+          (items || [])
+            .map(normalizeTaskTracker)
+            .filter((it): it is ClassStudentTaskTracker => Boolean(it))
+        )
+      );
+    });
 
     return () => {
       unsubscribeClasses();
@@ -430,6 +453,7 @@ export default function ClassesPage() {
       unsubscribeTasks();
       unsubscribePosts();
       unsubscribeTeachers();
+      unsubscribeTrackers();
     };
   }, [router]);
 
@@ -709,6 +733,31 @@ export default function ClassesPage() {
     });
   }, [classes]);
 
+  const openTaskTrackerModal = (opts?: {
+    initialTrackerId?: string | null;
+    defaultOpenCreateForm?: boolean;
+    defaultTaskKind?: TaskKind;
+    initialViewAllClasses?: boolean;
+  }) => {
+    setTrackerModalOptions(opts || {});
+    setIsStudentTaskTrackerOpen(true);
+  };
+
+  const trackersByClassMap = useMemo(() => {
+    const map = new Map<string, ClassStudentTaskTracker[]>();
+    allTrackers.forEach((t) => {
+      const list = map.get(t.classId) || [];
+      list.push(t);
+      map.set(t.classId, list);
+    });
+    return map;
+  }, [allTrackers]);
+
+  const viewingClassTrackers = useMemo(
+    () => (viewingClass?.id ? trackersByClassMap.get(viewingClass.id) || [] : []),
+    [viewingClass, trackersByClassMap]
+  );
+
   if (!role) return null;
 
   return (
@@ -876,7 +925,11 @@ export default function ClassesPage() {
 
               <button
                 type="button"
-                onClick={() => setIsStudentTaskTrackerOpen(true)}
+                onClick={() =>
+                  openTaskTrackerModal({
+                    initialViewAllClasses: role === 'admin',
+                  })
+                }
                 disabled={classes.length === 0}
                 style={{
                   padding: '0.48rem 0.9rem',
@@ -1193,6 +1246,30 @@ export default function ClassesPage() {
                     );
                   })()}
 
+                  {/* Class Homework Count Pill */}
+                  {(() => {
+                    const clsHwList = trackersByClassMap.get(c.id) || [];
+                    if (clsHwList.length === 0) return null;
+                    const hwOnly = clsHwList.filter((t) => t.taskKind === 'homework').length;
+                    return (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', position: 'relative', zIndex: 1 }}>
+                        <span
+                          style={{
+                            padding: '0.06rem 0.42rem',
+                            borderRadius: '999px',
+                            fontSize: '0.65rem',
+                            fontWeight: 700,
+                            background: 'rgba(37, 99, 235, 0.12)',
+                            color: '#2563eb',
+                            border: '1px solid rgba(37, 99, 235, 0.25)',
+                          }}
+                        >
+                          📚 {hwOnly > 0 ? `${hwOnly} Homework` : `${clsHwList.length} ការងារ`}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
                   {/* Book Progress (Compact) */}
                   {(() => {
                     if (!c.books || c.books.length === 0) return null;
@@ -1313,7 +1390,7 @@ export default function ClassesPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsStudentTaskTrackerOpen(true)}
+                    onClick={() => openTaskTrackerModal({})}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -1406,7 +1483,7 @@ export default function ClassesPage() {
                   onClick={() => setActiveTab('tasks')}
                   style={{ padding: '0.85rem 1.25rem', background: 'transparent', border: 'none', borderBottom: activeTab === 'tasks' ? '2px solid var(--primary-color)' : '2px solid transparent', color: activeTab === 'tasks' ? 'var(--primary-color)' : 'var(--text-secondary)', fontWeight: activeTab === 'tasks' ? '600' : '500', cursor: 'pointer', outline: 'none' }}
                 >
-                  កិច្ចការ
+                  កិច្ចការ{viewingClassTrackers.length > 0 ? ` (${viewingClassTrackers.length})` : ''}
                 </button>
               </div>
 
@@ -2395,7 +2472,113 @@ export default function ClassesPage() {
                                 })()}
 
                                 {activeTab === 'tasks' && (
-                  <div style={{ marginTop: '0.5rem' }}>
+                  <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    {/* Class Homeworks & Student Checklists (Cloudflare R2) */}
+                    <div
+                      style={{
+                        padding: '0.95rem 1rem',
+                        borderRadius: '14px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.7rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div>
+                          <div style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            <span>📚 កិច្ចការផ្ទះ &amp; តាមដានការងារសិស្ស ({viewingClassTrackers.length})</span>
+                            <span
+                              style={{
+                                fontSize: '0.66rem',
+                                fontWeight: 700,
+                                padding: '0.1rem 0.42rem',
+                                borderRadius: '999px',
+                                background: 'rgba(16, 185, 129, 0.14)',
+                                color: '#059669',
+                              }}
+                            >
+                              ☁️ Cloudflare R2
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '0.12rem' }}>
+                            មើលកិច្ចការផ្ទះរួមរបស់គ្រូទាំងអស់ក្នុងថ្នាក់ {viewingClass.className} • Check សិស្ស និងថត Screenshot
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openTaskTrackerModal({
+                                defaultOpenCreateForm: true,
+                                defaultTaskKind: 'homework',
+                              })
+                            }
+                            style={{
+                              padding: '0.42rem 0.78rem',
+                              borderRadius: '9px',
+                              border: 'none',
+                              background: 'linear-gradient(135deg, #2563eb, #4f46e5)',
+                              color: '#ffffff',
+                              fontSize: '0.78rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            + Add Homework
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openTaskTrackerModal({})}
+                            style={{
+                              padding: '0.42rem 0.75rem',
+                              borderRadius: '9px',
+                              border: '1px solid var(--border-color)',
+                              background: 'var(--main-bg)',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            📋 ផ្ទាំង Check &amp; Screenshot
+                          </button>
+                        </div>
+                      </div>
+
+                      {viewingClassTrackers.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '1rem',
+                            borderRadius: '10px',
+                            border: '1px dashed var(--border-color)',
+                            background: 'var(--main-bg)',
+                            textAlign: 'center',
+                            fontSize: '0.8rem',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          មិនទាន់មានកិច្ចការផ្ទះសម្រាប់ថ្នាក់នេះនៅឡើយទេ — ចុច <strong>«+ Add Homework»</strong> ដើម្បីដាក់កិច្ចការថ្មី។
+                        </div>
+                      ) : (
+                        <HomeworkWeekCellList
+                          items={viewingClassTrackers}
+                          allTrackers={allTrackers}
+                          classes={classes}
+                          allStudents={allStudents}
+                          onOpenTracker={(tr) =>
+                            openTaskTrackerModal({
+                              initialTrackerId: tr.id,
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+
                     <ClassTodoListPanel
                       classId={viewingClass.id}
                       classNameLabel={viewingClass.className || viewingClass.classCode}
@@ -2957,10 +3140,18 @@ export default function ClassesPage() {
 
       <StudentTaskTrackerModal
         isOpen={isStudentTaskTrackerOpen}
-        onClose={() => setIsStudentTaskTrackerOpen(false)}
+        onClose={() => {
+          setIsStudentTaskTrackerOpen(false);
+          setTrackerModalOptions({});
+        }}
+        isAdmin={role === 'admin'}
         classes={classes}
         allStudents={allStudents}
-        initialClassId={viewingClass?.id || null}
+        initialClassId={trackerModalOptions.initialViewAllClasses ? null : viewingClass?.id || null}
+        initialTrackerId={trackerModalOptions.initialTrackerId || null}
+        initialViewAllClasses={Boolean(trackerModalOptions.initialViewAllClasses)}
+        defaultOpenCreateForm={Boolean(trackerModalOptions.defaultOpenCreateForm)}
+        defaultTaskKind={trackerModalOptions.defaultTaskKind || 'task'}
         currentUserName={userName}
       />
 

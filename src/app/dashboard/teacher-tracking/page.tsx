@@ -4719,6 +4719,7 @@ export default function TeacherTrackingPage() {
         <StudentTaskTrackerModal
           isOpen={Boolean(homeworkModalTarget)}
           onClose={() => setHomeworkModalTarget(null)}
+          isAdmin={true}
           classes={(() => {
             const matchedTeacher = allTeachers.find((t) => t.id === homeworkModalTarget.teacherId);
             const tClasses = getClassesForTeacher(

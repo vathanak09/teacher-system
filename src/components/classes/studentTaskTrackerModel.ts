@@ -648,3 +648,253 @@ export async function cleanupTrackerR2Files(
 
   await Promise.allSettled(keysToDelete.map((k) => deleteR2File(k)));
 }
+
+export function getTrackerAuthorName(
+  tracker: Pick<ClassStudentTaskTracker, 'teacherName' | 'createdBy'>,
+  cls?: { teacherName?: string } | null
+): string {
+  return (
+    String(tracker.teacherName || '').trim() ||
+    String(tracker.createdBy || '').trim() ||
+    String(cls?.teacherName || '').trim()
+  );
+}
+
+export function getTrackerEffectiveMonthKey(tracker: ClassStudentTaskTracker): string {
+  if (tracker.monthKey && /^\d{4}-\d{2}$/.test(tracker.monthKey)) {
+    return tracker.monthKey;
+  }
+  const dateSource = tracker.dueDate || tracker.createdAt || '';
+  if (/^\d{4}-\d{2}/.test(dateSource)) {
+    return dateSource.slice(0, 7);
+  }
+  return getTodayYMD().slice(0, 7);
+}
+
+export function getTrackerEffectiveWeekKey(tracker: ClassStudentTaskTracker): WeekKey {
+  if (tracker.weekKey) return tracker.weekKey;
+  return resolveWeekKeyForDate(tracker.dueDate || tracker.createdAt.slice(0, 10));
+}
+
+export interface ClassHomeworkOverviewItem {
+  tracker: ClassStudentTaskTracker;
+  doneCount: number;
+  totalCount: number;
+  pct: number;
+  authorName: string;
+}
+
+export interface ClassHomeworkOverviewGroup {
+  cls: any;
+  classId: string;
+  className: string;
+  classCode: string;
+  teacherLabel: string;
+  activeStudentsCount: number;
+  items: ClassHomeworkOverviewItem[];
+  homeworkCount: number;
+  avgCompletionPct: number;
+}
+
+export interface ClassHomeworkOverviewSummary {
+  totalClasses: number;
+  classesWithItems: number;
+  classesWithoutItems: number;
+  totalItems: number;
+  totalHomeworkCount: number;
+  avgCompletionPct: number;
+  missingClasses: Array<{ cls: any; classId: string; className: string; teacherLabel: string }>;
+}
+
+export function buildClassHomeworkOverview(params: {
+  trackers: ClassStudentTaskTracker[];
+  classes: any[];
+  allStudents: any[];
+  periodFilter?: 'all' | 'this_week' | 'this_month' | string; // 'YYYY-MM'
+  teacherFilter?: string;
+  kindFilter?: 'all' | TaskKind;
+  searchQuery?: string;
+}): {
+  summary: ClassHomeworkOverviewSummary;
+  classGroups: ClassHomeworkOverviewGroup[];
+  teacherOptions: string[];
+  monthOptions: string[];
+} {
+  const {
+    trackers,
+    classes,
+    allStudents,
+    periodFilter = 'all',
+    teacherFilter = 'all',
+    kindFilter = 'all',
+    searchQuery = '',
+  } = params;
+
+  const todayYmd = getTodayYMD();
+  const currentMonth = todayYmd.slice(0, 7);
+  const currentWeek = resolveWeekKeyForDate(todayYmd);
+  const q = searchQuery.trim().toLowerCase();
+  const teacherQuery = teacherFilter && teacherFilter !== 'all' ? teacherFilter.trim().toLowerCase() : '';
+
+  const teacherSet = new Set<string>();
+  const monthSet = new Set<string>([currentMonth]);
+
+  classes.forEach((c) => {
+    const tn = String(c?.teacherName || '').trim();
+    if (tn) teacherSet.add(tn);
+  });
+  trackers.forEach((t) => {
+    const auth = getTrackerAuthorName(t);
+    if (auth) teacherSet.add(auth);
+    const m = getTrackerEffectiveMonthKey(t);
+    if (m) monthSet.add(m);
+  });
+
+  const filteredTrackers = trackers.filter((t) => {
+    if (kindFilter !== 'all' && t.taskKind !== kindFilter) return false;
+
+    const effMonth = getTrackerEffectiveMonthKey(t);
+    if (periodFilter === 'this_month') {
+      if (effMonth !== currentMonth) return false;
+    } else if (periodFilter === 'this_week') {
+      if (effMonth !== currentMonth || getTrackerEffectiveWeekKey(t) !== currentWeek) {
+        return false;
+      }
+    } else if (periodFilter && periodFilter !== 'all' && /^\d{4}-\d{2}$/.test(periodFilter)) {
+      if (effMonth !== periodFilter) return false;
+    }
+
+    if (teacherQuery) {
+      const cls = classes.find((c) => c?.id === t.classId);
+      const auth = getTrackerAuthorName(t, cls).toLowerCase();
+      const clsTeacher = String(cls?.teacherName || '').trim().toLowerCase();
+      if (auth !== teacherQuery && clsTeacher !== teacherQuery) return false;
+    }
+
+    return true;
+  });
+
+  const trackersByClassId = new Map<string, ClassStudentTaskTracker[]>();
+  filteredTrackers.forEach((t) => {
+    const list = trackersByClassId.get(t.classId) || [];
+    list.push(t);
+    trackersByClassId.set(t.classId, list);
+  });
+
+  const classGroups: ClassHomeworkOverviewGroup[] = [];
+  const missingClasses: Array<{ cls: any; classId: string; className: string; teacherLabel: string }> = [];
+
+  let sumPct = 0;
+  let pctItemsCount = 0;
+  let totalItems = 0;
+  let totalHomeworkCount = 0;
+  let classesWithItems = 0;
+  let matchedClassesCount = 0;
+
+  classes.forEach((cls) => {
+    if (!cls?.id) return;
+    const classId = String(cls.id);
+    const className = String(cls.className || cls.classCode || 'ថ្នាក់រៀន');
+    const classCode = String(cls.classCode || '');
+    const teacherLabel = String(cls.teacherName || '').trim();
+
+    if (teacherQuery) {
+      const rawItems = trackersByClassId.get(classId) || [];
+      const classTeacherMatch = teacherLabel.toLowerCase() === teacherQuery;
+      if (!classTeacherMatch && rawItems.length === 0) return;
+    }
+
+    const students = getStudentsForClass(cls, allStudents);
+    const activeStudentsCount = students.length;
+    const rawList = trackersByClassId.get(classId) || [];
+
+    const searchedItems = rawList.filter((tr) => {
+      if (!q) return true;
+      const author = getTrackerAuthorName(tr, cls).toLowerCase();
+      return (
+        className.toLowerCase().includes(q) ||
+        classCode.toLowerCase().includes(q) ||
+        teacherLabel.toLowerCase().includes(q) ||
+        author.includes(q) ||
+        (tr.title || '').toLowerCase().includes(q) ||
+        (tr.subtitle || '').toLowerCase().includes(q) ||
+        (tr.contentText || '').toLowerCase().includes(q)
+      );
+    });
+
+    const classMatchesQuery =
+      !q ||
+      className.toLowerCase().includes(q) ||
+      classCode.toLowerCase().includes(q) ||
+      teacherLabel.toLowerCase().includes(q) ||
+      searchedItems.length > 0;
+
+    if (!classMatchesQuery) return;
+    matchedClassesCount += 1;
+
+    const itemMetrics: ClassHomeworkOverviewItem[] = sortTrackersNewestFirst(searchedItems).map(
+      (tr) => {
+        const doneCount = students.filter((s) => Boolean(tr.checkedMap?.[s.id])).length;
+        const totalCount = activeStudentsCount;
+        const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+        if (totalCount > 0) {
+          sumPct += pct;
+          pctItemsCount += 1;
+        }
+        totalItems += 1;
+        if (tr.taskKind === 'homework') totalHomeworkCount += 1;
+        return {
+          tracker: tr,
+          doneCount,
+          totalCount,
+          pct,
+          authorName: getTrackerAuthorName(tr, cls),
+        };
+      }
+    );
+
+    if (itemMetrics.length > 0) {
+      classesWithItems += 1;
+    } else {
+      missingClasses.push({ cls, classId, className, teacherLabel });
+    }
+
+    const avgCompletionPct =
+      itemMetrics.length > 0
+        ? Math.round(itemMetrics.reduce((acc, it) => acc + it.pct, 0) / itemMetrics.length)
+        : 0;
+
+    classGroups.push({
+      cls,
+      classId,
+      className,
+      classCode,
+      teacherLabel,
+      activeStudentsCount,
+      items: itemMetrics,
+      homeworkCount: itemMetrics.filter((i) => i.tracker.taskKind === 'homework').length,
+      avgCompletionPct,
+    });
+  });
+
+  // Sort classes with active homeworks first, then alphabetically by className
+  classGroups.sort((a, b) => {
+    if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+    return a.className.localeCompare(b.className);
+  });
+
+  return {
+    summary: {
+      totalClasses: matchedClassesCount,
+      classesWithItems,
+      classesWithoutItems: missingClasses.length,
+      totalItems,
+      totalHomeworkCount,
+      avgCompletionPct: pctItemsCount > 0 ? Math.round(sumPct / pctItemsCount) : 0,
+      missingClasses,
+    },
+    classGroups,
+    teacherOptions: Array.from(teacherSet).sort((a, b) => a.localeCompare(b)),
+    monthOptions: Array.from(monthSet).sort((a, b) => b.localeCompare(a)),
+  };
+}

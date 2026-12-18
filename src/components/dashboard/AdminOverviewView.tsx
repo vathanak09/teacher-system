@@ -32,7 +32,14 @@ import {
 import { TeacherAvatar } from '@/components/teacher-tracking/TrackingControls';
 import TopicPrintQueuePanel from '@/components/teacher-tracking/TopicPrintQueuePanel';
 import { filterTopicPrintRequests, TopicPrintRequest } from '@/components/teacher-tracking/topicPrintModel';
-import { topicPrintRequestService } from '@/services/db';
+import { homeworkR2Service, topicPrintRequestService } from '@/services/db';
+import StudentTaskTrackerModal from '@/components/classes/StudentTaskTrackerModal';
+import {
+  buildClassHomeworkOverview,
+  normalizeTaskTracker,
+  sortTrackersNewestFirst,
+  type ClassStudentTaskTracker,
+} from '@/components/classes/studentTaskTrackerModel';
 import DashboardSection from './DashboardSection';
 import {
   EnrichedClassSummary,
@@ -243,6 +250,15 @@ export default function AdminOverviewView({
   const [teacherViewMode, setTeacherViewMode] = useState<'table' | 'cards'>('table');
   const [chartGroupMode, setChartGroupMode] = useState<'shift' | 'level'>('shift');
   const [topicPrintRequests, setTopicPrintRequests] = useState<TopicPrintRequest[]>([]);
+  const [allTrackers, setAllTrackers] = useState<ClassStudentTaskTracker[]>([]);
+  const [homeworkPeriodFilter, setHomeworkPeriodFilter] = useState<'this_week' | 'this_month' | 'all'>('this_month');
+  const [homeworkModalState, setHomeworkModalState] = useState<{
+    open: boolean;
+    classId?: string | null;
+    trackerId?: string | null;
+    viewAll?: boolean;
+    createNew?: boolean;
+  }>({ open: false });
   const [adminActorName, setAdminActorName] = useState('Admin');
   const [activeClassPicker, setActiveClassPicker] = useState<ActiveClassPickerState | null>(null);
   const [classPickerStyle, setClassPickerStyle] = useState<React.CSSProperties>({});
@@ -259,7 +275,19 @@ export default function AdminOverviewView({
     const unsub = topicPrintRequestService.subscribeAll((list) => {
       setTopicPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
     });
-    return () => unsub();
+    const unsubTrackers = homeworkR2Service.subscribeAll((list) => {
+      setAllTrackers(
+        sortTrackersNewestFirst(
+          (list || [])
+            .map(normalizeTaskTracker)
+            .filter((it): it is ClassStudentTaskTracker => Boolean(it))
+        )
+      );
+    });
+    return () => {
+      unsub();
+      unsubTrackers();
+    };
   }, []);
 
   const today = useMemo(() => new Date(), []);
@@ -500,6 +528,23 @@ export default function AdminOverviewView({
       scoreClassesComplete,
     };
   }, [enrichedClasses, teachers]);
+
+  const allClassesList = useMemo(
+    () => enrichedClasses.map((ec) => ec.cls).filter(Boolean),
+    [enrichedClasses]
+  );
+
+  const homeworkOverview = useMemo(
+    () =>
+      buildClassHomeworkOverview({
+        trackers: allTrackers,
+        classes: allClassesList,
+        allStudents: students,
+        periodFilter: homeworkPeriodFilter,
+        kindFilter: 'homework',
+      }),
+    [allTrackers, allClassesList, students, homeworkPeriodFilter]
+  );
 
   // 4. Teacher Visibility Dropdown & Filtered Teacher Reports
   const eligibleTeacherReports = useMemo(
@@ -1835,6 +1880,244 @@ export default function AdminOverviewView({
         )}
       </DashboardSection>
 
+      {/* 2b. School-wide Homework Overview Across All Classes (Cloudflare R2) */}
+      <DashboardSection
+        title="កិច្ចការផ្ទះរួមតាមថ្នាក់នីមួយៗ"
+        subtitle="ពិនិត្យមើលថ្នាក់បានដាក់ / មិនទាន់ដាក់ Homework និងអត្រាសិស្សធ្វើរួច (Cloudflare R2)"
+        icon="book-open"
+        accentColor="#2563eb"
+        badge={`${homeworkOverview.summary.classesWithItems}/${homeworkOverview.summary.totalClasses} ថ្នាក់`}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.55rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  borderRadius: '9px',
+                  border: '1px solid var(--border-color)',
+                  overflow: 'hidden',
+                  background: 'var(--bg-secondary)',
+                }}
+              >
+                {(
+                  [
+                    ['this_week', 'សប្តាហ៍នេះ'],
+                    ['this_month', 'ខែនេះ'],
+                    ['all', 'ទាំងអស់'],
+                  ] as const
+                ).map(([pk, plbl], idx) => (
+                  <button
+                    key={pk}
+                    type="button"
+                    onClick={() => setHomeworkPeriodFilter(pk)}
+                    style={{
+                      padding: '0.34rem 0.65rem',
+                      border: 'none',
+                      borderRight: idx < 2 ? '1px solid var(--border-color)' : 'none',
+                      background: homeworkPeriodFilter === pk ? '#2563eb' : 'transparent',
+                      color: homeworkPeriodFilter === pk ? '#ffffff' : 'var(--text-secondary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {plbl}
+                  </button>
+                ))}
+              </div>
+
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.24rem 0.56rem', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
+                ✓ មាន Homework៖ {homeworkOverview.summary.classesWithItems} ថ្នាក់
+              </span>
+              <span
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  padding: '0.24rem 0.56rem',
+                  borderRadius: '999px',
+                  background:
+                    homeworkOverview.summary.classesWithoutItems > 0
+                      ? 'rgba(245, 158, 11, 0.14)'
+                      : 'rgba(16, 185, 129, 0.12)',
+                  color: homeworkOverview.summary.classesWithoutItems > 0 ? '#b45309' : '#059669',
+                }}
+              >
+                ⏳ មិនទាន់មាន៖ {homeworkOverview.summary.classesWithoutItems} ថ្នាក់
+              </span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.24rem 0.56rem', borderRadius: '999px', background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb' }}>
+                📊 មធ្យមសិស្សធ្វើរួច៖ {homeworkOverview.summary.avgCompletionPct}% ({homeworkOverview.summary.totalItems} កិច្ចការ)
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() =>
+                  setHomeworkModalState({
+                    open: true,
+                    createNew: true,
+                  })
+                }
+                disabled={allClassesList.length === 0}
+                style={{
+                  padding: '0.4rem 0.78rem',
+                  borderRadius: '9px',
+                  border: '1px solid rgba(37, 99, 235, 0.35)',
+                  background: 'rgba(37, 99, 235, 0.1)',
+                  color: '#2563eb',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  cursor: allClassesList.length === 0 ? 'not-allowed' : 'pointer',
+                }}
+              >
+                + Add Homework
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setHomeworkModalState({
+                    open: true,
+                    viewAll: true,
+                  })
+                }
+                disabled={allClassesList.length === 0}
+                style={{
+                  padding: '0.42rem 0.85rem',
+                  borderRadius: '9px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #2563eb, #4f46e5)',
+                  color: '#ffffff',
+                  fontSize: '0.77rem',
+                  fontWeight: 800,
+                  cursor: allClassesList.length === 0 ? 'not-allowed' : 'pointer',
+                }}
+              >
+                🌐 មើលគ្រប់ថ្នាក់ &amp; Screenshot
+              </button>
+            </div>
+          </div>
+
+          {homeworkOverview.classGroups.length > 0 && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 275px), 1fr))',
+                gap: '0.65rem',
+              }}
+            >
+              {homeworkOverview.classGroups.slice(0, 8).map((grp) => {
+                const latest = grp.items[0] || null;
+                return (
+                  <div
+                    key={grp.classId}
+                    onClick={() =>
+                      setHomeworkModalState({
+                        open: true,
+                        classId: grp.classId,
+                        trackerId: latest?.tracker.id || null,
+                      })
+                    }
+                    className="glass-panel glass-panel-hoverable"
+                    style={{
+                      padding: '0.72rem 0.85rem',
+                      borderRadius: '13px',
+                      cursor: 'pointer',
+                      border:
+                        grp.items.length > 0
+                          ? '1px solid rgba(37, 99, 235, 0.25)'
+                          : '1px dashed var(--border-color)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.32rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '0.84rem',
+                            fontWeight: 800,
+                            color: 'var(--text-primary)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {grp.className}
+                        </div>
+                        <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)' }}>
+                          {grp.teacherLabel ? `👨‍🏫 ${grp.teacherLabel} • ` : ''}
+                          {grp.activeStudentsCount} សិស្ស
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          padding: '0.12rem 0.46rem',
+                          borderRadius: '999px',
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          background:
+                            grp.items.length > 0
+                              ? 'rgba(37, 99, 235, 0.14)'
+                              : 'rgba(245, 158, 11, 0.14)',
+                          color: grp.items.length > 0 ? '#2563eb' : '#d97706',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {grp.items.length > 0 ? `📚 ${grp.items.length} HW` : 'មិនទាន់មាន'}
+                      </span>
+                    </div>
+
+                    {latest ? (
+                      <div
+                        style={{
+                          fontSize: '0.73rem',
+                          color: 'var(--text-primary)',
+                          padding: '0.32rem 0.48rem',
+                          borderRadius: '8px',
+                          background: 'var(--bg-secondary)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.35rem',
+                        }}
+                      >
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {latest.tracker.title}
+                        </span>
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            color: latest.pct === 100 && latest.totalCount > 0 ? '#059669' : '#2563eb',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {latest.doneCount}/{latest.totalCount}
+                        </span>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
+                        ចុចដើម្បីដាក់កិច្ចការផ្ទះ ឬពិនិត្យថ្នាក់នេះ
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </DashboardSection>
+
       {/* 3. School Analytics Charts Row */}
       <DashboardSection
         title="ក្រាហ្វិកវិភាគហិរញ្ញវត្ថុ & ទិន្នន័យសិស្ស"
@@ -2446,6 +2729,20 @@ export default function AdminOverviewView({
           </div>,
           document.body
         )}
+
+      <StudentTaskTrackerModal
+        isOpen={homeworkModalState.open}
+        onClose={() => setHomeworkModalState({ open: false })}
+        isAdmin={true}
+        classes={allClassesList}
+        allStudents={students}
+        initialClassId={homeworkModalState.classId || null}
+        initialTrackerId={homeworkModalState.trackerId || null}
+        initialViewAllClasses={Boolean(homeworkModalState.viewAll)}
+        defaultOpenCreateForm={Boolean(homeworkModalState.createNew)}
+        defaultTaskKind="homework"
+        currentUserName={adminActorName || 'Admin'}
+      />
     </div>
   );
 }
