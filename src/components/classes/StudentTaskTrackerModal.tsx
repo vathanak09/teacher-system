@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { domToCanvas } from 'modern-screenshot';
+import { captureDomElementAsCanvas } from '@/utils/printExport';
 import { AppIcon } from '@/components/AppIcons';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { classStudentTaskTrackerService, settingsService } from '@/services/db';
@@ -827,23 +827,17 @@ export default function StudentTaskTrackerModal({
   const captureBoardCanvas = async (): Promise<HTMLCanvasElement> => {
     const node = captureCardRef.current;
     if (!node) throw new Error('Missing capture card');
-    if (typeof document !== 'undefined' && 'fonts' in document) {
-      try {
-        await (document as any).fonts.ready;
-      } catch {
-        // ignore
-      }
-    }
-    return domToCanvas(node, {
+    const { canvas } = await captureDomElementAsCanvas(node, {
       scale: exportScale,
       backgroundColor: '#ffffff',
       filter: (el) => {
-        if (el instanceof HTMLElement && el.classList.contains('no-screenshot')) {
+        if (el instanceof Element && (el.classList.contains('no-screenshot') || el.classList.contains('no-print'))) {
           return false;
         }
         return true;
       },
     });
+    return canvas;
   };
 
   const handleScreenshotDownload = async () => {
@@ -2796,20 +2790,20 @@ export default function StudentTaskTrackerModal({
                               flexShrink: 0,
                             }}
                           />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: '0.74rem', fontWeight: 700, opacity: 0.92 }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '0.74rem', fontWeight: 700, opacity: 0.92, lineHeight: 1.45 }}>
                               {schoolDisplayName} • ថ្នាក់ {activeClass?.className}
                               {activeClass?.classCode ? ` (${activeClass.classCode})` : ''}
                               {activeTracker.teacherName || activeClass?.teacherName
                                 ? ` • គ្រូ៖ ${activeTracker.teacherName || activeClass?.teacherName}`
                                 : ''}
                             </div>
-                            <div style={{ fontSize: compactRows ? '1.1rem' : '1.28rem', fontWeight: 800, marginTop: '0.12rem', lineHeight: 1.3 }}>
+                            <div style={{ fontSize: compactRows ? '1.1rem' : '1.28rem', fontWeight: 800, marginTop: '0.18rem', lineHeight: 1.35 }}>
                               {activeTracker.taskKind === 'homework' ? '📚 ' : ''}
                               {activeTracker.title}
                             </div>
                             {activeTracker.subtitle && (
-                              <div style={{ fontSize: '0.82rem', opacity: 0.92, marginTop: '0.1rem' }}>
+                              <div style={{ fontSize: '0.82rem', opacity: 0.92, marginTop: '0.12rem', lineHeight: 1.4 }}>
                                 {activeTracker.subtitle}
                               </div>
                             )}
@@ -2872,8 +2866,8 @@ export default function StudentTaskTrackerModal({
                           gap: '0.45rem',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-                          <span style={{ fontSize: '0.76rem', fontWeight: 800, color: palette.accent }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.76rem', fontWeight: 800, color: palette.accent, lineHeight: 1.4 }}>
                             📖 ខ្លឹមសារកិច្ចការផ្ទះ
                           </span>
                           {activeAttachments.length > 0 && (
@@ -3049,11 +3043,13 @@ export default function StudentTaskTrackerModal({
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                               <div
                                 style={{
-                                  display: 'inline-flex',
+                                  display: 'flex',
                                   alignItems: 'center',
+                                  flexWrap: 'wrap',
                                   gap: '0.35rem',
                                   fontSize: '0.78rem',
                                   fontWeight: 800,
+                                  lineHeight: 1.4,
                                   color: '#be123c',
                                 }}
                               >
@@ -3077,11 +3073,13 @@ export default function StudentTaskTrackerModal({
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                               <div
                                 style={{
-                                  display: 'inline-flex',
+                                  display: 'flex',
                                   alignItems: 'center',
+                                  flexWrap: 'wrap',
                                   gap: '0.35rem',
                                   fontSize: '0.78rem',
                                   fontWeight: 800,
+                                  lineHeight: 1.4,
                                   color: '#047857',
                                 }}
                               >

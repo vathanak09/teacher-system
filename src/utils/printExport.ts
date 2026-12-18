@@ -20,6 +20,26 @@ const PROXY_ALLOWED_HOSTS = new Set([
   'storage.googleapis.com',
 ]);
 
+const GENERIC_FONT_FAMILIES = new Set([
+  'sans-serif',
+  'serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'system-ui',
+  'ui-sans-serif',
+  'ui-serif',
+  'ui-monospace',
+  'ui-rounded',
+  'emoji',
+  'math',
+  'fangsong',
+]);
+
+const externalCssTextCache = new Map<string, string>();
+const fontBinaryDataUrlCache = new Map<string, string>();
+const FLOW_HINT_ATTR = 'data-bsis-shot-flow';
+
 const nextFrame = () =>
   new Promise<void>((resolve) => {
     if (typeof window === 'undefined') {
@@ -116,15 +136,447 @@ function createProxiedImageFetchFn(cache: Map<string, string>) {
   };
 }
 
+function normalizeFontFamilyName(raw: string): string {
+  return raw.trim().replace(/^["']|["']$/g, '').replace(/\s+/g, ' ').toLowerCase();
+}
+
+function collectUsedFontFamilies(el: HTMLElement): Set<string> {
+  const families = new Set<string>();
+  const addCssList = (cssList: string | null | undefined) => {
+    if (!cssList) return;
+    cssList.split(',').forEach((part) => {
+      const norm = normalizeFontFamilyName(part);
+      if (norm && !GENERIC_FONT_FAMILIES.has(norm)) {
+        families.add(norm);
+      }
+    });
+  };
+
+  if (typeof document !== 'undefined' && document.body) {
+    addCssList(window.getComputedStyle(document.body).fontFamily);
+  }
+  addCssList(window.getComputedStyle(el).fontFamily);
+  const descendants = el.querySelectorAll('*');
+  for (let i = 0; i < descendants.length; i++) {
+    addCssList(window.getComputedStyle(descendants[i]).fontFamily);
+  }
+  return families;
+}
+
+async function fetchExternalCssTextCached(url: string): Promise<string> {
+  const cached = externalCssTextCache.get(url);
+  if (cached !== undefined) return cached;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      externalCssTextCache.set(url, '');
+      return '';
+    }
+    const text = await res.text();
+    externalCssTextCache.set(url, text);
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+function inferFontMimeFromUrl(url: string, contentType: string | null): string {
+  const cleanType = (contentType || '').split(';')[0].trim().toLowerCase();
+  if (cleanType && cleanType !== 'application/octet-stream' && cleanType !== 'binary/octet-stream') {
+    return cleanType;
+  }
+  const cleanUrl = url.split('?')[0].toLowerCase();
+  if (cleanUrl.endsWith('.woff2')) return 'font/woff2';
+  if (cleanUrl.endsWith('.woff')) return 'font/woff';
+  if (cleanUrl.endsWith('.ttf')) return 'font/ttf';
+  if (cleanUrl.endsWith('.otf')) return 'font/opentype';
+  return 'font/woff2';
+}
+
+async function fetchFontAsDataUrlCached(url: string): Promise<string> {
+  const hit = fontBinaryDataUrlCache.get(url);
+  if (hit) return hit;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return '';
+    const blob = await res.blob();
+    const mime = inferFontMimeFromUrl(url, res.headers.get('content-type'));
+    const typedBlob = blob.type && blob.type !== 'application/octet-stream' ? blob : new Blob([blob], { type: mime });
+    const dataUrl = await blobToDataUrl(typedBlob);
+    if (dataUrl.startsWith('data:')) {
+      fontBinaryDataUrlCache.set(url, dataUrl);
+      return dataUrl;
+    }
+  } catch {
+    // ignore unreachable font asset
+  }
+  return '';
+}
+
+async function collectFontFaceEntriesFromRawCss(
+  cssText: string,
+  baseUrl: string,
+  depth: number,
+  out: Array<{ cssText: string; baseUrl: string }>
+): Promise<void> {
+  if (!cssText) return;
+
+  if (depth < 2) {
+    const importMatches = Array.from(
+      cssText.matchAll(/@import\s+(?:url\((['"]?)([^)'"]+)\1\)|(['"])([^'"]+)\3)[^;]*;/gi)
+    );
+    for (const m of importMatches) {
+      const rawImportUrl = (m[2] || m[4] || '').trim();
+      if (!rawImportUrl) continue;
+      try {
+        const absUrl = new URL(rawImportUrl, baseUrl).href;
+        const importedCss = await fetchExternalCssTextCached(absUrl);
+        if (importedCss) {
+          await collectFontFaceEntriesFromRawCss(importedCss, absUrl, depth + 1, out);
+        }
+      } catch {
+        // ignore invalid import URL
+      }
+    }
+  }
+
+  const faceMatches = cssText.match(/@font-face\s*\{[^}]*\}/gi);
+  if (faceMatches) {
+    for (const block of faceMatches) {
+      out.push({ cssText: block, baseUrl });
+    }
+  }
+}
+
+async function collectFontFaceEntriesFromCssRules(
+  rules: CSSRuleList,
+  baseUrl: string,
+  depth: number,
+  out: Array<{ cssText: string; baseUrl: string }>
+): Promise<void> {
+  for (const rule of Array.from(rules)) {
+    const ctorName = rule?.constructor?.name || '';
+    if (ctorName === 'CSSFontFaceRule') {
+      out.push({ cssText: rule.cssText, baseUrl });
+    } else if (ctorName === 'CSSImportRule') {
+      const href = (rule as CSSImportRule).href;
+      if (href && depth < 2) {
+        try {
+          const absUrl = new URL(href, baseUrl).href;
+          const importedCss = await fetchExternalCssTextCached(absUrl);
+          if (importedCss) {
+            await collectFontFaceEntriesFromRawCss(importedCss, absUrl, depth + 1, out);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } else if ('cssRules' in rule && (rule as CSSGroupingRule).cssRules) {
+      await collectFontFaceEntriesFromCssRules((rule as CSSGroupingRule).cssRules, baseUrl, depth, out);
+    }
+  }
+}
+
 /**
- * Temporarily reveals any `.report-card-hidden-screen` ancestor off-screen
- * (when single-page preview is active) and clears preview zoom transform
- * before capturing an unscaled 1:1 DOM sheet at the requested pixel scale.
+ * Collects and base64-inlines all active `@font-face` rules (from same-origin CSS,
+ * `@import` Google Fonts, local fonts, and CORS-restricted `<link>` stylesheets)
+ * so SVG `<foreignObject>` never substitutes fallback system fonts with wider glyph metrics.
  */
-async function captureSingleSheetCanvas(
+async function collectEmbeddedFontCssForElement(el: HTMLElement): Promise<string | undefined> {
+  if (typeof document === 'undefined') return undefined;
+  const usedFamilies = collectUsedFontFamilies(el);
+  if (usedFamilies.size === 0) return '';
+
+  const pageBaseUrl = typeof window !== 'undefined' ? window.location.href : '/';
+  const rawEntries: Array<{ cssText: string; baseUrl: string }> = [];
+
+  for (const sheet of Array.from(document.styleSheets)) {
+    const sheetBaseUrl = sheet.href || pageBaseUrl;
+    let rules: CSSRuleList | null = null;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      rules = null;
+    }
+
+    if (rules) {
+      await collectFontFaceEntriesFromCssRules(rules, sheetBaseUrl, 0, rawEntries);
+    } else if (sheet.href) {
+      const fetched = await fetchExternalCssTextCached(sheet.href);
+      if (fetched) {
+        await collectFontFaceEntriesFromRawCss(fetched, sheet.href, 0, rawEntries);
+      }
+    }
+  }
+
+  if (rawEntries.length === 0) return '';
+
+  const matchingEntries = rawEntries.filter((entry) => {
+    const fm = entry.cssText.match(/font-family\s*:\s*([^;]+)/i)?.[1];
+    if (!fm) return false;
+    return usedFamilies.has(normalizeFontFamilyName(fm));
+  });
+
+  if (matchingEntries.length === 0) return '';
+
+  const dedupedBlocks = new Set<string>();
+  const resolvedBlocks = await Promise.all(
+    matchingEntries.map(async ({ cssText, baseUrl }) => {
+      const urlMatches = Array.from(cssText.matchAll(/url\((['"]?)([^)'"]+)\1\)/gi));
+      let nextCss = cssText;
+      for (const m of urlMatches) {
+        const rawUrl = (m[2] || '').trim();
+        if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) continue;
+        try {
+          const absUrl = new URL(rawUrl, baseUrl).href;
+          const dataUrl = await fetchFontAsDataUrlCached(absUrl);
+          if (dataUrl) {
+            nextCss = nextCss.split(m[0]).join(`url("${dataUrl}")`);
+          }
+        } catch {
+          // keep original url if invalid
+        }
+      }
+      return nextCss;
+    })
+  );
+
+  for (const blk of resolvedBlocks) {
+    if (blk.trim()) dedupedBlocks.add(blk.trim());
+  }
+
+  return Array.from(dedupedBlocks).join('\n');
+}
+
+const SKIP_FLOW_TAGS = new Set([
+  'IMG',
+  'SVG',
+  'CANVAS',
+  'VIDEO',
+  'IFRAME',
+  'INPUT',
+  'SELECT',
+  'TEXTAREA',
+  'HR',
+  'BR',
+  'TABLE',
+  'THEAD',
+  'TBODY',
+  'TFOOT',
+  'TR',
+  'COLGROUP',
+  'COL',
+  'OPTION',
+  'OPTGROUP',
+]);
+
+const INLINE_TEXT_TAGS = new Set([
+  'SPAN',
+  'A',
+  'STRONG',
+  'B',
+  'EM',
+  'I',
+  'U',
+  'S',
+  'SMALL',
+  'LABEL',
+  'MARK',
+  'CODE',
+  'BUTTON',
+  'TIME',
+  'ABBR',
+]);
+
+const AUTO_DIMENSION_KEYWORDS = new Set(['', 'auto', 'fit-content', 'max-content', 'min-content']);
+
+function isExcludedByFilter(node: Node, filter?: (n: Node) => boolean): boolean {
+  let curr: Node | null = node;
+  while (curr) {
+    if (filter && !filter(curr)) return true;
+    curr = curr.parentNode;
+  }
+  return false;
+}
+
+/**
+ * Prevents `modern-screenshot` from freezing computed subpixel `width`/`height` and
+ * `inline-size`/`block-size` on auto-sized text, badges, flex items, and blocks.
+ * Fixed containers (A4 sheets, icons, empty bars, explicit widths, truncated text) are preserved.
+ */
+function annotateFlowFixHints(rootEl: HTMLElement, filter?: (n: Node) => boolean): HTMLElement[] {
+  const marked: HTMLElement[] = [];
+  if (typeof window === 'undefined') return marked;
+
+  const plans: Array<{ el: HTMLElement; token: string }> = [];
+  const all = rootEl.querySelectorAll('*');
+
+  for (let i = 0; i < all.length; i++) {
+    const node = all[i];
+    if (!(node instanceof HTMLElement)) continue;
+    if (SKIP_FLOW_TAGS.has(node.tagName)) continue;
+    if (isExcludedByFilter(node, filter)) continue;
+
+    const cs = window.getComputedStyle(node);
+    if (cs.display === 'none') continue;
+    if (cs.writingMode && cs.writingMode.startsWith('vertical')) continue;
+
+    const textTrim = (node.textContent || '').trim();
+    const isEmptyVisual =
+      (node.children.length === 0 && textTrim.length === 0) ||
+      (Boolean(node.querySelector('svg, img, canvas')) && textTrim.length === 0);
+    if (isEmptyVisual) continue;
+
+    const inlineW = node.style.width.trim();
+    const inlineH = node.style.height.trim();
+    const hasExplicitInlineW = !AUTO_DIMENSION_KEYWORDS.has(inlineW);
+    const hasExplicitInlineH = !AUTO_DIMENSION_KEYWORDS.has(inlineH);
+    const cls = typeof node.className === 'string' ? node.className : '';
+    const hasCssWidthClass = /(?:^|\s)(?:[a-z]+:)*(?:w-(?!auto\b|fit\b|min\b|max\b)\S+|min-w-\S+|max-w-\S+|receipt-a4-|verify-a4-|cert-)/.test(
+      cls
+    );
+    const hasCssHeightClass = /(?:^|\s)(?:[a-z]+:)*(?:h-(?!auto\b|fit\b|min\b|max\b)\S+|min-h-\S+|max-h-\S+|receipt-a4-|verify-a4-|cert-)/.test(
+      cls
+    );
+    const isTruncated =
+      (cs.overflowX === 'hidden' || cs.overflow === 'hidden') && cs.textOverflow === 'ellipsis';
+    const isProtectedNode =
+      node.hasAttribute('data-receipt-field') ||
+      cls.includes('receipt-a4-sheet') ||
+      cls.includes('online-due-notice-card');
+    const isPositioned = cs.position === 'absolute' || cs.position === 'fixed';
+    const isTableCell = node.tagName === 'TD' || node.tagName === 'TH';
+
+    const parentCs = node.parentElement ? window.getComputedStyle(node.parentElement) : null;
+    const parentIsFlex = Boolean(parentCs && parentCs.display.includes('flex'));
+
+    const isInlineDisplay =
+      cs.display === 'inline' ||
+      cs.display === 'inline-block' ||
+      cs.display === 'inline-flex' ||
+      cs.display === 'inline-grid';
+
+    const releaseWidth =
+      !hasExplicitInlineW &&
+      !hasCssWidthClass &&
+      !isTruncated &&
+      !isProtectedNode &&
+      !isTableCell &&
+      (isInlineDisplay ||
+        INLINE_TEXT_TAGS.has(node.tagName) ||
+        (!isPositioned && parentIsFlex) ||
+        (!isPositioned && !cls));
+
+    const hasExplicitInlineMinH = Boolean(node.style.minHeight.trim());
+    let heightMode = '';
+    if (!hasExplicitInlineH && !hasCssHeightClass && !isTruncated && !isProtectedNode) {
+      heightMode =
+        cs.display === 'inline' || hasExplicitInlineMinH || cs.flexGrow !== '0'
+          ? 'hs'
+          : 'hm';
+    }
+
+    const flags: string[] = [];
+    if (releaseWidth) flags.push('w');
+    if (heightMode) flags.push(heightMode);
+    if (cs.fontKerning === 'auto') flags.push('ka');
+    flags.push('sl'); // Strip horizontal logical dimensions (inline-size / block-size)
+
+    if (flags.length > 0) {
+      plans.push({ el: node, token: flags.join('|') });
+    }
+  }
+
+  for (let i = 0; i < plans.length; i++) {
+    const { el, token } = plans[i];
+    el.setAttribute(FLOW_HINT_ATTR, token);
+    marked.push(el);
+  }
+  return marked;
+}
+
+function applyFlowFixesToClonedTree(clonedRoot: Node): void {
+  if (!(clonedRoot instanceof Element)) return;
+  const targets: Element[] = [];
+  if (clonedRoot.hasAttribute(FLOW_HINT_ATTR)) {
+    targets.push(clonedRoot);
+  }
+  clonedRoot.querySelectorAll(`[${FLOW_HINT_ATTR}]`).forEach((el) => targets.push(el));
+
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i];
+    const token = target.getAttribute(FLOW_HINT_ATTR) || '';
+    target.removeAttribute(FLOW_HINT_ATTR);
+    if (!(target instanceof HTMLElement)) continue;
+
+    const flags = new Set(token.split('|'));
+    if (flags.has('sl')) {
+      target.style.removeProperty('inline-size');
+      target.style.removeProperty('block-size');
+      target.style.removeProperty('min-inline-size');
+      target.style.removeProperty('max-inline-size');
+      target.style.removeProperty('min-block-size');
+      target.style.removeProperty('max-block-size');
+    }
+    if (flags.has('w')) {
+      target.style.setProperty('width', 'auto');
+    }
+    if (flags.has('hs')) {
+      target.style.removeProperty('height');
+    } else if (flags.has('hm')) {
+      const currentH = target.style.getPropertyValue('height').trim();
+      const existingMinH = target.style.getPropertyValue('min-height').trim();
+      if (
+        currentH &&
+        currentH !== 'auto' &&
+        (!existingMinH || existingMinH === 'auto' || existingMinH === '0px')
+      ) {
+        target.style.setProperty('min-height', currentH);
+      }
+      target.style.setProperty('height', 'auto');
+    }
+    if (flags.has('ka')) {
+      target.style.setProperty('font-kerning', 'auto');
+    }
+  }
+}
+
+function cleanupFlowFixHints(marked: HTMLElement[]): void {
+  for (let i = 0; i < marked.length; i++) {
+    marked[i].removeAttribute(FLOW_HINT_ATTR);
+  }
+}
+
+function hasTransformedAncestor(el: HTMLElement): boolean {
+  if (typeof window === 'undefined') return false;
+  let curr: HTMLElement | null = el.parentElement;
+  while (curr && curr !== document.documentElement) {
+    const cs = window.getComputedStyle(curr);
+    if ((cs.transform && cs.transform !== 'none') || ((cs as unknown as { zoom?: string }).zoom && (cs as unknown as { zoom?: string }).zoom !== '1')) {
+      return true;
+    }
+    curr = curr.parentElement;
+  }
+  return false;
+}
+
+export interface CaptureDomElementOptions {
+  scale?: number;
+  backgroundColor?: string;
+  filter?: (node: Node) => boolean;
+  fetchFn?: (url: string) => Promise<string | false>;
+  maximumCanvasSize?: number;
+  timeout?: number;
+}
+
+/**
+ * Shared DOM-to-Canvas capture pipeline for all Screenshot & PNG export features.
+ * Automatically embeds active web fonts (including cross-origin Google Fonts), prevents
+ * subpixel logical-size freezing/wrapping, and preserves physical A4 / receipt coordinates.
+ */
+export async function captureDomElementAsCanvas(
   el: HTMLElement,
-  scale: ExportQualityScale,
-  fetchFn: (url: string) => Promise<string | false>
+  options?: CaptureDomElementOptions
 ): Promise<{ canvas: HTMLCanvasElement; widthPx: number; heightPx: number }> {
   const restoredAncestors: Array<{
     node: HTMLElement;
@@ -151,39 +603,72 @@ async function captureSingleSheetCanvas(
     cursor = cursor.parentElement;
   }
 
-  // Wait for layout & images if element was previously display:none
-  if (restoredAncestors.length > 0) {
-    await nextFrame();
-    await waitForImagesInElement(el);
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await Promise.race([document.fonts.ready, sleep(2200)]);
+    } catch {
+      // ignore font wait errors
+    }
+  }
+  await nextFrame();
+  await waitForImagesInElement(el);
+
+  const filterFn =
+    options?.filter ||
+    ((node: Node) => {
+      if (
+        node instanceof Element &&
+        (node.classList.contains('no-print') || node.classList.contains('no-screenshot'))
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+  let embeddedFontCss: string | undefined;
+  try {
+    embeddedFontCss = await collectEmbeddedFontCssForElement(el);
+  } catch {
+    embeddedFontCss = undefined;
   }
 
+  let markedHints: HTMLElement[] = [];
   try {
-    const widthPx = Math.max(1, el.offsetWidth || Math.round(el.getBoundingClientRect().width));
-    const heightPx = Math.max(1, el.offsetHeight || Math.round(el.getBoundingClientRect().height));
-    const bgColor = resolveSheetBackground(el);
+    const rect = el.getBoundingClientRect();
+    const useCeilRect = !hasTransformedAncestor(el);
+    const widthPx = useCeilRect
+      ? Math.max(1, el.offsetWidth || 0, Math.ceil(rect.width))
+      : Math.max(1, el.offsetWidth || Math.round(rect.width));
+    const heightPx = useCeilRect
+      ? Math.max(1, el.offsetHeight || 0, Math.ceil(rect.height))
+      : Math.max(1, el.offsetHeight || Math.round(rect.height));
+
+    const bgColor = options?.backgroundColor || resolveSheetBackground(el);
+    const fetchFn = options?.fetchFn || createProxiedImageFetchFn(new Map<string, string>());
+    markedHints = annotateFlowFixHints(el, filterFn);
 
     const canvas = await domToCanvas(el, {
-      scale,
+      scale: options?.scale ?? 3,
       width: widthPx,
       height: heightPx,
       backgroundColor: bgColor,
-      maximumCanvasSize: 16384,
-      timeout: 25000,
+      maximumCanvasSize: options?.maximumCanvasSize ?? 16384,
+      timeout: options?.timeout ?? 25000,
+      font: embeddedFontCss !== undefined ? { cssText: embeddedFontCss } : undefined,
       style: {
         transform: 'none',
         margin: '0',
       },
-      filter: (node: Node) => {
-        if (node instanceof Element && node.classList.contains('no-print')) {
-          return false;
-        }
-        return true;
-      },
+      filter: filterFn,
       fetchFn,
+      onCloneNode: (cloned: Node) => {
+        applyFlowFixesToClonedTree(cloned);
+      },
     });
 
     return { canvas, widthPx, heightPx };
   } finally {
+    cleanupFlowFixHints(markedHints);
     for (let i = restoredAncestors.length - 1; i >= 0; i--) {
       const item = restoredAncestors[i];
       item.node.style.cssText = item.prevCssText;
@@ -192,6 +677,26 @@ async function captureSingleSheetCanvas(
       }
     }
   }
+}
+
+/**
+ * Captures a single printable sheet/card using a shared proxied image cache.
+ */
+async function captureSingleSheetCanvas(
+  el: HTMLElement,
+  scale: ExportQualityScale,
+  fetchFn: (url: string) => Promise<string | false>
+): Promise<{ canvas: HTMLCanvasElement; widthPx: number; heightPx: number }> {
+  return captureDomElementAsCanvas(el, {
+    scale,
+    fetchFn,
+    filter: (node: Node) => {
+      if (node instanceof Element && node.classList.contains('no-print')) {
+        return false;
+      }
+      return true;
+    },
+  });
 }
 
 function sanitizeFileNameBase(raw: string): string {
