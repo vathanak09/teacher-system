@@ -491,6 +491,14 @@ export default function StudentTaskTrackerModal({
     [activeClass, allStudents]
   );
 
+  const studentLookupMap = useMemo(() => {
+    const map = new Map<string, any>();
+    classStudents.forEach((s) => {
+      if (s?.id) map.set(String(s.id), s);
+    });
+    return map;
+  }, [classStudents]);
+
   const stats = useMemo(
     () => getTrackerDoneStats(activeTracker, classStudents),
     [classStudents, activeTracker]
@@ -1937,14 +1945,6 @@ export default function StudentTaskTrackerModal({
       </div>
     );
   };
-
-  const studentLookupMap = useMemo(() => {
-    const map = new Map<string, any>();
-    classStudents.forEach((s) => {
-      if (s?.id) map.set(String(s.id), s);
-    });
-    return map;
-  }, [classStudents]);
 
   const renderGroupCheckCard = (grp: TaskGroup, grpIdx: number) => {
     if (!activeTracker) return null;
