@@ -34,7 +34,6 @@ export const generalInvoiceService = new RtdbDataService<any>('generalInvoices',
 export const generalInvoiceItemTemplateService = new RtdbDataService<any>('generalInvoiceItemTemplates', studentRtdb);
 export const blogCoverPresetService = new RtdbDataService<any>('blogCoverPresets', studentRtdb);
 export const topicPrintRequestService = new RtdbDataService<any>('topicPrintRequests', studentRtdb);
-export const classStudentTaskTrackerService = new RtdbDataService<any>('classStudentTaskTrackers', studentRtdb);
 
 /**
  * Atomically updates a single teacher+week entry inside `teacherTracking/{monthKey}`
@@ -81,3 +80,4 @@ export async function patchTeacherTrackingMonth(
 export * from './printDataService';
 export * from './auditLogService';
 export * from './communicationService';
+export * from './homeworkR2Service';

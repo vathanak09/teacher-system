@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
   classService,
-  classStudentTaskTrackerService,
+  homeworkR2Service,
   patchTeacherTrackingMonth,
   settingsService,
   studentService,
@@ -387,7 +387,7 @@ export default function TeacherTrackingPage() {
       setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
     });
 
-    const unsubTrackers = classStudentTaskTrackerService.subscribeAll((list) => {
+    const unsubTrackers = homeworkR2Service.subscribeAll((list) => {
       setAllTrackers(
         sortTrackersNewestFirst(
           (list || [])

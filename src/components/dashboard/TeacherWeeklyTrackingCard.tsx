@@ -24,7 +24,7 @@ import {
   resolveCurrentWeekForMonth,
 } from '@/components/teacher-tracking/trackingModel';
 import {
-  classStudentTaskTrackerService,
+  homeworkR2Service,
   topicPrintRequestService,
   updateTeacherTrackingWeekEntry,
 } from '@/services/db';
@@ -123,7 +123,7 @@ export default function TeacherWeeklyTrackingCard({
     const unsub = topicPrintRequestService.subscribeAll((list) => {
       setAllPrintRequests(filterTopicPrintRequests(list, { status: 'all' }));
     });
-    const unsubTrackers = classStudentTaskTrackerService.subscribeAll((list) => {
+    const unsubTrackers = homeworkR2Service.subscribeAll((list) => {
       setAllTrackers(
         sortTrackersNewestFirst(
           (list || [])

@@ -3,12 +3,11 @@
 import React, { useState } from 'react';
 import { AppIcon } from '@/components/AppIcons';
 import { useConfirm } from '@/components/ConfirmDialog';
-import { classStudentTaskTrackerService } from '@/services/db';
+import { homeworkR2Service } from '@/services/db';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { buildTopicPostViewHref, type TopicPrintAttachment } from '@/components/teacher-tracking/topicPrintModel';
 import { TopicAttachmentViewerModal } from '@/components/teacher-tracking/TopicAttachmentViewerModal';
 import {
-  cleanupTrackerR2Files,
   getStudentsForClass,
   toTopicAttachmentViewerItem,
   type ClassStudentTaskTracker,
@@ -54,8 +53,7 @@ export function HomeworkWeekCellList({
     if (!ok) return;
     setBusyId(hw.id);
     try {
-      await classStudentTaskTrackerService.delete(hw.id);
-      void cleanupTrackerR2Files(hw, allTrackers);
+      await homeworkR2Service.delete(hw.id);
       onDeleted?.(hw);
     } catch (err) {
       console.error('Failed deleting weekly homework:', err);

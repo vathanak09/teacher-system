@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { captureDomElementAsCanvas } from '@/utils/printExport';
 import { AppIcon } from '@/components/AppIcons';
 import { useConfirm } from '@/components/ConfirmDialog';
-import { classStudentTaskTrackerService, settingsService } from '@/services/db';
-import { uploadFileToR2, deleteR2File } from '@/services/db/StorageService';
+import { homeworkR2Service, settingsService, type R2HomeworkSyncState } from '@/services/db';
+import { deleteR2File } from '@/services/db/StorageService';
 import { formatDateToDMY } from '@/utils/dateFormatter';
 import { loadCatalogPosts } from '@/components/teacher-tracking/TopicPrintRequestModal';
 import { TopicAttachmentViewerModal } from '@/components/teacher-tracking/TopicAttachmentViewerModal';
@@ -25,14 +25,12 @@ import {
 import {
   THEME_PALETTES,
   buildParentReportTextSummary,
-  cleanupTrackerR2Files,
   filterStudentEntriesByViewMode,
   getStudentsForClass,
   getTodayYMD,
   normalizeTaskTracker,
   resolveWeekKeyForDate,
   sortTrackersNewestFirst,
-  syncHomeworkRecordToR2,
   toTopicAttachmentViewerItem,
   uploadHomeworkFileToR2,
   type ClassStudentTaskTracker,
@@ -145,22 +143,18 @@ export default function StudentTaskTrackerModal({
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [showTrackerListOnMobile, setShowTrackerListOnMobile] = useState(false);
 
-  // Screenshot capture & R2 archive state
+  // Screenshot capture & Cloudflare R2 database sync state
   const [exportScale, setExportScale] = useState<2 | 3 | 4 | 5>(3);
   const [captureStatus, setCaptureStatus] = useState<
-    'idle' | 'capturing' | 'downloaded' | 'copied' | 'r2saved' | 'error'
+    'idle' | 'capturing' | 'downloaded' | 'copied' | 'error'
   >('idle');
   const [captureFeedback, setCaptureFeedback] = useState('');
+  const [r2SyncState, setR2SyncState] = useState<R2HomeworkSyncState>({ status: 'idle' });
   const captureCardRef = useRef<HTMLDivElement | null>(null);
-  const r2SyncTimersRef = useRef<Record<string, number>>({});
   const initOpenKeyRef = useRef<string>('');
 
   useEffect(() => {
     setMounted(true);
-    const timers = r2SyncTimersRef.current;
-    return () => {
-      Object.values(timers).forEach((t) => window.clearTimeout(t));
-    };
   }, []);
 
   useEffect(() => {
@@ -251,11 +245,11 @@ export default function StudentTaskTrackerModal({
     allStudents,
   ]);
 
-  // Subscribe to unified classStudentTaskTrackers in RTDB while modal is open
+  // Subscribe to unified homework & task tracker database in Cloudflare R2 while modal is open
   useEffect(() => {
     if (!isOpen) return;
     setIsLoading(true);
-    const unsub = classStudentTaskTrackerService.subscribeAll((items: any[]) => {
+    const unsub = homeworkR2Service.subscribeAll((items: any[]) => {
       const normalized = sortTrackersNewestFirst(
         (items || [])
           .map(normalizeTaskTracker)
@@ -264,8 +258,10 @@ export default function StudentTaskTrackerModal({
       setAllTrackers(normalized);
       setIsLoading(false);
     });
+    const unsubSync = homeworkR2Service.subscribeSyncState(setR2SyncState);
     return () => {
       if (typeof unsub === 'function') unsub();
+      if (typeof unsubSync === 'function') unsubSync();
     };
   }, [isOpen]);
 
@@ -404,30 +400,6 @@ export default function StudentTaskTrackerModal({
     () => matchCatalogPosts(catalogPosts, postQuery, 8),
     [catalogPosts, postQuery]
   );
-
-  // Debounced non-blocking sync of homework JSON mirror into Cloudflare R2
-  const scheduleR2MirrorSync = useCallback((trackerSnapshot: ClassStudentTaskTracker) => {
-    if (!trackerSnapshot?.id) return;
-    if (r2SyncTimersRef.current[trackerSnapshot.id]) {
-      window.clearTimeout(r2SyncTimersRef.current[trackerSnapshot.id]);
-    }
-    r2SyncTimersRef.current[trackerSnapshot.id] = window.setTimeout(async () => {
-      delete r2SyncTimersRef.current[trackerSnapshot.id];
-      const key = await syncHomeworkRecordToR2(trackerSnapshot);
-      if (key && key !== trackerSnapshot.r2RecordKey) {
-        try {
-          await classStudentTaskTrackerService.update(trackerSnapshot.id, {
-            r2RecordKey: key,
-          });
-          setAllTrackers((prev) =>
-            prev.map((t) => (t.id === trackerSnapshot.id ? { ...t, r2RecordKey: key } : t))
-          );
-        } catch {
-          // ignore silent metadata update failure
-        }
-      }
-    }, 1200);
-  }, []);
 
   const openCreateForm = (kind: TaskKind = defaultTaskKind) => {
     setEditingTrackerId(null);
@@ -577,15 +549,10 @@ export default function StudentTaskTrackerModal({
           themeColor: formTheme,
           updatedAt: nowIso,
         };
-        await classStudentTaskTrackerService.update(editingTrackerId, patch);
+        await homeworkR2Service.update(editingTrackerId, patch);
         setActiveTrackerId(editingTrackerId);
         if (existing) {
           const merged: ClassStudentTaskTracker = { ...existing, ...patch };
-          void syncHomeworkRecordToR2(merged).then((r2Key) => {
-            if (r2Key && r2Key !== merged.r2RecordKey) {
-              void classStudentTaskTrackerService.update(editingTrackerId, { r2RecordKey: r2Key });
-            }
-          });
           onTrackersSaved?.([merged], false);
         }
       } else {
@@ -593,8 +560,7 @@ export default function StudentTaskTrackerModal({
           targetIds.length > 1
             ? `hwgrp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
             : '';
-        const createdTrackers: ClassStudentTaskTracker[] = [];
-        for (const clsId of targetIds) {
+        const batchPayloads: Record<string, unknown>[] = targetIds.map((clsId) => {
           const targetCls = classes.find((c) => c.id === clsId);
           const resolvedDate = formDueDate.trim() || getTodayYMD();
           const resolvedMonthKey = weekContext?.monthKey || resolvedDate.slice(0, 7) || '';
@@ -606,7 +572,8 @@ export default function StudentTaskTrackerModal({
           const resolvedTeacherName =
             weekContext?.teacherName || String(targetCls?.teacherName || '').trim();
 
-          const payload = {
+          return {
+            id: `hw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
             classId: clsId,
             taskKind: formTaskKind,
             title: formTitle.trim(),
@@ -629,21 +596,13 @@ export default function StudentTaskTrackerModal({
             createdAt: nowIso,
             updatedAt: nowIso,
           };
-          const createdId = await classStudentTaskTrackerService.add(payload);
-          if (createdId) {
-            const fullRecord = normalizeTaskTracker({ ...payload, id: String(createdId) });
-            if (fullRecord) {
-              createdTrackers.push(fullRecord);
-              void syncHomeworkRecordToR2(fullRecord).then((r2Key) => {
-                if (r2Key) {
-                  void classStudentTaskTrackerService.update(fullRecord.id, {
-                    r2RecordKey: r2Key,
-                  });
-                }
-              });
-            }
-          }
-        }
+        });
+
+        const savedBatch = await homeworkR2Service.addBatch(batchPayloads);
+        const createdTrackers: ClassStudentTaskTracker[] = savedBatch
+          .map((item) => normalizeTaskTracker(item))
+          .filter((it): it is ClassStudentTaskTracker => Boolean(it));
+
         if (createdTrackers[0]) {
           if (createdTrackers[0].classId !== selectedClassId) {
             setSelectedClassId(createdTrackers[0].classId);
@@ -667,7 +626,7 @@ export default function StudentTaskTrackerModal({
     if (!activeClass) return;
     const nowIso = new Date().toISOString();
     try {
-      const createdId = await classStudentTaskTrackerService.add({
+      const createdId = await homeworkR2Service.add({
         classId: activeClass.id,
         taskKind: tracker.taskKind || 'task',
         title: `${tracker.title} (ចម្លង)`,
@@ -705,8 +664,7 @@ export default function StudentTaskTrackerModal({
     });
     if (!ok) return;
     try {
-      await classStudentTaskTrackerService.delete(tracker.id);
-      void cleanupTrackerR2Files(tracker, allTrackers);
+      await homeworkR2Service.delete(tracker.id);
       if (activeTrackerId === tracker.id) {
         setActiveTrackerId(null);
       }
@@ -730,11 +688,10 @@ export default function StudentTaskTrackerModal({
 
     setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updatedTracker : t)));
     try {
-      await classStudentTaskTrackerService.update(activeTracker.id, {
+      await homeworkR2Service.update(activeTracker.id, {
         checkedMap: nextMap,
         updatedAt,
       });
-      scheduleR2MirrorSync(updatedTracker);
     } catch (err) {
       console.error('Failed to update student check:', err);
     }
@@ -758,11 +715,10 @@ export default function StudentTaskTrackerModal({
     setEditingNoteStudentId(null);
     setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updatedTracker : t)));
     try {
-      await classStudentTaskTrackerService.update(activeTracker.id, {
+      await homeworkR2Service.update(activeTracker.id, {
         studentNotesMap: nextNotes,
         updatedAt,
       });
-      scheduleR2MirrorSync(updatedTracker);
     } catch (err) {
       console.error('Failed saving student note:', err);
     }
@@ -784,11 +740,10 @@ export default function StudentTaskTrackerModal({
     };
     setAllTrackers((prev) => prev.map((t) => (t.id === activeTracker.id ? updatedTracker : t)));
     try {
-      await classStudentTaskTrackerService.update(activeTracker.id, {
+      await homeworkR2Service.update(activeTracker.id, {
         checkedMap: nextMap,
         updatedAt,
       });
-      scheduleR2MirrorSync(updatedTracker);
     } catch (err) {
       console.error('Failed bulk check update:', err);
     }
@@ -800,7 +755,7 @@ export default function StudentTaskTrackerModal({
       prev.map((t) => (t.id === activeTracker.id ? { ...t, columns: cols } : t))
     );
     try {
-      await classStudentTaskTrackerService.update(activeTracker.id, {
+      await homeworkR2Service.update(activeTracker.id, {
         columns: cols,
         updatedAt: new Date().toISOString(),
       });
@@ -815,7 +770,7 @@ export default function StudentTaskTrackerModal({
       prev.map((t) => (t.id === activeTracker.id ? { ...t, themeColor: theme } : t))
     );
     try {
-      await classStudentTaskTrackerService.update(activeTracker.id, {
+      await homeworkR2Service.update(activeTracker.id, {
         themeColor: theme,
         updatedAt: new Date().toISOString(),
       });
@@ -928,42 +883,6 @@ export default function StudentTaskTrackerModal({
       }, 2800);
     } catch {
       window.prompt('Copy អត្ថបទខាងក្រោម៖', text);
-    }
-  };
-
-  const handleSaveReportPngToR2 = async () => {
-    if (!activeTracker || !activeClass) return;
-    setCaptureStatus('capturing');
-    setCaptureFeedback('កំពុងរក្សាទុក R2...');
-    try {
-      const canvas = await captureBoardCanvas();
-      const blob: Blob | null = await new Promise((resolve) =>
-        canvas.toBlob((b) => resolve(b), 'image/png')
-      );
-      if (!blob) throw new Error('Canvas blob failed');
-      const safeTitle = String(activeTracker.title || 'homework')
-        .replace(/[^a-zA-Z0-9_-]/g, '_')
-        .slice(0, 40);
-      const res = await uploadFileToR2(blob, {
-        folder: `homework_reports/${activeClass.id}/${getTodayYMD().slice(0, 7)}`,
-        fileName: `${safeTitle}_${parentViewMode}_${getTodayYMD()}.png`,
-      });
-      // Also refresh JSON mirror in R2
-      await syncHomeworkRecordToR2(activeTracker);
-      setCaptureStatus('r2saved');
-      setCaptureFeedback(`រក្សាទុក R2 រួច (${formatFileSizeCompact(res.sizeBytes)})`);
-      window.setTimeout(() => {
-        setCaptureStatus('idle');
-        setCaptureFeedback('');
-      }, 3200);
-    } catch (err: any) {
-      console.error('Save report PNG to R2 failed:', err);
-      setCaptureStatus('error');
-      setCaptureFeedback(err?.message || 'R2 Save បរាជ័យ');
-      window.setTimeout(() => {
-        setCaptureStatus('idle');
-        setCaptureFeedback('');
-      }, 3200);
     }
   };
 
@@ -1254,8 +1173,44 @@ export default function StudentTaskTrackerModal({
               <AppIcon name="clipboard-check" size={18} />
             </div>
             <div>
-              <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                កិច្ចការផ្ទះ &amp; តាមដានការងារសិស្ស (Homework &amp; Checklist)
+              <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span>កិច្ចការផ្ទះ &amp; តាមដានការងារសិស្ស (Homework &amp; Checklist)</span>
+                <span
+                  style={{
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    padding: '0.12rem 0.48rem',
+                    borderRadius: '999px',
+                    background:
+                      r2SyncState.status === 'error'
+                        ? 'rgba(239, 68, 68, 0.14)'
+                        : r2SyncState.status === 'saving' || r2SyncState.status === 'loading'
+                          ? 'rgba(245, 158, 11, 0.14)'
+                          : 'rgba(16, 185, 129, 0.14)',
+                    color:
+                      r2SyncState.status === 'error'
+                        ? '#dc2626'
+                        : r2SyncState.status === 'saving' || r2SyncState.status === 'loading'
+                          ? '#d97706'
+                          : '#059669',
+                    border:
+                      r2SyncState.status === 'error'
+                        ? '1px solid rgba(239, 68, 68, 0.35)'
+                        : '1px solid rgba(16, 185, 129, 0.3)',
+                  }}
+                  title={
+                    r2SyncState.error ||
+                    'ទិន្នន័យ Homework និង Checklist ទាំងអស់ត្រូវរក្សាទុកដោយស្វ័យប្រវត្តិក្នុង Cloudflare R2 Database'
+                  }
+                >
+                  {r2SyncState.status === 'saving'
+                    ? '☁️ កំពុងរក្សាទុក R2...'
+                    : r2SyncState.status === 'loading'
+                      ? '☁️ កំពុងទាញ R2...'
+                      : r2SyncState.status === 'error'
+                        ? '☁️ R2 មានបញ្ហា'
+                        : '☁️ Cloudflare R2 DB (ស្វ័យប្រវត្តិ)'}
+                </span>
               </div>
               <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                 រក្សាទុកក្នុង Cloudflare R2 • Check បានធ្វើ / មិនទាន់ធ្វើ • Screenshot ផ្ញើ Group មាតាបិតា
@@ -2324,7 +2279,7 @@ export default function StudentTaskTrackerModal({
                           cursor: isSavingForm ? 'wait' : 'pointer',
                         }}
                       >
-                        {isSavingForm ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកកិច្ចការ & R2'}
+                        {isSavingForm ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកកិច្ចការ'}
                       </button>
                     </div>
                   </div>
@@ -2589,7 +2544,7 @@ export default function StudentTaskTrackerModal({
                         borderRadius: '8px',
                         border: 'none',
                         background:
-                          captureStatus === 'downloaded' || captureStatus === 'copied' || captureStatus === 'r2saved'
+                          captureStatus === 'downloaded' || captureStatus === 'copied'
                             ? '#059669'
                             : '#4f46e5',
                         color: '#ffffff',
@@ -2603,25 +2558,6 @@ export default function StudentTaskTrackerModal({
                     >
                       <AppIcon name="camera" size={13} />
                       <span>{captureFeedback || 'Screenshot'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={captureStatus === 'capturing'}
-                      onClick={handleSaveReportPngToR2}
-                      style={{
-                        padding: '0.32rem 0.52rem',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(16, 185, 129, 0.4)',
-                        background: 'rgba(16, 185, 129, 0.1)',
-                        color: '#059669',
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        cursor: captureStatus === 'capturing' ? 'wait' : 'pointer',
-                      }}
-                      title="រក្សាទុករូបភាពរបាយការណ៍នេះចូល Cloudflare R2"
-                    >
-                      ☁️ Save R2
                     </button>
                   </div>
                 </div>
@@ -2701,7 +2637,7 @@ export default function StudentTaskTrackerModal({
                         cursor: 'pointer',
                       }}
                     >
-                      ✏️ កែខ្លឹមសារ / R2
+                      ✏️ កែខ្លឹមសារ
                     </button>
                     <button
                       type="button"
@@ -3136,9 +3072,8 @@ export default function StudentTaskTrackerModal({
                             ? `✅ បង្ហាញតែអ្នកបានធ្វើរួច (${stats.done} នាក់)`
                             : `✅ បានធ្វើ (${stats.done}) · ✗ មិនទាន់ (${stats.pending})`}
                       </span>
-                      <span>
+                      <span style={{ lineHeight: 1.4 }}>
                         {formatDateToDMY(getTodayYMD())} • BSIS-ប្រេនស្តម
-                        {activeTracker.r2RecordKey ? ' • ☁️ R2' : ''}
                       </span>
                     </div>
                   </div>
