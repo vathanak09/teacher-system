@@ -1540,20 +1540,53 @@ export default function StudentTaskTrackerModal({
     const node = captureCardRef.current;
     if (!node) throw new Error('Missing capture card');
     const cols = activeTracker?.columns || 2;
-    const targetDesktopWidth = cols === 3 ? 920 : cols === 2 ? 780 : 560;
-    const { canvas } = await captureDomElementAsCanvas(node, {
-      scale: exportScale,
-      backgroundColor: '#ffffff',
-      expandToWidthPx: targetDesktopWidth,
-      unclipTruncatedText: true,
-      filter: (el) => {
-        if (el instanceof Element && (el.classList.contains('no-screenshot') || el.classList.contains('no-print'))) {
-          return false;
-        }
-        return true;
-      },
+
+    // Measure the longest real rendered student/group name so the poster auto-fits
+    // tightly for sharp phone readability without ever clipping Khmer names/vowels.
+    let maxNameLen = 0;
+    const nameNodes = node.querySelectorAll<HTMLElement>('[data-full-text-capture="true"]');
+    nameNodes.forEach((el) => {
+      const txt = (el.textContent || '').trim();
+      if (txt.length > maxNameLen) maxNameLen = txt.length;
     });
-    return canvas;
+
+    const isGroupedMode = activeTracker?.assignmentMode === 'group';
+    const estimatedPerCol = Math.max(
+      170,
+      Math.min(isGroupedMode ? 320 : 275, Math.round(maxNameLen * 9.5 + (isGroupedMode ? 96 : 86)))
+    );
+    const minCap = cols === 3 ? 620 : cols === 2 ? 460 : 350;
+    const maxCap = cols === 3 ? 860 : cols === 2 ? 680 : 520;
+    const computedAutoWidth = Math.max(
+      minCap,
+      Math.min(maxCap, estimatedPerCol * cols + (cols - 1) * 10 + 36)
+    );
+
+    const prevCssText = node.style.cssText;
+    const hadCompact = node.hasAttribute('data-bsis-screenshot-compact');
+    node.setAttribute('data-bsis-screenshot-compact', 'true');
+    node.style.width = `${computedAutoWidth}px`;
+    node.style.maxWidth = `${computedAutoWidth}px`;
+    try {
+      const { canvas } = await captureDomElementAsCanvas(node, {
+        scale: exportScale,
+        backgroundColor: '#ffffff',
+        expandToWidthPx: computedAutoWidth,
+        unclipTruncatedText: true,
+        filter: (el) => {
+          if (el instanceof Element && (el.classList.contains('no-screenshot') || el.classList.contains('no-print'))) {
+            return false;
+          }
+          return true;
+        },
+      });
+      return canvas;
+    } finally {
+      node.style.cssText = prevCssText;
+      if (!hadCompact) {
+        node.removeAttribute('data-bsis-screenshot-compact');
+      }
+    }
   };
 
   const handleScreenshotDownload = async () => {

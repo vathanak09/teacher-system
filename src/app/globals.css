@@ -2966,6 +2966,25 @@ th.bsis-resizable-th {
   }
 }
 
+/* Mobile-First Auto-Fit Compact Screenshot Capture (Active ONLY while exporting PNG) */
+[data-bsis-screenshot-compact="true"] table {
+  width: auto !important;
+  min-width: 100% !important;
+}
+[data-bsis-screenshot-compact="true"] table th,
+[data-bsis-screenshot-compact="true"] table td {
+  padding-left: 0.42rem !important;
+  padding-right: 0.42rem !important;
+  line-height: 1.38 !important;
+}
+[data-bsis-screenshot-compact="true"] [data-full-text-capture="true"] {
+  line-height: 1.4 !important;
+  word-break: break-word !important;
+}
+[data-bsis-screenshot-compact="true"] .bsis-col-resize-handle {
+  display: none !important;
+}
+
 /* Payment Status Badges (Light & Dark High-Contrast) */
 .pay-status-pill {
   display: inline-flex;

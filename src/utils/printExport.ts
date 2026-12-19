@@ -926,27 +926,47 @@ export interface PrintExportParams {
   onProgress?: (current: number, total: number) => void;
 }
 
+export interface ExportWideBoardOptions {
+  element: HTMLElement;
+  fileNameBase: string;
+  scale: ExportQualityScale;
+  /**
+   * Auto-fits capture width tightly to content (smaller & crisper on phones in Telegram/Messenger)
+   * while expanding if a table genuinely needs more room so zero text or names get clipped.
+   * Defaults to true.
+   */
+  compactAutoFit?: boolean;
+  /** Lower bound width (px) when compactAutoFit is active */
+  minWidthPx?: number;
+  /** Target upper bound width (px) for compact phone-friendly posters (expanded if table scrollWidth exceeds it) */
+  maxWidthPx?: number;
+}
+
 /**
- * Exports a potentially horizontally-scrollable report board element (e.g. ScreenshotReportBoard)
- * as a single high-resolution PNG at scale x2..x5 without clipping wide tables on mobile screens.
+ * Exports a potentially horizontally-scrollable report board element (e.g. ScreenshotReportBoard,
+ * AttendanceReportBoard) as a crisp, tightly Auto-Fit PNG at scale x2..x5 — keeping text big and
+ * readable on phone screens while guaranteeing no columns or Khmer names get clipped.
  */
 export async function exportWideBoardAsPng({
   element,
   fileNameBase,
   scale,
-}: {
-  element: HTMLElement;
-  fileNameBase: string;
-  scale: ExportQualityScale;
-}): Promise<void> {
+  compactAutoFit = true,
+  minWidthPx = 460,
+  maxWidthPx = 920,
+}: ExportWideBoardOptions): Promise<void> {
   if (!element || typeof document === 'undefined') return;
   const safeBase = sanitizeFileNameBase(fileNameBase);
   const fetchFn = createProxiedImageFetchFn(new Map<string, string>());
 
   const savedStyles: Array<{ el: HTMLElement; cssText: string }> = [];
+  const touched = new Set<HTMLElement>();
   const remember = (node: HTMLElement) => {
+    if (touched.has(node)) return;
+    touched.add(node);
     savedStyles.push({ el: node, cssText: node.style.cssText });
   };
+  const hadCompactAttr = element.hasAttribute('data-bsis-screenshot-compact');
 
   document.body.classList.add('exporting-print-sheets');
   try {
@@ -954,28 +974,66 @@ export async function exportWideBoardAsPng({
       await Promise.race([document.fonts.ready, sleep(1500)]);
     }
 
-    // Measure full natural width of any inner wide table so mobile viewports never clip columns
-    const innerTables = Array.from(element.querySelectorAll('table'));
-    const maxTableWidth = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
-    const currentWidth = Math.max(1, element.offsetWidth || Math.round(element.getBoundingClientRect().width));
-    const targetWidth = maxTableWidth > currentWidth ? maxTableWidth + 24 : currentWidth;
+    if (compactAutoFit) {
+      element.setAttribute('data-bsis-screenshot-compact', 'true');
+    }
 
-    if (targetWidth > currentWidth) {
-      remember(element);
-      element.style.width = `${targetWidth}px`;
-      element.style.maxWidth = 'none';
-      element.style.overflow = 'visible';
+    // Release inner horizontal scroll wrappers so tables can report their true natural width
+    const scrollWrappers = Array.from(element.querySelectorAll('div')).filter((div) => {
+      const ovx = window.getComputedStyle(div).overflowX;
+      return ovx === 'auto' || ovx === 'scroll';
+    });
+    for (const wrap of scrollWrappers) {
+      remember(wrap);
+      wrap.style.overflow = 'visible';
+      wrap.style.width = 'auto';
+    }
 
-      const scrollWrappers = Array.from(element.querySelectorAll('div')).filter((div) => {
-        const ovx = window.getComputedStyle(div).overflowX;
-        return ovx === 'auto' || ovx === 'scroll';
-      });
-      for (const wrap of scrollWrappers) {
-        remember(wrap);
-        wrap.style.overflow = 'visible';
-        wrap.style.width = 'auto';
-      }
+    remember(element);
+    element.style.maxWidth = 'none';
+    element.style.overflow = 'visible';
+
+    if (compactAutoFit) {
+      // Probe at maxWidthPx first so wide desktop cards shrink to a crisp phone-friendly width
+      // without unnecessary dead whitespace, and measure true table width inside that box.
+      element.style.width = `${maxWidthPx}px`;
+      element.style.minWidth = '0';
       await nextFrame();
+
+      const innerTables = Array.from(element.querySelectorAll('table'));
+      const maxTableWidth = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
+
+      let targetWidth = maxWidthPx;
+      if (maxTableWidth > 0) {
+        // Fit tightly around the actual table width; only expand past maxWidthPx if table genuinely overflows
+        targetWidth = Math.max(minWidthPx, maxTableWidth + 20);
+      } else {
+        // No tables (e.g. card grid): measure max text width cleanly inside probe box
+        const measuredContentW = Math.max(element.scrollWidth, minWidthPx);
+        targetWidth = Math.max(minWidthPx, Math.min(Math.max(maxWidthPx, measuredContentW), measuredContentW));
+      }
+
+      element.style.width = `${Math.ceil(targetWidth)}px`;
+      element.style.minWidth = `${Math.ceil(targetWidth)}px`;
+      await nextFrame();
+
+      // Safety re-check: if any table still overflows horizontally after fitting, expand just enough
+      const recheckTableW = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
+      if (recheckTableW > targetWidth - 12) {
+        const expanded = Math.ceil(recheckTableW + 20);
+        element.style.width = `${expanded}px`;
+        element.style.minWidth = `${expanded}px`;
+        await nextFrame();
+      }
+    } else {
+      const innerTables = Array.from(element.querySelectorAll('table'));
+      const maxTableWidth = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
+      const currentWidth = Math.max(1, element.offsetWidth || Math.round(element.getBoundingClientRect().width));
+      const targetWidth = maxTableWidth > currentWidth ? maxTableWidth + 24 : currentWidth;
+      if (targetWidth > currentWidth) {
+        element.style.width = `${targetWidth}px`;
+        await nextFrame();
+      }
     }
 
     await waitForImagesInElement(element);
@@ -993,6 +1051,9 @@ export async function exportWideBoardAsPng({
       canvas.height = 0;
     }
   } finally {
+    if (!hadCompactAttr) {
+      element.removeAttribute('data-bsis-screenshot-compact');
+    }
     for (let i = savedStyles.length - 1; i >= 0; i--) {
       savedStyles[i].el.style.cssText = savedStyles[i].cssText;
     }
