@@ -252,6 +252,7 @@ export default function AdminOverviewView({
   const [topicPrintRequests, setTopicPrintRequests] = useState<TopicPrintRequest[]>([]);
   const [allTrackers, setAllTrackers] = useState<ClassStudentTaskTracker[]>([]);
   const [homeworkPeriodFilter, setHomeworkPeriodFilter] = useState<'this_week' | 'this_month' | 'all'>('this_month');
+  const [homeworkKindFilter, setHomeworkKindFilter] = useState<'all' | 'homework' | 'task'>('all');
   const [homeworkModalState, setHomeworkModalState] = useState<{
     open: boolean;
     classId?: string | null;
@@ -541,9 +542,9 @@ export default function AdminOverviewView({
         classes: allClassesList,
         allStudents: students,
         periodFilter: homeworkPeriodFilter,
-        kindFilter: 'homework',
+        kindFilter: homeworkKindFilter,
       }),
-    [allTrackers, allClassesList, students, homeworkPeriodFilter]
+    [allTrackers, allClassesList, students, homeworkPeriodFilter, homeworkKindFilter]
   );
 
   // 4. Teacher Visibility Dropdown & Filtered Teacher Reports
@@ -1880,10 +1881,10 @@ export default function AdminOverviewView({
         )}
       </DashboardSection>
 
-      {/* 2b. School-wide Homework Overview Across All Classes (Cloudflare R2) */}
+      {/* 2b. School-wide Homework & Tasks Overview Across All Classes (Cloudflare R2) */}
       <DashboardSection
-        title="កិច្ចការផ្ទះរួមតាមថ្នាក់នីមួយៗ"
-        subtitle="ពិនិត្យមើលថ្នាក់បានដាក់ / មិនទាន់ដាក់ Homework និងអត្រាសិស្សធ្វើរួច (Cloudflare R2)"
+        title="កិច្ចការផ្ទះ & កិច្ចការរួមតាមថ្នាក់នីមួយៗ"
+        subtitle="រាប់ទាំងកំពុងធ្វើ និងបានបញ្ចប់ (Homework & Task) តាមពេលវេលាដែលជ្រើសមើល"
         icon="book-open"
         accentColor="#2563eb"
         badge={`${homeworkOverview.summary.classesWithItems}/${homeworkOverview.summary.totalClasses} ថ្នាក់`}
@@ -1895,7 +1896,9 @@ export default function AdminOverviewView({
                 style={{
                   display: 'inline-flex',
                   borderRadius: '9px',
-                  border: '1px solid var(--border-color)',
+                  borderWidth: '1px',
+                  borderStyle: 'solid',
+                  borderColor: 'var(--border-color)',
                   overflow: 'hidden',
                   background: 'var(--bg-secondary)',
                 }}
@@ -1913,8 +1916,9 @@ export default function AdminOverviewView({
                     onClick={() => setHomeworkPeriodFilter(pk)}
                     style={{
                       padding: '0.34rem 0.65rem',
-                      border: 'none',
-                      borderRight: idx < 2 ? '1px solid var(--border-color)' : 'none',
+                      borderWidth: idx < 2 ? '0 1px 0 0' : '0',
+                      borderStyle: 'solid',
+                      borderColor: 'var(--border-color)',
                       background: homeworkPeriodFilter === pk ? '#2563eb' : 'transparent',
                       color: homeworkPeriodFilter === pk ? '#ffffff' : 'var(--text-secondary)',
                       fontSize: '0.75rem',
@@ -1927,11 +1931,54 @@ export default function AdminOverviewView({
                 ))}
               </div>
 
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.24rem 0.56rem', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
-                ✓ មាន Homework៖ {homeworkOverview.summary.classesWithItems} ថ្នាក់
+              <div
+                style={{
+                  display: 'inline-flex',
+                  borderRadius: '9px',
+                  borderWidth: '1px',
+                  borderStyle: 'solid',
+                  borderColor: 'var(--border-color)',
+                  overflow: 'hidden',
+                  background: 'var(--bg-secondary)',
+                }}
+              >
+                {(
+                  [
+                    ['all', 'ទាំងអស់'],
+                    ['homework', 'Homework'],
+                    ['task', 'Task'],
+                  ] as const
+                ).map(([kk, klbl], idx) => (
+                  <button
+                    key={kk}
+                    type="button"
+                    onClick={() => setHomeworkKindFilter(kk)}
+                    style={{
+                      padding: '0.34rem 0.6rem',
+                      borderWidth: idx < 2 ? '0 1px 0 0' : '0',
+                      borderStyle: 'solid',
+                      borderColor: 'var(--border-color)',
+                      background: homeworkKindFilter === kk ? '#4f46e5' : 'transparent',
+                      color: homeworkKindFilter === kk ? '#ffffff' : 'var(--text-secondary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {klbl}
+                  </button>
+                ))}
+              </div>
+
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.26rem', fontSize: '0.75rem', fontWeight: 700, padding: '0.24rem 0.56rem', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
+                <AppIcon name="check-circle" size={13} />
+                <span>មានកិច្ចការ៖ {homeworkOverview.summary.classesWithItems} ថ្នាក់</span>
               </span>
               <span
                 style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.26rem',
                   fontSize: '0.75rem',
                   fontWeight: 700,
                   padding: '0.24rem 0.56rem',
@@ -1943,10 +1990,14 @@ export default function AdminOverviewView({
                   color: homeworkOverview.summary.classesWithoutItems > 0 ? '#b45309' : '#059669',
                 }}
               >
-                ⏳ មិនទាន់មាន៖ {homeworkOverview.summary.classesWithoutItems} ថ្នាក់
+                <AppIcon name="clock" size={13} />
+                <span>មិនទាន់មាន៖ {homeworkOverview.summary.classesWithoutItems} ថ្នាក់</span>
               </span>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.24rem 0.56rem', borderRadius: '999px', background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb' }}>
-                📊 មធ្យមសិស្សធ្វើរួច៖ {homeworkOverview.summary.avgCompletionPct}% ({homeworkOverview.summary.totalItems} កិច្ចការ)
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.26rem', fontSize: '0.75rem', fontWeight: 700, padding: '0.24rem 0.56rem', borderRadius: '999px', background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb' }}>
+                <AppIcon name="bar-chart" size={13} />
+                <span>
+                  សរុប {homeworkOverview.summary.totalItems} កិច្ចការ (កំពុង {homeworkOverview.summary.totalActiveCount} • បញ្ចប់ {homeworkOverview.summary.totalCompletedCount}) • មធ្យម {homeworkOverview.summary.avgCompletionPct}%
+                </span>
               </span>
             </div>
 
@@ -2051,23 +2102,29 @@ export default function AdminOverviewView({
                           {grp.activeStudentsCount} សិស្ស
                         </div>
                       </div>
-                      <span
-                        style={{
-                          padding: '0.12rem 0.46rem',
-                          borderRadius: '999px',
-                          fontSize: '0.68rem',
-                          fontWeight: 800,
-                          background:
-                            grp.items.length > 0
-                              ? 'rgba(37, 99, 235, 0.14)'
-                              : 'rgba(245, 158, 11, 0.14)',
-                          color: grp.items.length > 0 ? '#2563eb' : '#d97706',
-                          whiteSpace: 'nowrap',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {grp.items.length > 0 ? `📚 ${grp.items.length} HW` : 'មិនទាន់មាន'}
-                      </span>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.16rem', flexShrink: 0 }}>
+                        <span
+                          style={{
+                            padding: '0.12rem 0.48rem',
+                            borderRadius: '999px',
+                            fontSize: '0.69rem',
+                            fontWeight: 800,
+                            background:
+                              grp.items.length > 0
+                                ? 'rgba(37, 99, 235, 0.14)'
+                                : 'rgba(245, 158, 11, 0.14)',
+                            color: grp.items.length > 0 ? '#2563eb' : '#d97706',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {grp.items.length > 0 ? `${grp.items.length} កិច្ចការ` : 'មិនទាន់មាន'}
+                        </span>
+                        {grp.items.length > 0 && (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                            កំពុង {grp.activeCount} • រួច {grp.completedCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {latest ? (
@@ -2097,12 +2154,13 @@ export default function AdminOverviewView({
                         <span
                           style={{
                             fontWeight: 800,
-                            color: latest.pct === 100 && latest.totalCount > 0 ? '#059669' : '#2563eb',
+                            color: latest.tracker.isCompleted || (latest.pct === 100 && latest.totalCount > 0) ? '#059669' : '#2563eb',
                             whiteSpace: 'nowrap',
                             flexShrink: 0,
                           }}
                         >
                           {latest.doneCount}/{latest.totalCount}
+                          {latest.tracker.isCompleted ? ' (រួច)' : ''}
                         </span>
                       </div>
                     ) : (

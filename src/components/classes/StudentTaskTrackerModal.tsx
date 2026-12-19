@@ -2622,8 +2622,8 @@ export default function StudentTaskTrackerModal({
                 {(
                   [
                     ['active', `កំពុងធ្វើ (${classCompletionCounts.active})`],
-                    ['completed', `✓ បានបញ្ចប់ (${classCompletionCounts.completed})`],
-                    ['all', `សរុប`],
+                    ['completed', `បានបញ្ចប់ (${classCompletionCounts.completed})`],
+                    ['all', `សរុប (${classCompletionCounts.active + classCompletionCounts.completed})`],
                   ] as const
                 ).map(([cKey, cLbl]) => (
                   <button

@@ -1011,6 +1011,9 @@ export interface ClassHomeworkOverviewGroup {
   activeStudentsCount: number;
   items: ClassHomeworkOverviewItem[];
   homeworkCount: number;
+  taskCount: number;
+  activeCount: number;
+  completedCount: number;
   avgCompletionPct: number;
 }
 
@@ -1020,6 +1023,9 @@ export interface ClassHomeworkOverviewSummary {
   classesWithoutItems: number;
   totalItems: number;
   totalHomeworkCount: number;
+  totalTaskCount: number;
+  totalActiveCount: number;
+  totalCompletedCount: number;
   avgCompletionPct: number;
   missingClasses: Array<{ cls: any; classId: string; className: string; teacherLabel: string }>;
 }
@@ -1106,6 +1112,9 @@ export function buildClassHomeworkOverview(params: {
   let pctItemsCount = 0;
   let totalItems = 0;
   let totalHomeworkCount = 0;
+  let totalTaskCount = 0;
+  let totalActiveCount = 0;
+  let totalCompletedCount = 0;
   let classesWithItems = 0;
   let matchedClassesCount = 0;
 
@@ -1159,6 +1168,9 @@ export function buildClassHomeworkOverview(params: {
         }
         totalItems += 1;
         if (tr.taskKind === 'homework') totalHomeworkCount += 1;
+        else totalTaskCount += 1;
+        if (tr.isCompleted) totalCompletedCount += 1;
+        else totalActiveCount += 1;
         return {
           tracker: tr,
           doneCount,
@@ -1180,6 +1192,11 @@ export function buildClassHomeworkOverview(params: {
         ? Math.round(itemMetrics.reduce((acc, it) => acc + it.pct, 0) / itemMetrics.length)
         : 0;
 
+    const homeworkCount = itemMetrics.filter((i) => i.tracker.taskKind === 'homework').length;
+    const taskCount = itemMetrics.length - homeworkCount;
+    const completedCount = itemMetrics.filter((i) => Boolean(i.tracker.isCompleted)).length;
+    const activeCount = itemMetrics.length - completedCount;
+
     classGroups.push({
       cls,
       classId,
@@ -1188,7 +1205,10 @@ export function buildClassHomeworkOverview(params: {
       teacherLabel,
       activeStudentsCount,
       items: itemMetrics,
-      homeworkCount: itemMetrics.filter((i) => i.tracker.taskKind === 'homework').length,
+      homeworkCount,
+      taskCount,
+      activeCount,
+      completedCount,
       avgCompletionPct,
     });
   });
@@ -1206,6 +1226,9 @@ export function buildClassHomeworkOverview(params: {
       classesWithoutItems: missingClasses.length,
       totalItems,
       totalHomeworkCount,
+      totalTaskCount,
+      totalActiveCount,
+      totalCompletedCount,
       avgCompletionPct: pctItemsCount > 0 ? Math.round(sumPct / pctItemsCount) : 0,
       missingClasses,
     },
