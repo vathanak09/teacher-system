@@ -334,10 +334,8 @@ function StudentRecommendationModalInner({
     mapGradeToLevelKey(String(currentStudent?.dynGrade || ''))
   );
 
-  // Phrase groups filter (default to first group so mobile stays compact)
-  const [selectedGroupId, setSelectedGroupId] = useState<string>(
-    () => templateBank.phraseGroups[0]?.id || 'ALL'
-  );
+  // Phrase groups filter (default to all groups)
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('ALL');
   const [isGroupDropdownOpen, setIsGroupDropdownOpen] = useState<boolean>(false);
   const groupDropdownRef = useRef<HTMLDivElement | null>(null);
   const [phraseSearch, setPhraseSearch] = useState<string>('');
@@ -1004,24 +1002,76 @@ function StudentRecommendationModalInner({
           </div>
         </div>
 
-        {/* Body — responsive 2-column grid */}
+        {/* Body — desktop sticky 2-column grid, mobile single scroll with frozen summary+editor */}
         <div
-          style={{
-            flex: 1,
-            overflowY: 'auto',
-            padding: '0.9rem 1rem',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))',
-            gap: '0.95rem',
-            alignItems: 'start',
-          }}
+          style={
+            isMobile
+              ? {
+                  flex: 1,
+                  overflowY: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.65rem',
+                  padding: '0 0.75rem 0.75rem 0.75rem',
+                  position: 'relative',
+                }
+              : {
+                  flex: 1,
+                  overflowY: 'auto',
+                  padding: '0.9rem 1rem',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))',
+                  gap: '0.95rem',
+                  alignItems: 'start',
+                }
+          }
         >
-          {/* Left Column: Student Summary + Editor + Quick History Preview */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0 }}>
+          {/* Left Column: Student Summary + Editor (frozen on scroll) + Quick History Preview */}
+          <div
+            style={
+              isMobile
+                ? { display: 'contents' }
+                : {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.75rem',
+                    minWidth: 0,
+                    position: 'sticky',
+                    top: 0,
+                  }
+            }
+          >
+            {/* Frozen Top Block: Student Summary Card + Active Editor */}
+            <div
+              style={
+                isMobile
+                  ? {
+                      position: 'sticky',
+                      top: 0,
+                      zIndex: 30,
+                      background: 'var(--modal-bg, #ffffff)',
+                      margin: '0 -0.75rem',
+                      padding: '0.6rem 0.75rem 0.55rem 0.75rem',
+                      borderWidth: '0 0 1px 0',
+                      borderStyle: 'solid',
+                      borderColor: 'var(--border-color)',
+                      boxShadow: '0 6px 14px rgba(15, 23, 42, 0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.5rem',
+                    }
+                  : {
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.75rem',
+                      minWidth: 0,
+                    }
+              }
+            >
             {/* Student Summary Card */}
             <div
               style={{
-                padding: '0.7rem 0.85rem',
+                padding: isMobile ? '0.52rem 0.65rem' : '0.7rem 0.85rem',
                 borderRadius: '11px',
                 background: 'var(--bg-secondary)',
                 borderWidth: '1px',
@@ -1029,7 +1079,7 @@ function StudentRecommendationModalInner({
                 borderColor: 'var(--border-color)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.45rem',
+                gap: isMobile ? '0.32rem' : '0.45rem',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.55rem', flexWrap: 'wrap' }}>
@@ -1239,7 +1289,7 @@ function StudentRecommendationModalInner({
               </div>
 
               <textarea
-                rows={6}
+                rows={isMobile ? 3 : 6}
                 value={draftText}
                 onChange={(e) => {
                   setDraftText(e.target.value);
@@ -1250,15 +1300,15 @@ function StudentRecommendationModalInner({
                 placeholder="វាយមតិណែនាំ ឬចុចជ្រើសពីគម្រូស្រាប់ៗ/មតិជាក្រុមនៅខាងស្ដាំ..."
                 style={{
                   width: '100%',
-                  padding: '0.68rem 0.78rem',
+                  padding: isMobile ? '0.5rem 0.65rem' : '0.68rem 0.78rem',
                   borderRadius: '10px',
                   borderWidth: '1.5px',
                   borderStyle: 'solid',
                   borderColor: isTooLong ? '#d97706' : 'var(--border-color)',
                   background: 'var(--input-bg, var(--modal-bg, #ffffff))',
                   color: 'var(--text-primary)',
-                  fontSize: '0.88rem',
-                  lineHeight: 1.65,
+                  fontSize: isMobile ? '0.82rem' : '0.88rem',
+                  lineHeight: isMobile ? 1.5 : 1.65,
                   resize: 'vertical',
                   outline: 'none',
                   fontFamily: 'inherit',
@@ -1376,7 +1426,7 @@ function StudentRecommendationModalInner({
                 </div>
               )}
 
-              {statusMessage && (
+              {!isMobile && statusMessage && (
                 <div
                   style={{
                     display: 'flex',
@@ -1391,6 +1441,7 @@ function StudentRecommendationModalInner({
                   <span>{statusMessage}</span>
                 </div>
               )}
+            </div>
             </div>
 
             {/* Compact Latest Prior Month Quick Copy */}
@@ -1698,7 +1749,7 @@ function StudentRecommendationModalInner({
                             top: 'calc(100% + 5px)',
                             left: 0,
                             right: 0,
-                            zIndex: 50,
+                            zIndex: 20,
                             maxHeight: isMobile ? '52vh' : '300px',
                             overflowY: 'auto',
                             borderRadius: '10px',
