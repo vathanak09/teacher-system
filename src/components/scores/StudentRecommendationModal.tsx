@@ -14,6 +14,7 @@ import {
   isStandardYearMonth,
   normalizeEvaluationValue,
 } from '@/components/scores/scoreColumns';
+import { resolveSheetAssetSrc } from './MonthlyResultSheet';
 import {
   AutoRecommendationInputRow,
   GROUP_ACCENT_COLORS,
@@ -59,6 +60,8 @@ export interface RecommendationScoreRecord {
 
 export interface StudentRecommendationModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
+  allStudents?: any[];
   onClose: () => void;
   students: RecommendationScoreRecord[];
   initialScoreId: string | null;
@@ -143,6 +146,8 @@ function inferScaleMax(values: number[]): number {
 
 export default function StudentRecommendationModal({
   isOpen,
+  isAdmin = false,
+  allStudents = [],
   onClose,
   students,
   initialScoreId,
@@ -168,6 +173,8 @@ export default function StudentRecommendationModal({
   return createPortal(
     <StudentRecommendationModalInner
       key={`${classId}_${selectedMonth}_${initialScoreId || 'first'}`}
+      isAdmin={isAdmin}
+      allStudents={allStudents}
       onClose={onClose}
       students={students}
       initialScoreId={initialScoreId}
@@ -191,6 +198,8 @@ interface InnerProps extends Omit<StudentRecommendationModalProps, 'isOpen'> {
 }
 
 function StudentRecommendationModalInner({
+  isAdmin = false,
+  allStudents = [],
   onClose,
   students,
   initialScoreId,
@@ -211,7 +220,38 @@ function StudentRecommendationModalInner({
   }, [students, initialScoreId]);
 
   const [activeIndex, setActiveIndex] = useState<number>(initialIndex);
+  const [photoFailedForId, setPhotoFailedForId] = useState<string>('');
   const currentStudent = students[activeIndex] || students[0] || null;
+
+  const currentStudentPhotoSrc = useMemo(() => {
+    if (!currentStudent) return '';
+    const directPhoto = String(currentStudent.photo || currentStudent.photoLink || '').trim();
+    if (directPhoto) return resolveSheetAssetSrc(directPhoto) || '';
+    const ids = new Set(
+      [
+        currentStudent.studentDocId,
+        currentStudent.studentId,
+        currentStudent.studentIdCode,
+        currentStudent.displayStudentCode,
+      ]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean)
+    );
+    const nameLower = String(currentStudent.displayFullName || currentStudent.fullName || '')
+      .trim()
+      .toLowerCase();
+    const matched = allStudents.find((st) => {
+      if (!st) return false;
+      const stIds = [st.id, st.studentId, st.studentIdCode]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      if (stIds.some((id) => ids.has(id))) return true;
+      const stName = String(st.fullName || '').trim().toLowerCase();
+      return Boolean(nameLower && stName && stName === nameLower);
+    });
+    const raw = String(matched?.photo || matched?.photoLink || '').trim();
+    return raw ? resolveSheetAssetSrc(raw) || '' : '';
+  }, [currentStudent, allStudents]);
 
   const numericMaxByCol = useMemo(() => {
     const map = new Map<string, number>();
@@ -451,11 +491,15 @@ function StudentRecommendationModalInner({
 
   const handleRegenerateAuto = () => {
     const autoText = getAutoTextForStudent(currentStudent);
+    if (!autoText) {
+      setStatusMessage('មិនទាន់មានពិន្ទុ ឬការវាយតម្លៃមុខវិជ្ជាណាមួយសម្រាប់បង្កើតមតិស្វ័យប្រវត្តិទេ');
+      return;
+    }
     setDraftText(autoText);
     setDraftMode('auto');
     setCopiedFromMonth('');
     setIsDirty(true);
-    setStatusMessage('បានបង្កើតមតិស្វ័យប្រវត្តិឡើងវិញតាមលទ្ធផលសិស្ស');
+    setStatusMessage('បានបង្កើតមតិស្វ័យប្រវត្តិឡើងវិញតាមពិន្ទុ & ការវាយតម្លៃដែលមាន');
   };
 
   const handleResetToAutoAndSave = async () => {
@@ -557,6 +601,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleSaveLevelItemEdit = async (itemId: string) => {
+    if (!isAdmin) return;
     const t = editingLevelItemText.trim();
     if (!t) return;
     const nextBank: RecommendationTemplateBank = {
@@ -574,6 +619,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleDeleteLevelItem = async (itemId: string) => {
+    if (!isAdmin) return;
     const ok = await confirmFn({
       title: 'លុបគម្រូមតិ',
       message: 'តើអ្នកពិតជាចង់លុបគម្រូមតិនេះមែនទេ?',
@@ -612,6 +658,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleSaveGroupRename = async (groupId: string) => {
+    if (!isAdmin) return;
     const name = editingGroupName.trim();
     if (!name) return;
     const nextBank: RecommendationTemplateBank = {
@@ -626,6 +673,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleDeleteGroup = async (groupId: string, labelKh: string) => {
+    if (!isAdmin) return;
     const ok = await confirmFn({
       title: 'លុបក្រុមមតិ',
       message: `តើអ្នកពិតជាចង់លុបក្រុម "${labelKh}" និងឃ្លាទាំងអស់ក្នុងក្រុមនេះមែនទេ?`,
@@ -661,6 +709,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleSavePhraseEdit = async (groupId: string, phraseId: string) => {
+    if (!isAdmin) return;
     const text = editingPhraseText.trim();
     if (!text) return;
     const nextBank: RecommendationTemplateBank = {
@@ -680,6 +729,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleDeletePhrase = async (groupId: string, phraseId: string) => {
+    if (!isAdmin) return;
     const nextBank: RecommendationTemplateBank = {
       ...templateBank,
       phraseGroups: templateBank.phraseGroups.map((g) =>
@@ -692,6 +742,7 @@ function StudentRecommendationModalInner({
   };
 
   const handleResetTemplatesToDefault = async () => {
+    if (!isAdmin) return;
     const ok = await confirmFn({
       title: 'ស្ដារគម្រូដើមឡើងវិញ',
       message: 'តើអ្នកចង់ស្ដារក្រុម និងគម្រូមតិស្រាប់ៗទាំងអស់ទៅជាលំនាំដើមវិញមែនទេ? ឃ្លាដែលបានបន្ថែមថ្មីនឹងត្រូវជំនួស។',
@@ -925,28 +976,72 @@ function StudentRecommendationModalInner({
                 gap: '0.45rem',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <span style={{ fontWeight: 800, fontSize: '0.96rem' }}>{displayName}</span>
-                  {displayCode && (
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      ({displayCode})
-                    </span>
-                  )}
-                  {displayLevel && (
-                    <span
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.55rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+                  {currentStudentPhotoSrc && photoFailedForId !== currentStudent.id ? (
+                    <img
+                      src={currentStudentPhotoSrc}
+                      alt={displayName}
+                      onError={() => setPhotoFailedForId(currentStudent.id)}
                       style={{
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
-                        padding: '0.1rem 0.42rem',
-                        borderRadius: '999px',
-                        background: 'rgba(59, 130, 246, 0.1)',
+                        width: '44px',
+                        height: '44px',
+                        borderRadius: '10px',
+                        objectFit: 'cover',
+                        objectPosition: 'center top',
+                        borderWidth: '1.5px',
+                        borderStyle: 'solid',
+                        borderColor: 'var(--border-color)',
+                        background: 'var(--modal-bg, #ffffff)',
+                        flexShrink: 0,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '44px',
+                        height: '44px',
+                        borderRadius: '10px',
+                        background: 'linear-gradient(135deg, rgba(37,99,235,0.16), rgba(124,58,237,0.18))',
                         color: '#2563eb',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 800,
+                        fontSize: '0.95rem',
+                        borderWidth: '1px',
+                        borderStyle: 'solid',
+                        borderColor: 'rgba(37, 99, 235, 0.25)',
+                        flexShrink: 0,
                       }}
                     >
-                      {displayLevel}
-                    </span>
+                      {displayName.trim().slice(0, 1) || '?'}
+                    </div>
                   )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.16rem', minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 800, fontSize: '0.96rem' }}>{displayName}</span>
+                      {displayLevel && (
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '0.08rem 0.42rem',
+                            borderRadius: '999px',
+                            background: 'rgba(59, 130, 246, 0.1)',
+                            color: '#2563eb',
+                          }}
+                        >
+                          {displayLevel}
+                        </span>
+                      )}
+                    </div>
+                    {displayCode && (
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                        អត្តលេខ៖ {displayCode}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <span
                   style={{
@@ -1393,7 +1488,13 @@ function StudentRecommendationModalInner({
                   }}
                 >
                   <AppIcon name="sliders" size={13} />
-                  <span>{manageMode ? 'បញ្ចប់ការគ្រប់គ្រង' : 'គ្រប់គ្រងគម្រូ'}</span>
+                  <span>
+                    {manageMode
+                      ? 'បញ្ចប់'
+                      : isAdmin
+                        ? 'គ្រប់គ្រងគម្រូ'
+                        : 'បន្ថែមគម្រូ'}
+                  </span>
                 </button>
               )}
             </div>
@@ -1416,27 +1517,31 @@ function StudentRecommendationModalInner({
                 }}
               >
                 <span style={{ color: '#047857', fontWeight: 700 }}>
-                  របៀបគ្រប់គ្រង៖ អាចបន្ថែម កែ ឬលុបក្រុម និងគម្រូមតិ (រក្សាទុកក្នុងប្រព័ន្ធ)
+                  {isAdmin
+                    ? 'របៀបគ្រប់គ្រង៖ អាចបន្ថែម កែ ឬលុបក្រុម និងគម្រូមតិ (រក្សាទុកក្នុងប្រព័ន្ធ)'
+                    : 'គ្រូអាចបន្ថែមក្រុម និងគម្រូមតិថ្មីបាន (មិនអនុញ្ញាតឱ្យលុបទេ)'}
                 </span>
-                <button
-                  type="button"
-                  disabled={isSavingTemplates}
-                  onClick={() => void handleResetTemplatesToDefault()}
-                  style={{
-                    padding: '0.18rem 0.48rem',
-                    borderRadius: '6px',
-                    borderWidth: '1px',
-                    borderStyle: 'solid',
-                    borderColor: 'rgba(220, 38, 38, 0.35)',
-                    background: 'rgba(220, 38, 38, 0.08)',
-                    color: '#dc2626',
-                    fontSize: '0.69rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  ស្ដារដើម
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={isSavingTemplates}
+                    onClick={() => void handleResetTemplatesToDefault()}
+                    style={{
+                      padding: '0.18rem 0.48rem',
+                      borderRadius: '6px',
+                      borderWidth: '1px',
+                      borderStyle: 'solid',
+                      borderColor: 'rgba(220, 38, 38, 0.35)',
+                      background: 'rgba(220, 38, 38, 0.08)',
+                      color: '#dc2626',
+                      fontSize: '0.69rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ស្ដារដើម
+                  </button>
+                )}
               </div>
             )}
 
@@ -1708,7 +1813,7 @@ function StudentRecommendationModalInner({
                             </div>
                           )}
 
-                          {manageMode && editingGroupId !== grp.id && (
+                          {manageMode && isAdmin && editingGroupId !== grp.id && (
                             <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
                               <button
                                 type="button"
@@ -1756,7 +1861,7 @@ function StudentRecommendationModalInner({
                             const phraseEditKey = `${grp.id}__${ph.id}`;
                             const isAlreadyInDraft =
                               draftText.includes(ph.text.replace(/[។!?]+$/g, '').trim());
-                            if (manageMode && editingPhraseKey === phraseEditKey) {
+                            if (manageMode && isAdmin && editingPhraseKey === phraseEditKey) {
                               return (
                                 <div key={ph.id} style={{ display: 'inline-flex', gap: '0.25rem', width: '100%' }}>
                                   <input
@@ -1840,7 +1945,7 @@ function StudentRecommendationModalInner({
                                   {isAlreadyInDraft && <AppIcon name="check" size={11} strokeWidth={2.6} />}
                                   <span>{ph.text}</span>
                                 </button>
-                                {manageMode && (
+                                {manageMode && isAdmin && (
                                   <>
                                     <button
                                       type="button"
@@ -2036,7 +2141,7 @@ function StudentRecommendationModalInner({
                   ) : (
                     (templateBank.levelTemplates[selectedLevelKey] || []).map((item) => {
                       const meta = RECOMMENDATION_LEVEL_ORDER.find((m) => m.key === selectedLevelKey)!;
-                      if (manageMode && editingLevelItemId === item.id) {
+                      if (manageMode && isAdmin && editingLevelItemId === item.id) {
                         return (
                           <div
                             key={item.id}
@@ -2164,7 +2269,7 @@ function StudentRecommendationModalInner({
                                 ជំនួស
                               </button>
                             </div>
-                            {manageMode && (
+                            {manageMode && isAdmin && (
                               <div style={{ display: 'flex', gap: '0.25rem' }}>
                                 <button
                                   type="button"

@@ -492,14 +492,19 @@ export function smartAppendPhrase(current: string, phrase: string): string {
  * and the A5 Student Report Card print view.
  */
 export function buildSmartAutoRecommendationKh(input: AutoRecommendationInput): string {
-  const { rows, grade, absentCount = 0 } = input;
+  const { rows, grade } = input;
   const g = String(grade ?? '').trim().toUpperCase();
-  const subjectRows = rows.filter((r) => !r.isTrait);
-  const traitRows = rows.filter((r) => r.isTrait);
+  const scoredSubjects = rows.filter((r) => !r.isTrait && String(r.evaluation || '').trim() !== '');
+  const evaluatedTraits = rows.filter((r) => r.isTrait && String(r.evaluation || '').trim() !== '');
 
-  const poorSubjects = subjectRows.filter((r) => r.evaluation === 'ខ្សោយ').map((r) => r.labelKh);
-  const fairSubjects = subjectRows.filter((r) => r.evaluation === 'មធ្យម').map((r) => r.labelKh);
-  const weakTraits = traitRows
+  // Only auto-evaluate when there is at least one scored/evaluated subject or evaluated trait
+  if (scoredSubjects.length === 0 && evaluatedTraits.length === 0) {
+    return '';
+  }
+
+  const poorSubjects = scoredSubjects.filter((r) => r.evaluation === 'ខ្សោយ').map((r) => r.labelKh);
+  const fairSubjects = scoredSubjects.filter((r) => r.evaluation === 'មធ្យម').map((r) => r.labelKh);
+  const weakTraits = evaluatedTraits
     .filter((r) => r.evaluation === 'ខ្សោយ' || r.evaluation === 'មធ្យម')
     .map((r) => r.labelKh);
 
@@ -515,11 +520,12 @@ export function buildSmartAutoRecommendationKh(input: AutoRecommendationInput): 
         : `សូមជួយជំរុញ និងហ្វឹកហាត់បន្ថែមលើ៖ ${fairSubjects.slice(0, 4).join(' • ')}។`
     );
   }
-  if (parts.length === 0) {
+
+  if (parts.length === 0 && scoredSubjects.length > 0) {
     if (g === 'A') {
-      parts.push('សិស្សមានការសិក្សា និងវិន័យល្អប្រសើរណាស់! សូមបន្តការខិតខំប្រឹងប្រែង និងរក្សាលទ្ធផលឆ្នើមនេះបន្តទៀត។');
+      parts.push('សិស្សមានលទ្ធផលសិក្សាល្អប្រសើរណាស់! សូមបន្តការខិតខំប្រឹងប្រែង និងរក្សាលទ្ធផលឆ្នើមនេះបន្តទៀត។');
     } else if (g === 'B') {
-      parts.push('សិស្សមានការសិក្សា និងវិន័យល្អ។ សូមបន្តការខិតខំប្រឹងប្រែងដើម្បីឈានដល់កម្រិតល្អណាស់។');
+      parts.push('សិស្សមានលទ្ធផលសិក្សាល្អ។ សូមបន្តការខិតខំប្រឹងប្រែងដើម្បីឈានដល់កម្រិតល្អណាស់។');
     } else if (g === 'C') {
       parts.push('សិស្សមានការវិវត្តន៍ល្អ សូមបន្តការយកចិត្តទុកដាក់រៀនសូត្រ និងធ្វើកិច្ចការផ្ទះឱ្យបានទៀងទាត់។');
     } else if (g === 'D' || g === 'E') {
@@ -527,16 +533,14 @@ export function buildSmartAutoRecommendationKh(input: AutoRecommendationInput): 
     } else if (g === 'F') {
       parts.push('លទ្ធផលសិក្សានៅកម្រិតខ្សោយ សូមមាតាបិតាជួយតាមដាន និងពង្រឹងមេរៀនប្រចាំថ្ងៃ។');
     } else {
-      parts.push('សូមមាតាបិតាជួយតាមដាន និងលើកទឹកចិត្តដល់ការសិក្សារបស់សិស្សជាប្រចាំ។');
+      parts.push('លទ្ធផលសិក្សាដែលបានវាយតម្លៃមានការវិវត្តន៍ល្អ សូមបន្តការខិតខំប្រឹងប្រែងបន្ថែមទៀត។');
     }
   }
 
   if (weakTraits.length > 0) {
     parts.push(`គួរពង្រឹងបន្ថែមលើផ្នែក៖ ${weakTraits.slice(0, 3).join(', ')}។`);
-  }
-
-  if (absentCount >= 3) {
-    parts.push(`សូមជួយតាមដានវត្តមានសិស្ស (អវត្តមានឥតច្បាប់ ${absentCount} ដង)។`);
+  } else if (parts.length === 0 && evaluatedTraits.length > 0) {
+    parts.push('ការវាយតម្លៃអាកប្បកិរិយា និងសីលធម៌មានភាពល្អប្រសើរ។ សូមបន្តរក្សាភាពល្អនេះ។');
   }
 
   return parts.join(' ');

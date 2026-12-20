@@ -6296,6 +6296,8 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       {adminDefaultColsModal}
       <StudentRecommendationModal
         isOpen={isRecommendationModalOpen}
+        isAdmin={isAdminUser}
+        allStudents={allStudents}
         onClose={() => {
           setIsRecommendationModalOpen(false);
           setRecommendationInitialScoreId(null);
