@@ -20,6 +20,13 @@ import MonthlyResultPrintModal, { MonthlyResultBrandingConfig } from '@/componen
 import CertificatePrintModal, { CertificateBrandingConfig } from '@/components/scores/CertificatePrintModal';
 import HonorRollPrintModal from '@/components/scores/HonorRollPrintModal';
 import StudentReportCardModal from '@/components/scores/StudentReportCardModal';
+import StudentRecommendationModal, { type RecommendationScoreRecord } from '@/components/scores/StudentRecommendationModal';
+import {
+  RECOMMENDATION_TEMPLATES_SETTINGS_ID,
+  type RecommendationTemplateBank,
+  getDefaultRecommendationTemplateBank,
+  normalizeRecommendationTemplateBank,
+} from '@/components/scores/studentRecommendationModel';
 import AssignScoreLevelModal, { AssignableScoreStudent } from '@/components/scores/AssignScoreLevelModal';
 import ScoreEvalDropdown from '@/components/scores/ScoreEvalDropdown';
 import AdminDefaultColumnsModal from '@/components/scores/AdminDefaultColumnsModal';
@@ -360,6 +367,45 @@ export default function ScoresPage() {
   const [isHonorRollOpen, setIsHonorRollOpen] = useState(false);
   const [isStudentReportOpen, setIsStudentReportOpen] = useState(false);
   const [studentReportInitialStudentId, setStudentReportInitialStudentId] = useState<string | null>(null);
+  const [isRecommendationModalOpen, setIsRecommendationModalOpen] = useState(false);
+  const [recommendationInitialScoreId, setRecommendationInitialScoreId] = useState<string | null>(null);
+  const [recommendationModalStudents, setRecommendationModalStudents] = useState<RecommendationScoreRecord[]>([]);
+  const [recommendationTemplateBank, setRecommendationTemplateBank] = useState<RecommendationTemplateBank>(
+    () => getDefaultRecommendationTemplateBank()
+  );
+
+  const handleSaveRecommendationTemplates = useCallback(async (nextBank: RecommendationTemplateBank) => {
+    const stamped: RecommendationTemplateBank = {
+      ...nextBank,
+      updatedAt: new Date().toISOString(),
+      updatedBy: userName || role || '',
+    };
+    setRecommendationTemplateBank(stamped);
+    await settingsService.add(stamped, RECOMMENDATION_TEMPLATES_SETTINGS_ID);
+  }, [userName, role]);
+
+  const handleSaveStudentRecommendation = useCallback(async (
+    scoreId: string,
+    payload: {
+      recommendation: string;
+      recommendationMode: 'auto' | 'custom';
+      recommendationCopiedFrom?: string;
+    }
+  ) => {
+    const patch = {
+      recommendation: payload.recommendationMode === 'custom' ? payload.recommendation : '',
+      recommendationMode: payload.recommendationMode,
+      recommendationCopiedFrom: payload.recommendationMode === 'custom' ? (payload.recommendationCopiedFrom || '') : '',
+      recommendationUpdatedAt: new Date().toISOString(),
+      recommendationUpdatedBy: userName || role || '',
+    };
+    await scoreService.update(scoreId, patch);
+    setScores((prev) => prev.map((s) => (s.id === scoreId ? { ...s, ...patch } : s)));
+    setAllScores((prev) => prev.map((s) => (s.id === scoreId ? { ...s, ...patch } : s)));
+    setRecommendationModalStudents((prev) =>
+      prev.map((s) => (s.id === scoreId ? { ...s, ...patch } : s))
+    );
+  }, [userName, role]);
 
   const handleSaveScorePrintSettings = async (
     patch: MonthlyResultBrandingConfig | CertificateBrandingConfig
@@ -850,6 +896,14 @@ export default function ScoresPage() {
     'scores:student-report'
   );
   useBackClose(
+    isRecommendationModalOpen,
+    () => {
+      setIsRecommendationModalOpen(false);
+      setRecommendationInitialScoreId(null);
+    },
+    'scores:student-recommendation'
+  );
+  useBackClose(
     isCoeffModalOpen,
     () => {
       setIsCoeffModalOpen(false);
@@ -1152,6 +1206,9 @@ export default function ScoresPage() {
         setSettings(data);
       }
     });
+    const unsubRecTemplates = settingsService.subscribeOne(RECOMMENDATION_TEMPLATES_SETTINGS_ID, (data) => {
+      setRecommendationTemplateBank(normalizeRecommendationTemplateBank(data));
+    });
 
     const unsubClasses = classService.subscribeAll((data: any[]) => {
       const activeClasses = data.filter((c: any) => c.status !== 'បានបញ្ចប់');
@@ -1195,6 +1252,7 @@ export default function ScoresPage() {
 
     return () => {
       unsubSettings();
+      unsubRecTemplates();
       unsubClasses();
       unsubStudents();
       unsubTeachers();
@@ -3207,6 +3265,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       initialClassId={selectedClassId}
       initialStudentId={studentReportInitialStudentId}
       onSaveBrandingSettings={isAdminUser ? handleSaveScorePrintSettings : undefined}
+      onSaveStudentRecommendation={handleSaveStudentRecommendation}
     />
   ) : null;
 
@@ -5673,7 +5732,75 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
                           </td>
 
                           <td style={{ padding: '0.2rem', textAlign: 'center', border: '1px solid var(--border-color)' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.32rem' }}>
+                              {(() => {
+                                const hasCustomRec =
+                                  scoreRec.recommendationMode === 'custom' &&
+                                  String(scoreRec.recommendation || '').trim().length > 0;
+                                const recPreview = hasCustomRec
+                                  ? String(scoreRec.recommendation).trim().slice(0, 120)
+                                  : '';
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRecommendationModalStudents(sortedScores as RecommendationScoreRecord[]);
+                                      setRecommendationInitialScoreId(scoreRec.id);
+                                      setIsRecommendationModalOpen(true);
+                                    }}
+                                    style={{
+                                      position: 'relative',
+                                      background: hasCustomRec ? 'rgba(37, 99, 235, 0.14)' : 'rgba(100, 116, 139, 0.1)',
+                                      borderWidth: '1px',
+                                      borderStyle: 'solid',
+                                      borderColor: hasCustomRec ? 'rgba(37, 99, 235, 0.4)' : 'rgba(100, 116, 139, 0.28)',
+                                      borderRadius: '6px',
+                                      padding: '0.22rem 0.28rem',
+                                      cursor: 'pointer',
+                                      color: hasCustomRec ? '#2563eb' : 'var(--text-secondary)',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      transition: 'transform 0.2s, background 0.2s',
+                                    }}
+                                    onMouseEnter={(e) => {
+                                      e.currentTarget.style.transform = 'scale(1.12)';
+                                      e.currentTarget.style.background = hasCustomRec
+                                        ? 'rgba(37, 99, 235, 0.24)'
+                                        : 'rgba(37, 99, 235, 0.14)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                      e.currentTarget.style.transform = 'scale(1)';
+                                      e.currentTarget.style.background = hasCustomRec
+                                        ? 'rgba(37, 99, 235, 0.14)'
+                                        : 'rgba(100, 116, 139, 0.1)';
+                                    }}
+                                    title={
+                                      hasCustomRec
+                                        ? `មតិណែនាំ៖ ${recPreview}${String(scoreRec.recommendation).length > 120 ? '...' : ''}`
+                                        : 'បន្ថែម ឬកែមតិណែនាំសិស្ស (Recommendation)'
+                                    }
+                                  >
+                                    <AppIcon name="message-square" size={16} strokeWidth={2.2} />
+                                    {hasCustomRec && (
+                                      <span
+                                        style={{
+                                          position: 'absolute',
+                                          top: '-2px',
+                                          right: '-2px',
+                                          width: '7px',
+                                          height: '7px',
+                                          borderRadius: '999px',
+                                          background: '#059669',
+                                          borderWidth: '1px',
+                                          borderStyle: 'solid',
+                                          borderColor: '#ffffff',
+                                        }}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })()}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -6167,6 +6294,23 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       {honorRollModal}
       {certificateModal}
       {adminDefaultColsModal}
+      <StudentRecommendationModal
+        isOpen={isRecommendationModalOpen}
+        onClose={() => {
+          setIsRecommendationModalOpen(false);
+          setRecommendationInitialScoreId(null);
+        }}
+        students={recommendationModalStudents}
+        initialScoreId={recommendationInitialScoreId}
+        selectedMonth={selectedMonth}
+        classId={selectedClassId || ''}
+        classNameLabel={classes.find((c) => c.id === selectedClassId)?.className || ''}
+        activeSubjectColumns={activeSubjectColumns}
+        templateBank={recommendationTemplateBank}
+        onSaveTemplateBank={handleSaveRecommendationTemplates}
+        onSaveStudentRecommendation={handleSaveStudentRecommendation}
+        actorName={userName || role || ''}
+      />
     </div>
   );
 }

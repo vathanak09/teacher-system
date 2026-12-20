@@ -41,6 +41,7 @@ import {
   normalizeEvaluationValue,
   resolveClassColumnsConfig,
 } from './scoreColumns';
+import { buildSmartAutoRecommendationKh } from './studentRecommendationModel';
 
 export type ReportCardPaperMode = 'a4_landscape_2up' | 'a5_portrait_single';
 export type ReportCardSortMode = 'rank_asc' | 'name_asc' | 'student_id' | 'level_name';
@@ -337,6 +338,9 @@ export interface StudentReportCardData {
   permissionCount: number;
   absentCount: number;
   autoRecommendation: string;
+  scoreId?: string;
+  savedRecommendation?: string;
+  recommendationMode?: string;
 }
 
 export interface MonthlyAttendanceCountMap {
@@ -414,33 +418,15 @@ function buildAutoRecommendation(
   grade: string,
   absentCount: number
 ): string {
-  const poorItems = rows.filter((r) => r.evaluation === 'ខ្សោយ').map((r) => r.labelKh);
-  const fairItems = rows.filter((r) => r.evaluation === 'មធ្យម').map((r) => r.labelKh);
-  const parts: string[] = [];
-
-  if (poorItems.length > 0) {
-    parts.push(`សូមជួយពង្រឹងបន្ថែមលើ៖ ${poorItems.slice(0, 4).join(' • ')}។`);
-  }
-  if (fairItems.length > 0) {
-    parts.push(
-      poorItems.length > 0
-        ? `គួរហ្វឹកហាត់បន្ថែមលើ៖ ${fairItems.slice(0, 3).join(' • ')}។`
-        : `សូមជួយជំរុញ និងហ្វឹកហាត់បន្ថែមលើ៖ ${fairItems.slice(0, 4).join(' • ')}។`
-    );
-  }
-  if (parts.length === 0) {
-    if (grade === 'A' || grade === 'B') {
-      parts.push('សិស្សមានការសិក្សា និងវិន័យល្អប្រសើរ! សូមបន្តការខិតខំប្រឹងប្រែង និងរក្សាលទ្ធផលល្អនេះបន្តទៀត។');
-    } else if (rows.some((r) => r.evaluation)) {
-      parts.push('សិស្សមានការវិវត្តន៍ល្អ សូមបន្តការយកចិត្តទុកដាក់រៀនសូត្រ និងធ្វើកិច្ចការផ្ទះឱ្យបានទៀងទាត់។');
-    } else {
-      parts.push('សូមមាតាបិតាជួយតាមដាន និងលើកទឹកចិត្តដល់ការសិក្សារបស់សិស្សជាប្រចាំ។');
-    }
-  }
-  if (absentCount >= 3) {
-    parts.push(`សូមជួយតាមដានវត្តមានសិស្ស (អវត្តមានឥតច្បាប់ ${absentCount} ដង)។`);
-  }
-  return parts.join(' ');
+  return buildSmartAutoRecommendationKh({
+    rows: rows.map((r) => ({
+      labelKh: r.labelKh,
+      evaluation: r.evaluation,
+      isTrait: r.isTrait,
+    })),
+    grade,
+    absentCount,
+  });
 }
 
 export interface ReportCardSubjectFilterItem {
@@ -698,6 +684,10 @@ export function buildStudentReportCardsForClass({
       };
 
       const autoRecommendation = buildAutoRecommendation(evalRows, row.grade, attRec.absent);
+      const savedRecommendation =
+        sr && sr.recommendationMode === 'custom' && cleanStr(sr.recommendation)
+          ? cleanStr(sr.recommendation)
+          : '';
 
       cards.push({
         uid: `${pkt.packetKey}__${row.rowKey}`,
@@ -727,6 +717,9 @@ export function buildStudentReportCardsForClass({
         permissionCount: attRec.permission,
         absentCount: attRec.absent,
         autoRecommendation,
+        scoreId: cleanStr(sr?.id) || undefined,
+        savedRecommendation: savedRecommendation || undefined,
+        recommendationMode: cleanStr(sr?.recommendationMode) || undefined,
       });
     });
   });
@@ -912,7 +905,9 @@ export function StudentReportCardA5({
   const recommendationText =
     (customRecommendations[student.uid] !== undefined
       ? customRecommendations[student.uid]
-      : student.autoRecommendation) || '';
+      : student.savedRecommendation
+        ? student.savedRecommendation
+        : student.autoRecommendation) || '';
 
   const rowCount = student.evaluationRows.length;
   const compactRowPadY = rowCount >= 11 ? '0.65mm' : rowCount >= 9 ? '0.95mm' : '1.35mm';

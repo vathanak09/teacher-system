@@ -61,6 +61,14 @@ export interface StudentReportCardModalProps {
   initialClassId?: string | null;
   initialStudentId?: string | null;
   onSaveBrandingSettings?: (patch: MonthlyResultBrandingConfig) => Promise<void>;
+  onSaveStudentRecommendation?: (
+    scoreId: string,
+    payload: {
+      recommendation: string;
+      recommendationMode: 'auto' | 'custom';
+      recommendationCopiedFrom?: string;
+    }
+  ) => Promise<void>;
 }
 
 export default function StudentReportCardModal({
@@ -79,6 +87,7 @@ export default function StudentReportCardModal({
   initialClassId,
   initialStudentId,
   onSaveBrandingSettings,
+  onSaveStudentRecommendation,
 }: StudentReportCardModalProps) {
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [isClassMenuOpen, setIsClassMenuOpen] = useState(false);
@@ -139,6 +148,8 @@ export default function StudentReportCardModal({
   // Per-student custom recommendation editor
   const [editingRecUid, setEditingRecUid] = useState<string>('');
   const [customRecommendations, setCustomRecommendations] = useState<Record<string, string>>({});
+  const [isSavingRec, setIsSavingRec] = useState<boolean>(false);
+  const [recSaveNote, setRecSaveNote] = useState<string>('');
 
   // Live Attendance Data fetched from RTDB
   const [attendanceMap, setAttendanceMap] = useState<MonthlyAttendanceCountMap>({
@@ -2017,45 +2028,104 @@ export default function StudentReportCardModal({
                   value={
                     customRecommendations[editingStudentObj.uid] !== undefined
                       ? customRecommendations[editingStudentObj.uid]
-                      : editingStudentObj.autoRecommendation
+                      : editingStudentObj.savedRecommendation || editingStudentObj.autoRecommendation
                   }
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setRecSaveNote('');
                     setCustomRecommendations((prev) => ({
                       ...prev,
                       [editingStudentObj.uid]: e.target.value,
-                    }))
-                  }
+                    }));
+                  }}
                   style={{
                     ...fieldInputStyle,
                     resize: 'vertical',
                     lineHeight: 1.45,
                   }}
                 />
-                {customRecommendations[editingStudentObj.uid] !== undefined && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCustomRecommendations((prev) => {
-                        const next = { ...prev };
-                        delete next[editingStudentObj.uid];
-                        return next;
-                      })
-                    }
-                    style={{
-                      alignSelf: 'flex-end',
-                      padding: '0.16rem 0.5rem',
-                      borderRadius: '5px',
-                      border: '1px solid rgba(251, 191, 36, 0.45)',
-                      background: 'rgba(251, 191, 36, 0.14)',
-                      color: '#fde68a',
-                      fontSize: '0.68rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    ប្រើមតិណែនាំស្វ័យប្រវត្តិវិញ
-                  </button>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  {recSaveNote && (
+                    <span style={{ fontSize: '0.66rem', color: '#86efac', fontWeight: 700, marginRight: 'auto' }}>
+                      {recSaveNote}
+                    </span>
+                  )}
+                  {(customRecommendations[editingStudentObj.uid] !== undefined || Boolean(editingStudentObj.savedRecommendation)) && (
+                    <button
+                      type="button"
+                      disabled={isSavingRec}
+                      onClick={async () => {
+                        if (onSaveStudentRecommendation && editingStudentObj.scoreId) {
+                          setIsSavingRec(true);
+                          try {
+                            await onSaveStudentRecommendation(editingStudentObj.scoreId, {
+                              recommendation: '',
+                              recommendationMode: 'auto',
+                            });
+                            setRecSaveNote('ប្រើ Auto វិញរួច');
+                          } finally {
+                            setIsSavingRec(false);
+                          }
+                        }
+                        setCustomRecommendations((prev) => {
+                          const next = { ...prev };
+                          delete next[editingStudentObj.uid];
+                          return next;
+                        });
+                      }}
+                      style={{
+                        padding: '0.18rem 0.5rem',
+                        borderRadius: '5px',
+                        borderWidth: '1px',
+                        borderStyle: 'solid',
+                        borderColor: 'rgba(251, 191, 36, 0.45)',
+                        background: 'rgba(251, 191, 36, 0.14)',
+                        color: '#fde68a',
+                        fontSize: '0.67rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ប្រើ Auto វិញ
+                    </button>
+                  )}
+                  {onSaveStudentRecommendation && editingStudentObj.scoreId && (
+                    <button
+                      type="button"
+                      disabled={isSavingRec}
+                      onClick={async () => {
+                        const textToSave = (
+                          customRecommendations[editingStudentObj.uid] !== undefined
+                            ? customRecommendations[editingStudentObj.uid]
+                            : editingStudentObj.savedRecommendation || editingStudentObj.autoRecommendation
+                        ).trim();
+                        setIsSavingRec(true);
+                        try {
+                          await onSaveStudentRecommendation(editingStudentObj.scoreId!, {
+                            recommendation: textToSave,
+                            recommendationMode: textToSave ? 'custom' : 'auto',
+                          });
+                          setRecSaveNote('បានរក្សាទុកចូលប្រព័ន្ធ!');
+                        } finally {
+                          setIsSavingRec(false);
+                        }
+                      }}
+                      style={{
+                        padding: '0.18rem 0.56rem',
+                        borderRadius: '5px',
+                        borderWidth: '1px',
+                        borderStyle: 'solid',
+                        borderColor: 'rgba(52, 211, 153, 0.5)',
+                        background: 'rgba(16, 185, 129, 0.22)',
+                        color: '#a7f3d0',
+                        fontSize: '0.67rem',
+                        fontWeight: 700,
+                        cursor: isSavingRec ? 'wait' : 'pointer',
+                      }}
+                    >
+                      {isSavingRec ? 'កំពុង Save...' : 'រក្សាទុក'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </PrintStyleSidebar>
