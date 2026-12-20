@@ -334,9 +334,40 @@ function StudentRecommendationModalInner({
     mapGradeToLevelKey(String(currentStudent?.dynGrade || ''))
   );
 
-  // Phrase groups filter
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('ALL');
+  // Phrase groups filter (default to first group so mobile stays compact)
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(
+    () => templateBank.phraseGroups[0]?.id || 'ALL'
+  );
+  const [isGroupDropdownOpen, setIsGroupDropdownOpen] = useState<boolean>(false);
+  const groupDropdownRef = useRef<HTMLDivElement | null>(null);
   const [phraseSearch, setPhraseSearch] = useState<string>('');
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    if (mq.addEventListener) {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
+  }, []);
+
+  useEffect(() => {
+    if (!isGroupDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (groupDropdownRef.current && !groupDropdownRef.current.contains(e.target as Node)) {
+        setIsGroupDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [isGroupDropdownOpen]);
 
   // Template management state
   const [manageMode, setManageMode] = useState<boolean>(false);
@@ -754,10 +785,35 @@ function StudentRecommendationModalInner({
     await persistBank(getDefaultRecommendationTemplateBank(), 'បានស្ដារគម្រូមតិដើមឡើងវិញ');
   };
 
+  const activeGroupObj = useMemo(
+    () =>
+      selectedGroupId === 'ALL'
+        ? null
+        : templateBank.phraseGroups.find((g) => g.id === selectedGroupId) || null,
+    [selectedGroupId, templateBank.phraseGroups]
+  );
+
+  const cycleGroup = (dir: -1 | 1) => {
+    const groups = templateBank.phraseGroups;
+    if (groups.length === 0) return;
+    const order = ['ALL', ...groups.map((g) => g.id)];
+    const curIdx = order.indexOf(selectedGroupId);
+    const nextIdx = (curIdx < 0 ? 0 : curIdx + dir + order.length) % order.length;
+    setSelectedGroupId(order[nextIdx]);
+  };
+
+  const totalPhraseCount = useMemo(
+    () => templateBank.phraseGroups.reduce((acc, g) => acc + g.phrases.length, 0),
+    [templateBank.phraseGroups]
+  );
+
   const filteredPhraseGroups = useMemo(() => {
     const q = phraseSearch.trim().toLowerCase();
-    return templateBank.phraseGroups
-      .filter((g) => selectedGroupId === 'ALL' || g.id === selectedGroupId)
+    // Auto-search across all groups when query is entered so users never miss a phrase
+    const baseGroups = q
+      ? templateBank.phraseGroups
+      : templateBank.phraseGroups.filter((g) => selectedGroupId === 'ALL' || g.id === selectedGroupId);
+    return baseGroups
       .map((g) => ({
         ...g,
         phrases: q
@@ -1547,83 +1603,335 @@ function StudentRecommendationModalInner({
 
             {/* TAB 1: Grouped Quick Phrases */}
             {activeTab === 'groups' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.58rem' }}>
-                {/* Search input */}
-                <div style={{ position: 'relative' }}>
-                  <AppIcon
-                    name="search"
-                    size={14}
-                    style={{
-                      position: 'absolute',
-                      left: '0.6rem',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      color: 'var(--text-secondary)',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                  <input
-                    type="text"
-                    value={phraseSearch}
-                    onChange={(e) => setPhraseSearch(e.target.value)}
-                    placeholder="ស្វែងរកឃ្លាមតិ (ឧ. រពឹស, កិច្ចការ, អាន)..."
-                    style={{
-                      width: '100%',
-                      padding: '0.4rem 0.65rem 0.4rem 1.95rem',
-                      borderRadius: '8px',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: 'var(--border-color)',
-                      background: 'var(--input-bg, var(--modal-bg, #ffffff))',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.78rem',
-                      outline: 'none',
-                    }}
-                  />
-                </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                {/* Compact Group Dropdown + Quick Prev/Next + Search */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: isMobile ? '1fr' : 'minmax(220px, 1.15fr) minmax(180px, 1fr)',
+                    gap: '0.45rem',
+                    alignItems: 'center',
+                  }}
+                >
+                  {/* Group Dropdown Control */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: 0 }}>
+                    <div ref={groupDropdownRef} style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => setIsGroupDropdownOpen((v) => !v)}
+                        aria-haspopup="listbox"
+                        aria-expanded={isGroupDropdownOpen}
+                        style={{
+                          width: '100%',
+                          minHeight: '40px',
+                          padding: '0.38rem 0.65rem',
+                          borderRadius: '9px',
+                          borderWidth: '1.5px',
+                          borderStyle: 'solid',
+                          borderColor: isGroupDropdownOpen
+                            ? activeGroupObj?.color || '#2563eb'
+                            : activeGroupObj
+                              ? `${activeGroupObj.color}66`
+                              : 'var(--border-color)',
+                          background: 'var(--input-bg, var(--modal-bg, #ffffff))',
+                          color: 'var(--text-primary)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.45rem',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem', minWidth: 0, flex: 1 }}>
+                          <span
+                            style={{
+                              width: '10px',
+                              height: '10px',
+                              borderRadius: '999px',
+                              background: activeGroupObj ? activeGroupObj.color : '#2563eb',
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span
+                            style={{
+                              fontSize: '0.8rem',
+                              fontWeight: 700,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {activeGroupObj ? activeGroupObj.labelKh : 'ក្រុមទាំងអស់'}
+                          </span>
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+                          <span
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                              padding: '0.08rem 0.42rem',
+                              borderRadius: '999px',
+                              background: activeGroupObj ? `${activeGroupObj.color}18` : 'rgba(37, 99, 235, 0.12)',
+                              color: activeGroupObj ? activeGroupObj.color : '#2563eb',
+                            }}
+                          >
+                            {activeGroupObj ? activeGroupObj.phrases.length : totalPhraseCount}
+                          </span>
+                          <AppIcon
+                            name="chevron-down"
+                            size={15}
+                            style={{
+                              color: 'var(--text-secondary)',
+                              transform: isGroupDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                              transition: 'transform 0.16s ease',
+                            }}
+                          />
+                        </span>
+                      </button>
 
-                {/* Group filter chips */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedGroupId('ALL')}
-                    style={{
-                      padding: '0.2rem 0.5rem',
-                      borderRadius: '999px',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: selectedGroupId === 'ALL' ? '#2563eb' : 'var(--border-color)',
-                      background: selectedGroupId === 'ALL' ? '#2563eb' : 'var(--modal-bg, #ffffff)',
-                      color: selectedGroupId === 'ALL' ? '#ffffff' : 'var(--text-secondary)',
-                      fontSize: '0.7rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    ទាំងអស់ ({templateBank.phraseGroups.length})
-                  </button>
-                  {templateBank.phraseGroups.map((g) => (
+                      {isGroupDropdownOpen && (
+                        <div
+                          role="listbox"
+                          style={{
+                            position: 'absolute',
+                            top: 'calc(100% + 5px)',
+                            left: 0,
+                            right: 0,
+                            zIndex: 50,
+                            maxHeight: isMobile ? '52vh' : '300px',
+                            overflowY: 'auto',
+                            borderRadius: '10px',
+                            background: 'var(--modal-bg, #ffffff)',
+                            borderWidth: '1px',
+                            borderStyle: 'solid',
+                            borderColor: 'var(--border-color)',
+                            boxShadow: '0 14px 36px rgba(15, 23, 42, 0.2)',
+                            padding: '0.3rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.16rem',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={selectedGroupId === 'ALL'}
+                            onClick={() => {
+                              setSelectedGroupId('ALL');
+                              setIsGroupDropdownOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              minHeight: '38px',
+                              padding: '0.38rem 0.56rem',
+                              borderRadius: '7px',
+                              borderWidth: '0',
+                              background: selectedGroupId === 'ALL' ? 'rgba(37, 99, 235, 0.12)' : 'transparent',
+                              color: selectedGroupId === 'ALL' ? '#2563eb' : 'var(--text-primary)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.45rem',
+                              fontSize: '0.78rem',
+                              fontWeight: selectedGroupId === 'ALL' ? 800 : 600,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem' }}>
+                              <span
+                                style={{
+                                  width: '9px',
+                                  height: '9px',
+                                  borderRadius: '999px',
+                                  background: '#2563eb',
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <span>ក្រុមទាំងអស់ ({templateBank.phraseGroups.length} ក្រុម)</span>
+                            </span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.7rem', opacity: 0.85 }}>
+                              <span>{totalPhraseCount}</span>
+                              {selectedGroupId === 'ALL' && <AppIcon name="check" size={13} strokeWidth={2.6} />}
+                            </span>
+                          </button>
+
+                          <div
+                            style={{
+                              height: '1px',
+                              background: 'var(--border-color)',
+                              margin: '0.18rem 0.3rem',
+                            }}
+                          />
+
+                          {templateBank.phraseGroups.map((g) => {
+                            const isSel = selectedGroupId === g.id;
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                role="option"
+                                aria-selected={isSel}
+                                onClick={() => {
+                                  setSelectedGroupId(g.id);
+                                  setIsGroupDropdownOpen(false);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  minHeight: '38px',
+                                  padding: '0.38rem 0.56rem',
+                                  borderRadius: '7px',
+                                  borderWidth: '0',
+                                  background: isSel ? `${g.color}18` : 'transparent',
+                                  color: isSel ? g.color : 'var(--text-primary)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '0.45rem',
+                                  fontSize: '0.78rem',
+                                  fontWeight: isSel ? 800 : 600,
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                }}
+                              >
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem', minWidth: 0 }}>
+                                  <span
+                                    style={{
+                                      width: '9px',
+                                      height: '9px',
+                                      borderRadius: '999px',
+                                      background: g.color,
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {g.labelKh}
+                                  </span>
+                                </span>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.7rem', flexShrink: 0 }}>
+                                  <span style={{ opacity: 0.85 }}>{g.phrases.length}</span>
+                                  {isSel && <AppIcon name="check" size={13} strokeWidth={2.6} />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
                     <button
-                      key={g.id}
                       type="button"
-                      onClick={() => setSelectedGroupId(g.id)}
+                      title="ក្រុមមុន"
+                      aria-label="ក្រុមមុន"
+                      onClick={() => cycleGroup(-1)}
                       style={{
-                        padding: '0.2rem 0.5rem',
-                        borderRadius: '999px',
+                        width: '36px',
+                        height: '40px',
+                        borderRadius: '9px',
                         borderWidth: '1px',
                         borderStyle: 'solid',
-                        borderColor: selectedGroupId === g.id ? g.color : 'var(--border-color)',
-                        background: selectedGroupId === g.id ? g.color : 'var(--modal-bg, #ffffff)',
-                        color: selectedGroupId === g.id ? '#ffffff' : 'var(--text-primary)',
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
+                        borderColor: 'var(--border-color)',
+                        background: 'var(--modal-bg, #ffffff)',
+                        color: 'var(--text-primary)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         cursor: 'pointer',
+                        flexShrink: 0,
                       }}
                     >
-                      {g.labelKh} ({g.phrases.length})
+                      <AppIcon name="chevron-left" size={15} />
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      title="ក្រុមបន្ទាប់"
+                      aria-label="ក្រុមបន្ទាប់"
+                      onClick={() => cycleGroup(1)}
+                      style={{
+                        width: '36px',
+                        height: '40px',
+                        borderRadius: '9px',
+                        borderWidth: '1px',
+                        borderStyle: 'solid',
+                        borderColor: 'var(--border-color)',
+                        background: 'var(--modal-bg, #ffffff)',
+                        color: 'var(--text-primary)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <AppIcon name="chevron-right" size={15} />
+                    </button>
+                  </div>
+
+                  {/* Search Input */}
+                  <div style={{ position: 'relative', minWidth: 0 }}>
+                    <AppIcon
+                      name="search"
+                      size={14}
+                      style={{
+                        position: 'absolute',
+                        left: '0.62rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: 'var(--text-secondary)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      value={phraseSearch}
+                      onChange={(e) => setPhraseSearch(e.target.value)}
+                      placeholder="ស្វែងរកឃ្លាមតិ..."
+                      style={{
+                        width: '100%',
+                        minHeight: '40px',
+                        padding: phraseSearch ? '0.4rem 1.9rem 0.4rem 1.95rem' : '0.4rem 0.65rem 0.4rem 1.95rem',
+                        borderRadius: '9px',
+                        borderWidth: '1px',
+                        borderStyle: 'solid',
+                        borderColor: 'var(--border-color)',
+                        background: 'var(--input-bg, var(--modal-bg, #ffffff))',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.78rem',
+                        outline: 'none',
+                      }}
+                    />
+                    {phraseSearch && (
+                      <button
+                        type="button"
+                        aria-label="សម្អាតពាក្យស្វែងរក"
+                        onClick={() => setPhraseSearch('')}
+                        style={{
+                          position: 'absolute',
+                          right: '0.42rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          borderWidth: '0',
+                          background: 'transparent',
+                          color: 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          padding: '0.18rem',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <AppIcon name="x" size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {phraseSearch.trim().length > 0 && (
+                  <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                    កំពុងស្វែងរកគ្រប់ក្រុមទាំងអស់ ({filteredPhraseGroups.reduce((a, g) => a + g.phrases.length, 0)} ឃ្លា)
+                  </div>
+                )}
 
                 {/* Add New Group Form (manage mode) */}
                 {manageMode && (
@@ -1715,12 +2023,12 @@ function StudentRecommendationModalInner({
                 {/* Groups & Clickable Phrase Chips */}
                 <div
                   style={{
-                    maxHeight: '380px',
-                    overflowY: 'auto',
+                    maxHeight: isMobile ? undefined : '380px',
+                    overflowY: isMobile ? 'visible' : 'auto',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '0.55rem',
-                    paddingRight: '0.2rem',
+                    paddingRight: isMobile ? '0' : '0.2rem',
                   }}
                 >
                   {filteredPhraseGroups.length === 0 ? (
@@ -1928,15 +2236,15 @@ function StudentRecommendationModalInner({
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
-                                    gap: '0.22rem',
-                                    padding: '0.24rem 0.54rem',
+                                    gap: '0.24rem',
+                                    padding: isMobile ? '0.36rem 0.66rem' : '0.24rem 0.54rem',
                                     borderRadius: '999px',
                                     borderWidth: '1px',
                                     borderStyle: 'solid',
                                     borderColor: isAlreadyInDraft ? '#059669' : `${grp.color}44`,
                                     background: isAlreadyInDraft ? 'rgba(5, 150, 105, 0.12)' : `${grp.color}10`,
                                     color: isAlreadyInDraft ? '#047857' : 'var(--text-primary)',
-                                    fontSize: '0.73rem',
+                                    fontSize: isMobile ? '0.78rem' : '0.73rem',
                                     fontWeight: 600,
                                     cursor: 'pointer',
                                     textAlign: 'left',
@@ -2045,7 +2353,15 @@ function StudentRecommendationModalInner({
             {/* TAB 2: Level Templates (Poor -> Excellent) */}
             {activeTab === 'levels' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.58rem' }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: isMobile ? 'nowrap' : 'wrap',
+                    overflowX: isMobile ? 'auto' : 'visible',
+                    gap: '0.32rem',
+                    paddingBottom: isMobile ? '0.2rem' : '0',
+                  }}
+                >
                   {RECOMMENDATION_LEVEL_ORDER.map((meta) => {
                     const isSelected = selectedLevelKey === meta.key;
                     const isRecommendedForStudent = studentMappedLevelKey === meta.key;
@@ -2058,7 +2374,7 @@ function StudentRecommendationModalInner({
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.26rem',
-                          padding: '0.28rem 0.56rem',
+                          padding: isMobile ? '0.34rem 0.62rem' : '0.28rem 0.56rem',
                           borderRadius: '8px',
                           borderWidth: isRecommendedForStudent ? '1.5px' : '1px',
                           borderStyle: 'solid',
@@ -2068,6 +2384,8 @@ function StudentRecommendationModalInner({
                           fontSize: '0.72rem',
                           fontWeight: 700,
                           cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
                         }}
                       >
                         <span>{meta.labelKh}</span>
@@ -2126,12 +2444,12 @@ function StudentRecommendationModalInner({
 
                 <div
                   style={{
-                    maxHeight: '380px',
-                    overflowY: 'auto',
+                    maxHeight: isMobile ? undefined : '380px',
+                    overflowY: isMobile ? 'visible' : 'auto',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '0.42rem',
-                    paddingRight: '0.2rem',
+                    paddingRight: isMobile ? '0' : '0.2rem',
                   }}
                 >
                   {(templateBank.levelTemplates[selectedLevelKey] || []).length === 0 ? (
@@ -2441,6 +2759,32 @@ function StudentRecommendationModalInner({
         </div>
 
         {/* Footer Actions */}
+        {isMobile && statusMessage && (
+          <div
+            style={{
+              padding: '0.36rem 1rem',
+              background: 'rgba(5, 150, 105, 0.12)',
+              borderWidth: '1px 0 0 0',
+              borderStyle: 'solid',
+              borderColor: 'rgba(5, 150, 105, 0.3)',
+              color: '#047857',
+              fontSize: '0.74rem',
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.4rem',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+              <AppIcon name="check-circle" size={13} />
+              <span>{statusMessage}</span>
+            </span>
+            <span style={{ fontSize: '0.69rem', opacity: 0.9 }}>
+              {charCount}/{MAX_RECOMMENDED_CHARS}
+            </span>
+          </div>
+        )}
         <div
           style={{
             display: 'flex',
