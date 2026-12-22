@@ -7,10 +7,14 @@ import { AppIcon } from '@/components/AppIcons';
 import {
   LessonPrintPage,
   LessonPrintPreset,
+  PostAttachedFile,
+  PostGoogleDocAttachment,
+  PostPdfAttachment,
   groupPrintPagesIntoDocuments,
 } from '@/components/print-doc/printDocTypes';
 import PrintDocEditor from '@/components/print-doc/PrintDocEditor';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import PostAttachedFilesTab from '@/components/print-doc/PostAttachedFilesTab';
 import WordStyleTypographyBar, { WordStyleActiveTypography } from '@/components/WordStyleTypographyBar';
 import { ensureGoogleFontsInHtmlLoaded } from '@/utils/editorFonts';
 import {
@@ -71,7 +75,7 @@ if (typeof window !== 'undefined') {
   }
 }
 
-export type AdvancedEditorTab = 'print' | 'html' | 'word';
+export type AdvancedEditorTab = 'print' | 'html' | 'word' | 'files';
 
 interface AdvancedEditorProps {
   content: string;
@@ -102,6 +106,14 @@ interface AdvancedEditorProps {
   isPostOwner?: boolean;
   postAuthorName?: string;
   onQuickSavePrintPages?: (pages: LessonPrintPage[], dirtyDocIds?: string[]) => Promise<void> | void;
+  /** General attached files (Cloudflare R2 uploads, Drive links, external URLs) */
+  attachedFiles?: PostAttachedFile[];
+  onAttachedFilesChange?: (files: PostAttachedFile[]) => void;
+  onRemoveSavedR2Key?: (storageKey: string) => void;
+  pdfFiles?: PostPdfAttachment[];
+  googleDocs?: PostGoogleDocAttachment[];
+  onOpenPdfSection?: () => void;
+  onOpenGoogleDocsSection?: () => void;
 }
 
 export default function AdvancedEditor({
@@ -130,6 +142,13 @@ export default function AdvancedEditor({
   isPostOwner,
   postAuthorName,
   onQuickSavePrintPages,
+  attachedFiles,
+  onAttachedFilesChange,
+  onRemoveSavedR2Key,
+  pdfFiles,
+  googleDocs,
+  onOpenPdfSection,
+  onOpenGoogleDocsSection,
 }: AdvancedEditorProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
@@ -159,7 +178,7 @@ export default function AdvancedEditor({
 
   // Keep internal tab synchronized when uncontrolled and editorMode changes
   useEffect(() => {
-    if (activeTab === undefined && internalTab !== 'print') {
+    if (activeTab === undefined && internalTab !== 'print' && internalTab !== 'files') {
       setInternalTab(editorMode);
     }
   }, [editorMode, activeTab, internalTab]);
@@ -476,6 +495,11 @@ export default function AdvancedEditor({
   const safePrintPages = printPages || [];
   const safePrintDocsCount = groupPrintPagesIntoDocuments(safePrintPages).length;
   const showPrintTab = Boolean(onPrintPagesChange);
+  const safeAttachedFiles = attachedFiles || [];
+  const safePdfFiles = pdfFiles || [];
+  const safeGoogleDocs = googleDocs || [];
+  const totalAttachedCount = safeAttachedFiles.length + safePdfFiles.length + safeGoogleDocs.length;
+  const showFilesTab = allowPostContentEdit && Boolean(onAttachedFilesChange);
 
   return (
     <div className="advanced-editor" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -556,9 +580,45 @@ export default function AdvancedEditor({
               Word Style
             </button>
             )}
+            {showFilesTab && (
+            <button
+              type="button"
+              onClick={() => handleSelectTab('files')}
+              style={{
+                padding: '0.45rem 0.85rem',
+                borderRadius: '8px',
+                border: currentTab === 'files' ? 'none' : '1px solid rgba(13, 148, 136, 0.35)',
+                background: currentTab === 'files' ? '#0d9488' : 'rgba(13, 148, 136, 0.08)',
+                color: currentTab === 'files' ? '#ffffff' : '#0f766e',
+                fontWeight: 700,
+                fontSize: '0.86rem',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+              }}
+            >
+              <AppIcon name="folder" size={15} />
+              <span>ឯកសារភ្ជាប់</span>
+              {totalAttachedCount > 0 && (
+                <span
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    padding: '0.08rem 0.42rem',
+                    borderRadius: '999px',
+                    background: currentTab === 'files' ? 'rgba(255,255,255,0.22)' : '#0d9488',
+                    color: '#ffffff',
+                  }}
+                >
+                  {totalAttachedCount}
+                </span>
+              )}
+            </button>
+            )}
           </div>
 
-          {currentTab !== 'print' && (
+          {currentTab !== 'print' && currentTab !== 'files' && (
             <button
               type="button"
               onClick={() => setShowEmbedBar((v) => !v)}
@@ -583,7 +643,7 @@ export default function AdvancedEditor({
           )}
         </div>
 
-        {currentTab !== 'print' && showEmbedBar && (
+        {currentTab !== 'print' && currentTab !== 'files' && showEmbedBar && (
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', paddingTop: '0.35rem', borderTop: '1px dashed var(--border-color)' }}>
             <input 
               type="text" 
@@ -698,8 +758,23 @@ export default function AdvancedEditor({
 
       </div>
 
+      {/* Attached Files Mode */}
+      {currentTab === 'files' && onAttachedFilesChange && (
+        <PostAttachedFilesTab
+          files={safeAttachedFiles}
+          onChange={onAttachedFilesChange}
+          onRemoveSavedR2Key={onRemoveSavedR2Key}
+          postCode={postCode}
+          postId={postId}
+          pdfFiles={safePdfFiles}
+          googleDocs={safeGoogleDocs}
+          onOpenPdfSection={onOpenPdfSection}
+          onOpenGoogleDocsSection={onOpenGoogleDocsSection}
+        />
+      )}
+
       {/* Embedded Codes Manager */}
-      {currentTab !== 'print' && embeddedCodes && embeddedCodes.length > 0 && (
+      {currentTab !== 'print' && currentTab !== 'files' && embeddedCodes && embeddedCodes.length > 0 && (
         <div style={{ marginTop: '1rem', background: 'rgba(59, 130, 246, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px dashed rgba(59, 130, 246, 0.3)' }}>
           <h4 style={{ margin: '0 0 1rem 0', color: '#3b82f6', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>

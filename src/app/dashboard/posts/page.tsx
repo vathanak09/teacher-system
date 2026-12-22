@@ -25,9 +25,11 @@ import {
 import {
   getPrintDocumentCount,
   getPrintPageCount,
+  hasSavedAttachedFiles,
   hasSavedGoogleDocs,
   hasSavedPdfFiles,
   hasSavedPrintPages,
+  normalizePostAttachedFiles,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 import { useBackClose } from '@/utils/useBackClose';
@@ -152,7 +154,7 @@ export default function PostsManagementPage() {
     }
   };
 
-  const openEditModal = (post: any, initialTab?: 'print' | 'html' | 'word') => {
+  const openEditModal = (post: any, initialTab?: 'print' | 'html' | 'word' | 'files') => {
     const coll = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
     const params = new URLSearchParams({
       id: String(post.id),
@@ -595,6 +597,34 @@ export default function PostsManagementPage() {
                           <span>{post.pdfFiles.length}</span>
                         </button>
                       )}
+                      {hasSavedAttachedFiles(post) && (() => {
+                        const attCount = normalizePostAttachedFiles(post.attachedFiles).length;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openReadModal(post);
+                            }}
+                            className="btn"
+                            style={{
+                              padding: '0.3rem 0.5rem',
+                              background: 'rgba(13, 148, 136, 0.12)',
+                              color: '#0f766e',
+                              border: '1px solid rgba(13, 148, 136, 0.3)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.24rem',
+                              fontSize: '0.76rem',
+                              fontWeight: 700,
+                            }}
+                            title={`បើកមើលឯកសារភ្ជាប់ (${attCount})`}
+                          >
+                            <AppIcon name="folder" size={14} />
+                            <span>{attCount}</span>
+                          </button>
+                        );
+                      })()}
                       {hasSavedPrintPages(post) && (
                         <button
                           type="button"

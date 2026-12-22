@@ -12,9 +12,11 @@ import { AppIcon } from '@/components/AppIcons';
 import {
   getPrintDocumentCount,
   getPrintPageCount,
+  hasSavedAttachedFiles,
   hasSavedGoogleDocs,
   hasSavedPdfFiles,
   hasSavedPrintPages,
+  normalizePostAttachedFiles,
   normalizePostGoogleDocs,
   normalizePostPdfFiles,
 } from '@/components/print-doc/printDocTypes';
@@ -23,6 +25,7 @@ import {
   canAddPrintPageToPost,
   canEditPostContent,
 } from '@/components/print-doc/printDocPermissions';
+import PostAttachedFilesViewer from '@/components/print-doc/PostAttachedFilesViewer';
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
 import PostPdfWebViewer from '@/components/print-doc/PostPdfWebViewer';
 import PostViewAsTextPanel from '@/components/print-doc/PostViewAsTextPanel';
@@ -605,8 +608,13 @@ export default function DashboardPostViewPage(props: { params: Promise<{ code: s
         <PostPdfWebViewer pdfFiles={normalizePostPdfFiles(post.pdfFiles)} />
       )}
 
+      {/* Attached Files Viewer (Cloudflare R2 files & external/Drive links) */}
+      {hasSavedAttachedFiles(post) && (
+        <PostAttachedFilesViewer files={normalizePostAttachedFiles(post.attachedFiles)} />
+      )}
+
       {/* Content */}
-      {((!hasSavedPdfFiles(post) && !hasSavedGoogleDocs(post)) || hasPostBodyContent) && (
+      {((!hasSavedPdfFiles(post) && !hasSavedGoogleDocs(post) && !hasSavedAttachedFiles(post)) || hasPostBodyContent) && (
       <div 
         ref={contentAreaRef}
         id="post-content-area" 

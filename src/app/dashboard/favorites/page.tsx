@@ -16,9 +16,11 @@ import { AppIcon } from '@/components/AppIcons';
 import {
   getPrintDocumentCount,
   getPrintPageCount,
+  hasSavedAttachedFiles,
   hasSavedGoogleDocs,
   hasSavedPdfFiles,
   hasSavedPrintPages,
+  normalizePostAttachedFiles,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
 import {
@@ -313,6 +315,34 @@ export default function FavoritesPage() {
                         <span>PDF ({post.pdfFiles.length})</span>
                       </button>
                     )}
+                    {hasSavedAttachedFiles(post) && (() => {
+                      const attCount = normalizePostAttachedFiles(post.attachedFiles).length;
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openReadModal(post);
+                          }}
+                          className="btn"
+                          style={{
+                            padding: '0.32rem 0.55rem',
+                            background: 'rgba(13, 148, 136, 0.12)',
+                            color: '#0f766e',
+                            border: '1px solid rgba(13, 148, 136, 0.3)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.26rem',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                          }}
+                          title={`បើកមើលឯកសារភ្ជាប់ (${attCount})`}
+                        >
+                          <AppIcon name="folder" size={14} />
+                          <span>Files ({attCount})</span>
+                        </button>
+                      );
+                    })()}
                     {hasSavedPrintPages(post) && (
                       <button
                         type="button"

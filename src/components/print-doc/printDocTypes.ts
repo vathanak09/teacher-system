@@ -1825,6 +1825,19 @@ export type {
   PostGoogleDocAttachment,
 } from '@/utils/googleDocs';
 
+export {
+  generatePostAttachedFileId,
+  normalizePostAttachedFiles,
+  serializePostAttachedFilesForDb,
+  hasSavedAttachedFiles,
+  countPostAllAttachments,
+} from '@/utils/postAttachments';
+export type {
+  PostAttachedFile,
+  PostAttachedFileKind,
+  PostAttachedFileSource,
+} from '@/utils/postAttachments';
+
 export function buildPdfViewProxyUrl(pdf: PostPdfAttachment, download = false): string {
   const qs = new URLSearchParams({
     url: pdf.url,

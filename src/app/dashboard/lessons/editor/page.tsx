@@ -19,6 +19,7 @@ import {
   GoogleDocDisplayMode,
   LessonPrintPage,
   LessonPrintPreset,
+  PostAttachedFile,
   PostGoogleDocAttachment,
   PostPdfAttachment,
   buildPdfViewProxyUrl,
@@ -27,18 +28,21 @@ import {
   generatePostPdfId,
   groupPrintPagesIntoDocuments,
   isGoogleDocUrl,
+  normalizePostAttachedFiles,
   normalizePostGoogleDocs,
   normalizePostPdfFiles,
   normalizePrintPagesList,
   normalizePrintPresetsList,
   parseGoogleDocUrl,
   resolveGoogleDocAttachmentUrls,
+  serializePostAttachedFilesForDb,
   serializePostGoogleDocsForDb,
   serializePostPdfFilesForDb,
   serializePrintPagesForDb,
   serializePrintPresetsForDb,
   stripUndefinedDeep,
 } from '@/components/print-doc/printDocTypes';
+import { isPostAttachmentR2Key } from '@/utils/postAttachments';
 import {
   buildTeacherSafeMergedPrintPages,
   canAddPrintPageToPost,
@@ -108,7 +112,11 @@ function LessonEditorPageInner() {
   const [editingPostAuthorId, setEditingPostAuthorId] = useState<string>('');
   const [editorMode, setEditorMode] = useState<'word' | 'html'>('word');
   const [editorTab, setEditorTab] = useState<AdvancedEditorTab>(
-    modeParam === 'addPrintPage' || tabParam === 'print' || tabParam === 'html' || tabParam === 'word'
+    modeParam === 'addPrintPage' ||
+      tabParam === 'print' ||
+      tabParam === 'html' ||
+      tabParam === 'word' ||
+      tabParam === 'files'
       ? modeParam === 'addPrintPage'
         ? 'print'
         : (tabParam as AdvancedEditorTab)
@@ -117,6 +125,8 @@ function LessonEditorPageInner() {
   const [printPages, setPrintPages] = useState<LessonPrintPage[]>([]);
   const originalPrintPagesRef = useRef<LessonPrintPage[]>([]);
   const [printPresets, setPrintPresets] = useState<LessonPrintPreset[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<PostAttachedFile[]>([]);
+  const pendingDeleteR2KeysRef = useRef<Set<string>>(new Set());
   const [pdfFiles, setPdfFiles] = useState<PostPdfAttachment[]>([]);
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [pdfUrlInput, setPdfUrlInput] = useState('');
@@ -232,6 +242,9 @@ function LessonEditorPageInner() {
         const normalizedGoogleDocs = normalizePostGoogleDocs(found.googleDocs);
         setGoogleDocs(normalizedGoogleDocs);
         if (normalizedGoogleDocs.length > 0) setShowGoogleDocsSection(true);
+        const normalizedAttached = normalizePostAttachedFiles(found.attachedFiles);
+        setAttachedFiles(normalizedAttached);
+        pendingDeleteR2KeysRef.current.clear();
         setCoverPhotoField(found.coverPhoto || '');
 
         // Handle 1-click formatted text import from "View as Text" -> Print Page
@@ -256,10 +269,25 @@ function LessonEditorPageInner() {
 
         if (modeParam === 'addPrintPage') {
           setEditorTab('print');
-        } else if (tabParam === 'print' || tabParam === 'html' || tabParam === 'word') {
+        } else if (
+          tabParam === 'print' ||
+          tabParam === 'html' ||
+          tabParam === 'word' ||
+          tabParam === 'files'
+        ) {
           setEditorTab(tabParam);
+        } else if (!strippedContent && normalizedPrint.length > 0) {
+          setEditorTab('print');
+        } else if (
+          !strippedContent &&
+          normalizedPrint.length === 0 &&
+          normalizedPdfs.length === 0 &&
+          normalizedGoogleDocs.length === 0 &&
+          normalizedAttached.length > 0
+        ) {
+          setEditorTab('files');
         } else {
-          setEditorTab(!strippedContent && normalizedPrint.length > 0 ? 'print' : savedMode);
+          setEditorTab(savedMode);
         }
       } catch (err) {
         console.error('Error loading post for editing:', err);
@@ -617,6 +645,7 @@ function LessonEditorPageInner() {
         printDocumentCount: printGroups.length,
         pdfFiles: serializePostPdfFilesForDb(pdfFiles),
         googleDocs: serializePostGoogleDocsForDb(finalGoogleDocs),
+        attachedFiles: serializePostAttachedFilesForDb(attachedFiles),
       });
 
       if (editingIdParam) {
@@ -641,6 +670,21 @@ function LessonEditorPageInner() {
         if (safePrintPagesForSave.length > 0 || printPresets.length > 0) {
           await savePostPrintData(postCategory, newId, safePrintPagesForSave, printPresets);
         }
+      }
+
+      // Clean up R2 files removed during this edit only after DB save succeeds
+      const keysToDelete = Array.from(pendingDeleteR2KeysRef.current).filter((k) =>
+        isPostAttachmentR2Key(k)
+      );
+      if (keysToDelete.length > 0) {
+        const stillUsed = new Set(
+          attachedFiles.map((f) => f.storageKey).filter((k): k is string => Boolean(k))
+        );
+        const { deleteR2File } = await import('@/services/db/StorageService');
+        await Promise.allSettled(
+          keysToDelete.filter((k) => !stillUsed.has(k)).map((k) => deleteR2File(k))
+        );
+        pendingDeleteR2KeysRef.current.clear();
       }
 
       router.push(returnTo);
@@ -1933,6 +1977,25 @@ function LessonEditorPageInner() {
           isPostOwner={canEditPostBodyAndMeta}
           postAuthorName={editingPostAuthor}
           onQuickSavePrintPages={editingIdParam ? handleQuickSavePrintPages : undefined}
+          attachedFiles={attachedFiles}
+          onAttachedFilesChange={setAttachedFiles}
+          onRemoveSavedR2Key={(key) => {
+            if (isPostAttachmentR2Key(key)) {
+              pendingDeleteR2KeysRef.current.add(key);
+            }
+          }}
+          pdfFiles={pdfFiles}
+          googleDocs={googleDocs}
+          onOpenPdfSection={() => {
+            setFocusMode(false);
+            setShowPdfSection(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenGoogleDocsSection={() => {
+            setFocusMode(false);
+            setShowGoogleDocsSection(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       </div>
 
