@@ -410,6 +410,64 @@ export default function TeacherDashboardView({
             <span>ថ្នាក់រៀន</span>
           </Link>
         </div>
+
+        {/* Compact Monthly Duties Guide Shortcut (Helpful for all teachers & new teachers) */}
+        <Link
+          href="/dashboard/teacher-guide"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.65rem',
+            padding: '0.55rem 0.85rem',
+            borderRadius: '12px',
+            border: '1px solid rgba(15, 118, 110, 0.28)',
+            background: 'linear-gradient(135deg, rgba(15, 118, 110, 0.09) 0%, rgba(2, 132, 199, 0.07) 100%)',
+            textDecoration: 'none',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+            <span
+              style={{
+                width: '28px',
+                height: '28px',
+                borderRadius: '8px',
+                background: 'linear-gradient(135deg, #0f766e, #0284c7)',
+                color: '#ffffff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <AppIcon name="book-open" size={14} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1.25 }}>
+                មគ្គុទ្ទេសក៍កិច្ចការគ្រូប្រចាំខែ (A4)
+              </div>
+              <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)', lineHeight: 1.25 }}>
+                ពន្យល់ការងារប្រចាំថ្ងៃ សប្តាហ៍ ប្រឡង និងជំហានសម្រាប់គ្រូថ្មី • ព្រីនបានភ្លាម
+              </div>
+            </div>
+          </div>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.2rem',
+              fontSize: '0.73rem',
+              fontWeight: 800,
+              color: '#0f766e',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            <span>បើកមើល</span>
+            <AppIcon name="chevron-right" size={14} />
+          </span>
+        </Link>
       </div>
 
       {/* 1.5 Persistent Exam Schedule Notice Reminder Banner */}

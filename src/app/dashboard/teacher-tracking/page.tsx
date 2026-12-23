@@ -1690,6 +1690,30 @@ export default function TeacherTrackingPage() {
 
           <button
             type="button"
+            onClick={() =>
+              router.push(`/dashboard/teacher-guide?month=${encodeURIComponent(monthKey)}`)
+            }
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.55rem 0.9rem',
+              borderRadius: '10px',
+              border: '1px solid rgba(15, 118, 110, 0.35)',
+              background: 'rgba(15, 118, 110, 0.08)',
+              color: '#0f766e',
+              fontWeight: 700,
+              fontSize: '0.83rem',
+              cursor: 'pointer',
+            }}
+            title="បើកមគ្គុទ្ទេសក៍កិច្ចការគ្រូប្រចាំខែ (A4) សម្រាប់ពន្យល់គ្រូ និងគ្រូថ្មី"
+          >
+            <AppIcon name="book-open" size={16} />
+            <span>មគ្គុទ្ទេសក៍ A4</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportExcel}
             style={{
               display: 'inline-flex',

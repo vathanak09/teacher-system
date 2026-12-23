@@ -807,6 +807,27 @@ export default function AdminOverviewView({
             <AppIcon name="user-check" size={15} />
             <span>តាមដានការងារគ្រូ</span>
           </Link>
+
+          <Link
+            href="/dashboard/teacher-guide"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              padding: '0.46rem 0.82rem',
+              borderRadius: '10px',
+              border: '1px solid rgba(15, 118, 110, 0.35)',
+              background: 'rgba(15, 118, 110, 0.08)',
+              color: '#0f766e',
+              fontWeight: 700,
+              fontSize: '0.79rem',
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <AppIcon name="book-open" size={15} />
+            <span>មគ្គុទ្ទេសក៍គ្រូ (A4)</span>
+          </Link>
         </div>
       </div>
 

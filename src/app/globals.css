@@ -5113,3 +5113,72 @@ th.bsis-resizable-th {
     padding: 0.44rem 0.52rem;
   }
 }
+
+/* ==========================================================================
+   Printable Teacher Monthly Guide (A4 Portrait Poster & Checklist)
+   ========================================================================== */
+#teacher-guide-print-portal-root {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 210mm;
+  pointer-events: none;
+  z-index: -1;
+}
+
+@page teacherGuideA4 {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  body.printing-teacher-guide > *:not(#teacher-guide-print-portal-root) {
+    display: none !important;
+  }
+
+  body.printing-teacher-guide {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-teacher-guide #teacher-guide-print-portal-root {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: 210mm !important;
+    pointer-events: auto !important;
+    z-index: auto !important;
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-teacher-guide .teacher-guide-sheets-stack {
+    display: block !important;
+    gap: 0 !important;
+  }
+
+  body.printing-teacher-guide .teacher-guide-a4-sheet {
+    page: teacherGuideA4;
+    width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-height: 297mm !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    page-break-after: always;
+    break-after: page;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-teacher-guide .teacher-guide-a4-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
