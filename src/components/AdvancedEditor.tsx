@@ -410,6 +410,9 @@ export default function AdvancedEditor({
       } else if (savedSel && savedSel.length > 0) {
         startIdx = Math.min(savedSel.index, totalLen);
         sliceLen = Math.min(savedSel.length, Math.max(0, totalLen - startIdx));
+      } else {
+        alert('សូមអូសជ្រើសអក្សរដែលចង់ដាក់ 3 ភាសាជាមុនសិន!');
+        return;
       }
     }
 
@@ -432,6 +435,53 @@ export default function AdvancedEditor({
       if (spec.fontSize !== null && Number.isFinite(spec.fontSize)) {
         editor.formatText(runStart, runLen, 'size', false, 'user');
         editor.formatText(runStart, runLen, 'customSize', `${spec.fontSize}px`, 'user');
+      }
+    }
+    if (!applyAll) {
+      lastQuillSelectionRef.current = { index: startIdx, length: sliceLen };
+      try {
+        editor.setSelection(startIdx, sliceLen, 'silent');
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const clearWordLangTypography = (applyAll = false) => {
+    const editor = quillRef.current?.getEditor?.();
+    if (!editor) return;
+    const totalLen = Math.max(0, editor.getLength() - 1);
+    if (totalLen <= 0) return;
+
+    let startIdx = 0;
+    let sliceLen = totalLen;
+
+    if (!applyAll) {
+      const liveSel = editor.getSelection();
+      const savedSel = lastQuillSelectionRef.current;
+      if (liveSel && liveSel.length > 0) {
+        startIdx = liveSel.index;
+        sliceLen = liveSel.length;
+      } else if (savedSel && savedSel.length > 0) {
+        startIdx = Math.min(savedSel.index, totalLen);
+        sliceLen = Math.min(savedSel.length, Math.max(0, totalLen - startIdx));
+      } else {
+        alert('សូមអូសជ្រើសអក្សរដែលចង់បិទ 3 ភាសាជាមុនសិន!');
+        return;
+      }
+    }
+
+    if (sliceLen <= 0) return;
+    editor.formatText(startIdx, sliceLen, 'font', false, 'user');
+    editor.formatText(startIdx, sliceLen, 'customFont', false, 'user');
+    editor.formatText(startIdx, sliceLen, 'size', false, 'user');
+    editor.formatText(startIdx, sliceLen, 'customSize', false, 'user');
+    if (!applyAll) {
+      lastQuillSelectionRef.current = { index: startIdx, length: sliceLen };
+      try {
+        editor.setSelection(startIdx, sliceLen, 'silent');
+      } catch {
+        // ignore
       }
     }
   };
@@ -741,6 +791,9 @@ export default function AdvancedEditor({
                 }}
                 onApplyLangTypography={(cfg, applyAll) =>
                   applyWordLangTypography(cfg, applyAll)
+                }
+                onClearLangTypography={(applyAll) =>
+                  clearWordLangTypography(applyAll)
                 }
               />
               <ReactQuill 

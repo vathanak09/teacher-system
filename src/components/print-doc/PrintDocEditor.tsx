@@ -19,8 +19,9 @@ import {
 } from '@/utils/editorFonts';
 import {
   MultiLangTypographyConfig,
-  applyLangSpansToHtml,
+  applyLangTypographyToSelection,
   buildLangTypographyCssVars,
+  clearLangTypographyFromSelection,
   createDefaultLangTypography,
   hasActiveLangTypography,
   loadLangTypographyFonts,
@@ -491,6 +492,10 @@ export default function PrintDocEditor({
   const [activeBlockStyle, setActiveBlockStyle] = useState<
     Parameters<typeof applyHeadingFormat>[2]
   >('p');
+  const [langTypoDraft, setLangTypoDraft] = useState<MultiLangTypographyConfig>(() => ({
+    ...createDefaultLangTypography('pt'),
+    enabled: true,
+  }));
   const [floatingLangDraft, setFloatingLangDraft] = useState<MultiLangTypographyConfig | null>(null);
   const [customFontInput, setCustomFontInput] = useState<string>('');
   const [moreFontTab, setMoreFontTab] = useState<'google' | 'pc'>('google');
@@ -6733,15 +6738,32 @@ export default function PrintDocEditor({
               type="button"
               data-bsis-popover-toggle="true"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() =>
-                setOpenPopover(openPopover === 'langTypography' ? null : 'langTypography')
-              }
+              onClick={() => {
+                if (openPopover === 'langTypography') {
+                  setOpenPopover(null);
+                  return;
+                }
+                if (selectedFloatingElement && selectedFloatingElement.kind !== 'image') {
+                  if (!floatingLangDraft) {
+                    setFloatingLangDraft({
+                      ...normalizeMultiLangTypography(activePage.langTypography, 'pt'),
+                      enabled: true,
+                    });
+                  }
+                } else if (hasActiveLangTypography(activePage.langTypography)) {
+                  setLangTypoDraft({
+                    ...normalizeMultiLangTypography(activePage.langTypography, 'pt'),
+                    enabled: true,
+                  });
+                }
+                setOpenPopover('langTypography');
+              }}
               style={
                 openPopover === 'langTypography' || hasActiveLangTypography(activePage.langTypography)
                   ? btnActive
                   : btnBase
               }
-              title="កំណត់ពុម្ពអក្សរ និងទំហំអក្សរដោយឡែកសម្រាប់ភាសាខ្មែរ អង់គ្លេស និងចិន"
+              title="កំណត់ពុម្ពអក្សរ និងទំហំអក្សរដោយឡែកសម្រាប់ភាសាខ្មែរ អង់គ្លេស និងចិន (លើផ្នែកដែលជ្រើស)"
             >
               <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>🌐 តាមភាសា</span>
             </button>
@@ -6749,63 +6771,30 @@ export default function PrintDocEditor({
               open={openPopover === 'langTypography'}
               isMobile={isCompactViewport}
               onClose={() => setOpenPopover(null)}
-              desktopStyle={{ width: '375px', maxWidth: 'calc(100vw - 24px)' }}
+              desktopStyle={{ width: '385px', maxWidth: 'calc(100vw - 24px)' }}
             >
               <MultiLangTypographyPanel
                 unit="pt"
+                showEnableToggle={false}
                 value={
                   selectedFloatingElement && selectedFloatingElement.kind !== 'image' && floatingLangDraft
                     ? floatingLangDraft
-                    : normalizeMultiLangTypography(activePage.langTypography, 'pt')
+                    : langTypoDraft
+                }
+                selectionHint={
+                  selectedFloatingElement && selectedFloatingElement.kind !== 'image'
+                    ? 'អូសជ្រើសអក្សរក្នុងប្រអប់ → កែ style → ចុច ON ឬ OFF (ដាក់ខុសគ្នាតាមផ្នែកបាន)'
+                    : crossPageSelection || selectedTextPreview
+                    ? '✓ បានជ្រើសអក្សរ — ចុច ON ឬ OFF ដើម្បីកែតែផ្នែកនេះ'
+                    : 'សូមអូសជ្រើសអក្សរជាមុនសិន (ដាក់ style ខុសគ្នាតាមផ្នែកបាន)'
                 }
                 onChange={(nextCfg) => {
-                  const normalized: MultiLangTypographyConfig = { ...nextCfg };
+                  const normalized: MultiLangTypographyConfig = { ...nextCfg, enabled: true };
                   loadLangTypographyFonts(normalized);
                   if (selectedFloatingElement && selectedFloatingElement.kind !== 'image') {
                     setFloatingLangDraft(normalized);
-                    const floatingDom = getSelectedFloatingDom(selectedFloatingElement.id);
-                    if (floatingDom) {
-                      if (hasActiveLangTypography(normalized)) {
-                        tagLangSpansInRoot(floatingDom, normalized);
-                        floatingDom.querySelectorAll<HTMLElement>('span[data-bsis-lang]').forEach((sp) => {
-                          const langKey = sp.getAttribute('data-bsis-lang') as 'km' | 'en' | 'zh' | null;
-                          if (!langKey) return;
-                          const rule = normalized[langKey];
-                          if (rule?.fontFamily?.trim()) sp.style.fontFamily = rule.fontFamily;
-                          if (rule?.fontSize !== null && rule?.fontSize !== undefined) {
-                            sp.style.fontSize = `${Math.max(3, rule.fontSize)}pt`;
-                          }
-                        });
-                      } else {
-                        stripLangSpansFromRoot(floatingDom);
-                      }
-                      handleUpdateFloatingElement(selectedFloatingElement.id, {
-                        html: stripEditorMarkers(floatingDom.innerHTML),
-                      });
-                    }
-                    return;
-                  }
-                  if (editorRef.current) {
-                    const rootEl = editorRef.current;
-                    const savedR = getPreferredSavedRange();
-                    const savedOffsets = savedR
-                      ? {
-                          start: pointToCharOffset(rootEl, savedR.startContainer, savedR.startOffset),
-                          end: pointToCharOffset(rootEl, savedR.endContainer, savedR.endOffset),
-                        }
-                      : null;
-                    if (hasActiveLangTypography(normalized)) {
-                      tagLangSpansInRoot(rootEl, normalized);
-                    } else {
-                      stripLangSpansFromRoot(rootEl);
-                    }
-                    if (savedOffsets) {
-                      const restored = charOffsetsToRange(rootEl, savedOffsets.start, savedOffsets.end);
-                      if (restored) rememberRange(restored, restored.collapsed);
-                    }
-                    commitEditorHtml(true, { langTypography: normalized });
                   } else {
-                    updateActivePage({ langTypography: normalized });
+                    setLangTypoDraft(normalized);
                   }
                 }}
                 onApply={(cfg) => {
@@ -6815,16 +6804,111 @@ export default function PrintDocEditor({
                     setFloatingLangDraft(nextCfg);
                     const floatingDom = getSelectedFloatingDom(selectedFloatingElement.id);
                     if (floatingDom) {
-                      tagLangSpansInRoot(floatingDom, nextCfg);
-                      floatingDom.querySelectorAll<HTMLElement>('span[data-bsis-lang]').forEach((sp) => {
-                        const langKey = sp.getAttribute('data-bsis-lang') as 'km' | 'en' | 'zh' | null;
-                        if (!langKey) return;
-                        const rule = nextCfg[langKey];
-                        if (rule?.fontFamily?.trim()) sp.style.fontFamily = rule.fontFamily;
-                        if (rule?.fontSize !== null && rule?.fontSize !== undefined) {
-                          sp.style.fontSize = `${Math.max(3, rule.fontSize)}pt`;
-                        }
+                      const fRange = getActiveRange(floatingDom, savedFloatingRangeRef.current);
+                      if (!fRange || fRange.collapsed) {
+                        showQuickToast('សូមអូសជ្រើសអក្សរក្នុងប្រអប់ដែលចង់ដាក់ 3 ភាសាជាមុនសិន!');
+                        return;
+                      }
+                      const nextRange = applyLangTypographyToSelection(floatingDom, fRange, nextCfg, 'pt');
+                      if (nextRange) {
+                        savedFloatingRangeRef.current = nextRange.cloneRange();
+                        restoreRange(nextRange);
+                      }
+                      handleUpdateFloatingElement(selectedFloatingElement.id, {
+                        html: stripEditorMarkers(floatingDom.innerHTML),
                       });
+                      setOpenPopover(null);
+                    }
+                    return;
+                  }
+                  if (
+                    applyMutatorAcrossCrossSelection(
+                      (sandbox, range) =>
+                        applyLangTypographyToSelection(sandbox, range, nextCfg, 'pt'),
+                      { keepSelection: true }
+                    )
+                  ) {
+                    setOpenPopover(null);
+                    return;
+                  }
+                  const rootEl = editorRef.current;
+                  const savedR = getPreferredSavedRange();
+                  if (!rootEl || !savedR || savedR.collapsed) {
+                    showQuickToast('សូមអូសជ្រើសអក្សរដែលចង់ដាក់ 3 ភាសាជាមុនសិន!');
+                    return;
+                  }
+                  const nextRange = applyLangTypographyToSelection(rootEl, savedR, nextCfg, 'pt');
+                  if (nextRange) {
+                    restoreRange(nextRange);
+                    rememberRange(nextRange, false);
+                  }
+                  commitEditorHtml(true);
+                  setOpenPopover(null);
+                }}
+                applyLabel="អនុវត្តលើផ្នែកជ្រើស (ON)"
+                onClearSelection={() => {
+                  const protectFromPage = hasActiveLangTypography(activePage.langTypography);
+                  if (selectedFloatingElement && selectedFloatingElement.kind !== 'image') {
+                    const floatingDom = getSelectedFloatingDom(selectedFloatingElement.id);
+                    if (floatingDom) {
+                      const fRange = getActiveRange(floatingDom, savedFloatingRangeRef.current);
+                      if (!fRange || fRange.collapsed) {
+                        showQuickToast('សូមអូសជ្រើសអក្សរក្នុងប្រអប់ដែលចង់បិទ 3 ភាសាជាមុនសិន!');
+                        return;
+                      }
+                      const nextRange = clearLangTypographyFromSelection(floatingDom, fRange, {
+                        protectFromPageRule: false,
+                      });
+                      if (nextRange) {
+                        savedFloatingRangeRef.current = nextRange.cloneRange();
+                        restoreRange(nextRange);
+                      }
+                      handleUpdateFloatingElement(selectedFloatingElement.id, {
+                        html: stripEditorMarkers(floatingDom.innerHTML),
+                      });
+                      setOpenPopover(null);
+                    }
+                    return;
+                  }
+                  if (
+                    applyMutatorAcrossCrossSelection(
+                      (sandbox, range) =>
+                        clearLangTypographyFromSelection(sandbox, range, {
+                          protectFromPageRule: protectFromPage,
+                        }),
+                      { keepSelection: true }
+                    )
+                  ) {
+                    setOpenPopover(null);
+                    return;
+                  }
+                  const rootEl = editorRef.current;
+                  const savedR = getPreferredSavedRange();
+                  if (!rootEl || !savedR || savedR.collapsed) {
+                    showQuickToast('សូមអូសជ្រើសអក្សរដែលចង់បិទ 3 ភាសាជាមុនសិន!');
+                    return;
+                  }
+                  const nextRange = clearLangTypographyFromSelection(rootEl, savedR, {
+                    protectFromPageRule: protectFromPage,
+                  });
+                  if (nextRange) {
+                    restoreRange(nextRange);
+                    rememberRange(nextRange, false);
+                  }
+                  commitEditorHtml(true);
+                  setOpenPopover(null);
+                }}
+                clearSelectionLabel="បិទលើផ្នែកជ្រើស (OFF)"
+                onApplyAll={(cfg) => {
+                  const nextCfg: MultiLangTypographyConfig = { ...cfg, enabled: true };
+                  loadLangTypographyFonts(nextCfg);
+                  if (selectedFloatingElement && selectedFloatingElement.kind !== 'image') {
+                    setFloatingLangDraft(nextCfg);
+                    const floatingDom = getSelectedFloatingDom(selectedFloatingElement.id);
+                    if (floatingDom) {
+                      const fullRange = document.createRange();
+                      fullRange.selectNodeContents(floatingDom);
+                      applyLangTypographyToSelection(floatingDom, fullRange, nextCfg, 'pt');
                       handleUpdateFloatingElement(selectedFloatingElement.id, {
                         html: stripEditorMarkers(floatingDom.innerHTML),
                       });
@@ -6852,36 +6936,29 @@ export default function PrintDocEditor({
                   }
                   setOpenPopover(null);
                 }}
-                applyLabel="អនុវត្តលើទំព័រនេះ"
-                onApplyAll={(cfg) => {
-                  const nextCfg: MultiLangTypographyConfig = { ...cfg, enabled: true };
-                  loadLangTypographyFonts(nextCfg);
-                  const nextPages = pagesRef.current.map((pg) => ({
-                    ...pg,
-                    langTypography: nextCfg,
-                    html: applyLangSpansToHtml(pg.html || '', nextCfg),
-                    updatedAt: Date.now(),
-                  }));
-                  pagesRef.current = nextPages;
-                  onChange(nextPages);
-                  if (editorRef.current) {
-                    const rootEl = editorRef.current;
-                    const savedR = getPreferredSavedRange();
-                    const savedOffsets = savedR
-                      ? {
-                          start: pointToCharOffset(rootEl, savedR.startContainer, savedR.startOffset),
-                          end: pointToCharOffset(rootEl, savedR.endContainer, savedR.endOffset),
+                applyAllLabel={
+                  selectedFloatingElement && selectedFloatingElement.kind !== 'image'
+                    ? 'អនុវត្តប្រអប់ទាំងមូល'
+                    : 'អនុវត្តទំព័រទាំងមូល'
+                }
+                onDisablePageWide={
+                  hasActiveLangTypography(activePage.langTypography)
+                    ? () => {
+                        const disabledCfg: MultiLangTypographyConfig = {
+                          ...normalizeMultiLangTypography(activePage.langTypography, 'pt'),
+                          enabled: false,
+                        };
+                        if (editorRef.current) {
+                          stripLangSpansFromRoot(editorRef.current);
+                          commitEditorHtml(true, { langTypography: disabledCfg });
+                        } else {
+                          updateActivePage({ langTypography: disabledCfg });
                         }
-                      : null;
-                    tagLangSpansInRoot(rootEl, nextCfg);
-                    if (savedOffsets) {
-                      const restored = charOffsetsToRange(rootEl, savedOffsets.start, savedOffsets.end);
-                      if (restored) rememberRange(restored, restored.collapsed);
-                    }
-                  }
-                  setOpenPopover(null);
-                }}
-                applyAllLabel="អនុវត្តគ្រប់ទំព័រ"
+                        showQuickToast('បានបិទ 3 ភាសាទូទាំងទំព័រ (រក្សា style តាមផ្នែកជ្រើសទុកដដែល)');
+                        setOpenPopover(null);
+                      }
+                    : undefined
+                }
               />
             </ResponsivePopoverPanel>
           </div>

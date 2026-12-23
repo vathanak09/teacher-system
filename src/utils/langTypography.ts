@@ -287,17 +287,19 @@ export function buildLangTypographyCssVars(
 /**
  * Shared CSS rules that turn `<span data-bsis-lang="km|en|zh">` into live per-language
  * typography driven by `--bsis-lang-*-font` and `--bsis-lang-*-scale`.
+ * Selection-scoped inline spans (`data-bsis-lang-local`) and OFF-protected spans
+ * (`data-bsis-no-lang="true"`) are excluded so per-selection styles always win cleanly.
  */
 export const LANG_TYPOGRAPHY_CSS_RULES = `
-[data-bsis-lang-active="true"] span[data-bsis-lang="km"] {
+[data-bsis-lang-active="true"] span[data-bsis-lang="km"]:not([data-bsis-lang-local]):not([data-bsis-no-lang="true"]) {
   font-family: var(--bsis-lang-km-font, inherit) !important;
   font-size: calc(var(--bsis-lang-km-scale, 1) * 1em) !important;
 }
-[data-bsis-lang-active="true"] span[data-bsis-lang="en"] {
+[data-bsis-lang-active="true"] span[data-bsis-lang="en"]:not([data-bsis-lang-local]):not([data-bsis-no-lang="true"]) {
   font-family: var(--bsis-lang-en-font, inherit) !important;
   font-size: calc(var(--bsis-lang-en-scale, 1) * 1em) !important;
 }
-[data-bsis-lang-active="true"] span[data-bsis-lang="zh"] {
+[data-bsis-lang-active="true"] span[data-bsis-lang="zh"]:not([data-bsis-lang-local]):not([data-bsis-no-lang="true"]) {
   font-family: var(--bsis-lang-zh-font, inherit) !important;
   font-size: calc(var(--bsis-lang-zh-scale, 1) * 1em) !important;
 }
@@ -318,10 +320,13 @@ const SKIP_WRAP_TAGS = new Set([
 ]);
 
 /**
- * Unwraps any previously generated `<span data-bsis-lang="...">` wrappers cleanly.
+ * Unwraps any previously generated page-level `<span data-bsis-lang="...">` wrappers cleanly,
+ * leaving selection-scoped `[data-bsis-lang-local]` and `[data-bsis-no-lang="true"]` intact.
  */
 export function stripLangSpansFromRoot(root: HTMLElement): void {
-  const existing = Array.from(root.querySelectorAll('span[data-bsis-lang]'));
+  const existing = Array.from(
+    root.querySelectorAll('span[data-bsis-lang]:not([data-bsis-lang-local])')
+  );
   for (const span of existing) {
     const parent = span.parentNode;
     if (!parent) continue;
@@ -364,6 +369,7 @@ export function tagLangSpansInRoot(
           const el = cur as HTMLElement;
           if (SKIP_WRAP_TAGS.has(el.tagName)) return NodeFilter.FILTER_REJECT;
           if (el.getAttribute('data-bsis-no-lang') === 'true') return NodeFilter.FILTER_REJECT;
+          if (el.hasAttribute('data-bsis-lang-local')) return NodeFilter.FILTER_REJECT;
         }
         cur = cur.parentNode;
       }
@@ -591,6 +597,480 @@ export function saveViewerLangTypography(cfg: MultiLangTypographyConfig): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(VIEWER_LANG_TYPOGRAPHY_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/**
+ * Helper: collects clipped text node slices overlapping `range` inside `root`,
+ * ordered end-to-start so splitting text nodes never invalidates earlier offsets.
+ */
+function collectClippedTextSlicesForRange(
+  root: HTMLElement,
+  range: Range
+): Array<{ node: Text; start: number; end: number }> {
+  const doc = root.ownerDocument || document;
+  const rawNodes: Text[] = [];
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const text = node as Text;
+      const len = text.data.length;
+      if (len === 0) return NodeFilter.FILTER_REJECT;
+      let cur: Node | null = text.parentNode;
+      while (cur && cur !== root) {
+        if (cur.nodeType === Node.ELEMENT_NODE && SKIP_WRAP_TAGS.has((cur as HTMLElement).tagName)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        cur = cur.parentNode;
+      }
+      try {
+        if (!range.intersectsNode(text)) return NodeFilter.FILTER_REJECT;
+        if (text === range.startContainer && range.startOffset >= len) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (text === range.endContainer && range.endOffset <= 0) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      } catch {
+        return NodeFilter.FILTER_REJECT;
+      }
+    },
+  });
+
+  let n = walker.nextNode();
+  while (n) {
+    rawNodes.push(n as Text);
+    n = walker.nextNode();
+  }
+
+  const slices: Array<{ node: Text; start: number; end: number }> = [];
+  for (const node of rawNodes) {
+    let start = 0;
+    let end = node.data.length;
+    if (node === range.startContainer) start = range.startOffset;
+    if (node === range.endContainer) end = range.endOffset;
+    if (start < end) {
+      slices.push({ node, start, end });
+    }
+  }
+  return slices;
+}
+
+function unwrapEmptyAncestorLangWrapper(el: HTMLElement | null, root: HTMLElement): void {
+  let cur = el;
+  while (cur && cur !== root) {
+    const parent = cur.parentElement;
+    if (
+      cur.tagName === 'SPAN' &&
+      (cur.hasAttribute('data-bsis-lang') ||
+        cur.hasAttribute('data-bsis-lang-local') ||
+        cur.getAttribute('data-bsis-no-lang') === 'true') &&
+      cur.childNodes.length === 0
+    ) {
+      cur.remove();
+      cur = parent;
+    } else {
+      break;
+    }
+  }
+}
+
+/**
+ * Applies per-language inline font-family & font-size ONLY to the selected Range inside `root`.
+ * Marks spans with `data-bsis-lang-local="km|en|zh"` so different selections can hold
+ * different 3-language styles independently without page-level `!important` interference.
+ */
+export function applyLangTypographyToSelection(
+  root: HTMLElement,
+  range: Range | null,
+  cfg: MultiLangTypographyConfig,
+  unit: 'pt' | 'px' = 'pt'
+): Range | null {
+  if (!root || !range || range.collapsed) return null;
+  const doc = root.ownerDocument || document;
+  const minSize = unit === 'pt' ? 3 : 10;
+  const maxSize = unit === 'pt' ? 72 : 64;
+  const cloned = range.cloneRange();
+  const slices = collectClippedTextSlicesForRange(root, cloned);
+  if (slices.length === 0) return null;
+
+  let firstInserted: Node | null = null;
+  let lastInserted: Node | null = null;
+
+  for (let i = slices.length - 1; i >= 0; i -= 1) {
+    const { node, start, end } = slices[i];
+    if (!node.isConnected) continue;
+
+    let targetNode = node;
+    if (end < targetNode.data.length) {
+      targetNode.splitText(end);
+    }
+    if (start > 0) {
+      targetNode = targetNode.splitText(start);
+    }
+
+    const rawText = targetNode.nodeValue || '';
+    if (!rawText) continue;
+
+    // If inside an OFF-protected wrapper (`data-bsis-no-lang="true"`), remove its protection attribute on this slice
+    const parentEl = targetNode.parentElement;
+    if (
+      parentEl &&
+      parentEl !== root &&
+      parentEl.tagName === 'SPAN' &&
+      parentEl.childNodes.length === 1 &&
+      parentEl.getAttribute('data-bsis-no-lang') === 'true'
+    ) {
+      parentEl.removeAttribute('data-bsis-no-lang');
+    }
+
+    const runs = splitTextByScriptRuns(rawText);
+    const hasConfigured = runs.some((r) => {
+      if (!r.lang) return false;
+      const spec = cfg[r.lang];
+      return Boolean(spec?.fontFamily?.trim()) || (spec?.fontSize !== null && spec?.fontSize !== undefined);
+    });
+    if (!hasConfigured) continue;
+
+    // Fast path: single run already inside a single-child language span -> update in place
+    if (
+      runs.length === 1 &&
+      runs[0].lang &&
+      parentEl &&
+      parentEl !== root &&
+      parentEl.tagName === 'SPAN' &&
+      parentEl.childNodes.length === 1 &&
+      (parentEl.hasAttribute('data-bsis-lang-local') || parentEl.hasAttribute('data-bsis-lang'))
+    ) {
+      const spec = cfg[runs[0].lang];
+      parentEl.removeAttribute('data-bsis-lang');
+      parentEl.removeAttribute('data-bsis-no-lang');
+      parentEl.setAttribute('data-bsis-lang-local', runs[0].lang);
+      parentEl.className = `bsis-lang-run bsis-lang-${runs[0].lang}`;
+      parentEl.style.fontFamily = spec?.fontFamily?.trim() ? spec.fontFamily.trim() : '';
+      parentEl.style.fontSize =
+        spec?.fontSize !== null && spec?.fontSize !== undefined && Number.isFinite(spec.fontSize)
+          ? `${Math.max(minSize, Math.min(maxSize, spec.fontSize))}${unit}`
+          : '';
+      if (!lastInserted) lastInserted = parentEl;
+      firstInserted = parentEl;
+      continue;
+    }
+
+    const frag = doc.createDocumentFragment();
+    let localFirst: Node | null = null;
+    let localLast: Node | null = null;
+
+    for (const run of runs) {
+      const spec = run.lang ? cfg[run.lang] : undefined;
+      const shouldStyle =
+        Boolean(run.lang) &&
+        (Boolean(spec?.fontFamily?.trim()) ||
+          (spec?.fontSize !== null && spec?.fontSize !== undefined && Number.isFinite(spec.fontSize)));
+
+      if (shouldStyle && run.lang && spec) {
+        const sp = doc.createElement('span');
+        sp.setAttribute('data-bsis-lang-local', run.lang);
+        sp.className = `bsis-lang-run bsis-lang-${run.lang}`;
+        if (spec.fontFamily?.trim()) {
+          sp.style.fontFamily = spec.fontFamily.trim();
+        }
+        if (spec.fontSize !== null && spec.fontSize !== undefined && Number.isFinite(spec.fontSize)) {
+          sp.style.fontSize = `${Math.max(minSize, Math.min(maxSize, spec.fontSize))}${unit}`;
+        }
+        sp.textContent = run.text;
+        frag.appendChild(sp);
+        if (!localFirst) localFirst = sp;
+        localLast = sp;
+      } else {
+        const tn = doc.createTextNode(run.text);
+        frag.appendChild(tn);
+        if (!localFirst) localFirst = tn;
+        localLast = tn;
+      }
+    }
+
+    if (
+      parentEl &&
+      parentEl !== root &&
+      parentEl.tagName === 'SPAN' &&
+      parentEl.childNodes.length === 1 &&
+      (parentEl.hasAttribute('data-bsis-lang-local') ||
+        parentEl.hasAttribute('data-bsis-lang') ||
+        parentEl.getAttribute('data-bsis-no-lang') === 'true')
+    ) {
+      parentEl.parentNode?.replaceChild(frag, parentEl);
+    } else if (
+      parentEl &&
+      parentEl !== root &&
+      parentEl.tagName === 'SPAN' &&
+      (parentEl.hasAttribute('data-bsis-lang-local') ||
+        parentEl.hasAttribute('data-bsis-lang') ||
+        parentEl.getAttribute('data-bsis-no-lang') === 'true')
+    ) {
+      // Split an existing lang wrapper around the target slice so sibling unselected text keeps its old style
+      const afterNodes: Node[] = [];
+      let nextSib = targetNode.nextSibling;
+      while (nextSib) {
+        afterNodes.push(nextSib);
+        nextSib = nextSib.nextSibling;
+      }
+      const grandParent = parentEl.parentNode;
+      if (grandParent) {
+        const refAfter = parentEl.nextSibling;
+        grandParent.insertBefore(frag, refAfter);
+        if (afterNodes.length > 0) {
+          const cloneAfter = parentEl.cloneNode(false) as HTMLElement;
+          afterNodes.forEach((an) => cloneAfter.appendChild(an));
+          grandParent.insertBefore(cloneAfter, refAfter);
+        }
+        targetNode.remove();
+        unwrapEmptyAncestorLangWrapper(parentEl, root);
+      }
+    } else {
+      targetNode.parentNode?.replaceChild(frag, targetNode);
+    }
+
+    if (!lastInserted) lastInserted = localLast;
+    firstInserted = localFirst;
+  }
+
+  if (firstInserted && lastInserted) {
+    try {
+      const nextRange = doc.createRange();
+      nextRange.setStartBefore(firstInserted);
+      nextRange.setEndAfter(lastInserted);
+      return nextRange;
+    } catch {
+      return cloned;
+    }
+  }
+  return cloned;
+}
+
+/**
+ * Turns OFF 3-language styling ONLY on the selected Range inside `root`.
+ * Clears inline font-family / font-size from local or page-level language spans without
+ * touching bold, italic, underline, colors, or other unselected text.
+ * When `protectFromPageRule` is true, marks the cleared slice with `data-bsis-no-lang="true"`
+ * so any active page-level rule leaves it alone.
+ */
+export function clearLangTypographyFromSelection(
+  root: HTMLElement,
+  range: Range | null,
+  options?: { protectFromPageRule?: boolean }
+): Range | null {
+  if (!root || !range || range.collapsed) return null;
+  const doc = root.ownerDocument || document;
+  const protect = Boolean(options?.protectFromPageRule);
+  const cloned = range.cloneRange();
+  const slices = collectClippedTextSlicesForRange(root, cloned);
+  if (slices.length === 0) return null;
+
+  let firstOut: Node | null = null;
+  let lastOut: Node | null = null;
+
+  for (let i = slices.length - 1; i >= 0; i -= 1) {
+    const { node, start, end } = slices[i];
+    if (!node.isConnected) continue;
+
+    let targetNode = node;
+    if (end < targetNode.data.length) {
+      targetNode.splitText(end);
+    }
+    if (start > 0) {
+      targetNode = targetNode.splitText(start);
+    }
+
+    const parentEl = targetNode.parentElement;
+    const isLangSpan =
+      Boolean(parentEl) &&
+      parentEl !== root &&
+      parentEl!.tagName === 'SPAN' &&
+      (parentEl!.hasAttribute('data-bsis-lang-local') ||
+        parentEl!.hasAttribute('data-bsis-lang') ||
+        parentEl!.getAttribute('data-bsis-no-lang') === 'true');
+
+    const replacement: Node = protect
+      ? (() => {
+          const sp = doc.createElement('span');
+          sp.setAttribute('data-bsis-no-lang', 'true');
+          sp.textContent = targetNode.nodeValue || '';
+          return sp;
+        })()
+      : doc.createTextNode(targetNode.nodeValue || '');
+
+    if (isLangSpan && parentEl) {
+      if (parentEl.childNodes.length === 1) {
+        parentEl.parentNode?.replaceChild(replacement, parentEl);
+      } else {
+        const afterNodes: Node[] = [];
+        let nextSib = targetNode.nextSibling;
+        while (nextSib) {
+          afterNodes.push(nextSib);
+          nextSib = nextSib.nextSibling;
+        }
+        const grandParent = parentEl.parentNode;
+        if (grandParent) {
+          const refAfter = parentEl.nextSibling;
+          grandParent.insertBefore(replacement, refAfter);
+          if (afterNodes.length > 0) {
+            const cloneAfter = parentEl.cloneNode(false) as HTMLElement;
+            afterNodes.forEach((an) => cloneAfter.appendChild(an));
+            grandParent.insertBefore(cloneAfter, refAfter);
+          }
+          targetNode.remove();
+          unwrapEmptyAncestorLangWrapper(parentEl, root);
+        }
+      }
+    } else if (protect) {
+      targetNode.parentNode?.replaceChild(replacement, targetNode);
+    } else {
+      // Nothing to unwrap — keep clean text node
+      firstOut = targetNode;
+      if (!lastOut) lastOut = targetNode;
+      continue;
+    }
+
+    if (!lastOut) lastOut = replacement;
+    firstOut = replacement;
+  }
+
+  root.normalize();
+  if (firstOut && lastOut && firstOut.isConnected && lastOut.isConnected) {
+    try {
+      const nextRange = doc.createRange();
+      nextRange.setStartBefore(firstOut);
+      nextRange.setEndAfter(lastOut);
+      return nextRange;
+    } catch {
+      return cloned;
+    }
+  }
+  return cloned;
+}
+
+export interface LangTypographyQuickPreset {
+  id: string;
+  name: string;
+  builtIn?: boolean;
+  unit: 'pt' | 'px';
+  config: MultiLangTypographyConfig;
+}
+
+export const LANG_TYPO_QUICK_PRESETS_STORAGE_KEY = 'bsis_lang_typo_quick_presets_v1';
+
+export function getBuiltInLangTypoQuickPresets(unit: 'pt' | 'px'): LangTypographyQuickPreset[] {
+  if (unit === 'pt') {
+    return [
+      {
+        id: 'builtin_pt_heading',
+        name: 'ចំណងជើង',
+        builtIn: true,
+        unit: 'pt',
+        config: {
+          enabled: true,
+          km: { fontFamily: "'Moul', 'Khmer OS Muol Light', serif", fontSize: 15 },
+          en: { fontFamily: "'Playfair Display', Georgia, serif", fontSize: 15 },
+          zh: { fontFamily: "'Ma Shan Zheng', cursive", fontSize: 20 },
+        },
+      },
+      {
+        id: 'builtin_pt_body',
+        name: 'អត្ថបទ',
+        builtIn: true,
+        unit: 'pt',
+        config: {
+          enabled: true,
+          km: { fontFamily: "'Kantumruy Pro', sans-serif", fontSize: 11 },
+          en: { fontFamily: "'Inter', sans-serif", fontSize: 11 },
+          zh: { fontFamily: LXGW_WENKAI_FONT_FAMILY, fontSize: 15 },
+        },
+      },
+      {
+        id: 'builtin_pt_vocab',
+        name: 'តារាងពាក្យ',
+        builtIn: true,
+        unit: 'pt',
+        config: {
+          enabled: true,
+          km: { fontFamily: "'Battambang', 'Khmer OS Battambang', serif", fontSize: 10 },
+          en: { fontFamily: "'Roboto', sans-serif", fontSize: 10 },
+          zh: { fontFamily: TONEOZ_PINYIN_WENKAI_FONT_FAMILY, fontSize: 14 },
+        },
+      },
+    ];
+  }
+  return [
+    {
+      id: 'builtin_px_heading',
+      name: 'ចំណងជើង',
+      builtIn: true,
+      unit: 'px',
+      config: {
+        enabled: true,
+        km: { fontFamily: "'Moul', 'Khmer OS Muol Light', serif", fontSize: 20 },
+        en: { fontFamily: "'Playfair Display', Georgia, serif", fontSize: 20 },
+        zh: { fontFamily: "'Ma Shan Zheng', cursive", fontSize: 26 },
+      },
+    },
+    {
+      id: 'builtin_px_body',
+      name: 'អត្ថបទ',
+      builtIn: true,
+      unit: 'px',
+      config: {
+        enabled: true,
+        km: { fontFamily: "'Kantumruy Pro', sans-serif", fontSize: 16 },
+        en: { fontFamily: "'Inter', sans-serif", fontSize: 16 },
+        zh: { fontFamily: LXGW_WENKAI_FONT_FAMILY, fontSize: 22 },
+      },
+    },
+    {
+      id: 'builtin_px_vocab',
+      name: 'តារាងពាក្យ',
+      builtIn: true,
+      unit: 'px',
+      config: {
+        enabled: true,
+        km: { fontFamily: "'Battambang', 'Khmer OS Battambang', serif", fontSize: 14 },
+        en: { fontFamily: "'Roboto', sans-serif", fontSize: 14 },
+        zh: { fontFamily: TONEOZ_PINYIN_WENKAI_FONT_FAMILY, fontSize: 20 },
+      },
+    },
+  ];
+}
+
+export function loadSavedCustomLangTypoQuickPresets(unit: 'pt' | 'px'): LangTypographyQuickPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(`${LANG_TYPO_QUICK_PRESETS_STORAGE_KEY}_${unit}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.config)
+      .map((p) => ({
+        id: p.id,
+        name: p.name.trim(),
+        unit,
+        config: normalizeMultiLangTypography({ ...p.config, enabled: true }, unit),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomLangTypoQuickPresets(
+  unit: 'pt' | 'px',
+  list: LangTypographyQuickPreset[]
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const clean = list.filter((p) => !p.builtIn);
+    localStorage.setItem(`${LANG_TYPO_QUICK_PRESETS_STORAGE_KEY}_${unit}`, JSON.stringify(clean));
   } catch {
     // ignore storage quota errors
   }

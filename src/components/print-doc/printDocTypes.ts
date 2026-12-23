@@ -1871,7 +1871,7 @@ const ALLOWED_DOC_TAGS = new Set([
 const ALLOWED_DOC_ATTRS = new Set([
   'style', 'class', 'colspan', 'rowspan', 'width', 'height', 'align', 'valign', 'start',
   'src', 'alt', 'href', 'target', 'rel', 'border', 'cellpadding', 'cellspacing',
-  'data-columns', 'data-callout', 'data-table-style', 'data-writing-lines', 'data-checked', 'data-bsis-lang',
+  'data-columns', 'data-callout', 'data-table-style', 'data-writing-lines', 'data-checked', 'data-bsis-lang', 'data-bsis-lang-local', 'data-bsis-no-lang',
 ]);
 
 /**

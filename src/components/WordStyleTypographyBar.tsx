@@ -32,6 +32,7 @@ interface WordStyleTypographyBarProps {
   onApplyLineHeight: (value: string | false, applyAll?: boolean) => void;
   onResetAllSpacing: (applyAll?: boolean) => void;
   onApplyLangTypography?: (cfg: MultiLangTypographyConfig, applyAll?: boolean) => void;
+  onClearLangTypography?: (applyAll?: boolean) => void;
 }
 
 function parseNumeric(val: string, fallback: number): number {
@@ -48,6 +49,7 @@ export default function WordStyleTypographyBar({
   onApplyLineHeight,
   onResetAllSpacing,
   onApplyLangTypography,
+  onClearLangTypography,
 }: WordStyleTypographyBarProps) {
   const [openMenu, setOpenMenu] = useState<'font' | 'spacing' | 'lang' | null>(null);
   const [langTypoDraft, setLangTypoDraft] = useState<MultiLangTypographyConfig>(() => ({
@@ -726,12 +728,22 @@ export default function WordStyleTypographyBar({
             unit="px"
             value={langTypoDraft}
             showEnableToggle={false}
+            selectionHint="អូសជ្រើសអក្សរ → កែ style → ចុច ON ឬ OFF (ដាក់ style ខុសគ្នាតាមផ្នែកបាន)"
             onChange={(next) => setLangTypoDraft({ ...next, enabled: true })}
             onApply={(cfg) => {
               onApplyLangTypography(cfg, false);
               setOpenMenu(null);
             }}
-            applyLabel="អនុវត្តលើផ្នែកជ្រើស"
+            applyLabel="អនុវត្តលើផ្នែកជ្រើស (ON)"
+            onClearSelection={
+              onClearLangTypography
+                ? () => {
+                    onClearLangTypography(false);
+                    setOpenMenu(null);
+                  }
+                : undefined
+            }
+            clearSelectionLabel="បិទលើផ្នែកជ្រើស (OFF)"
             onApplyAll={(cfg) => {
               onApplyLangTypography(cfg, true);
               setOpenMenu(null);

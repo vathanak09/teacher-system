@@ -3,11 +3,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   LANG_TYPOGRAPHY_META,
+  LangTypographyQuickPreset,
   MultiLangTypographyConfig,
   RECOMMENDED_LANG_FONTS,
   ScriptLangKey,
   createDefaultLangTypography,
+  getBuiltInLangTypoQuickPresets,
   loadLangTypographyFonts,
+  loadSavedCustomLangTypoQuickPresets,
+  saveCustomLangTypoQuickPresets,
 } from '@/utils/langTypography';
 import {
   extractPrimaryFontName,
@@ -21,16 +25,26 @@ export interface MultiLangTypographyPanelProps {
   value: MultiLangTypographyConfig;
   unit: 'pt' | 'px';
   onChange: (next: MultiLangTypographyConfig) => void;
-  /** Optional explicit Apply button (e.g. for Quill Word Style or PrintDoc re-tagging) */
+  /** Optional explicit Apply button (e.g. for Quill Word Style or PrintDoc selection) */
   onApply?: (cfg: MultiLangTypographyConfig) => void;
   applyLabel?: string;
-  /** Optional secondary Apply All button (e.g. apply across all PrintDoc pages) */
+  /** Optional Clear / Turn OFF button scoped strictly to the selected text */
+  onClearSelection?: () => void;
+  clearSelectionLabel?: string;
+  /** Optional secondary Apply All button (e.g. apply across whole post / page) */
   onApplyAll?: (cfg: MultiLangTypographyConfig) => void;
   applyAllLabel?: string;
+  /** Optional button to disable a legacy page-wide rule when active */
+  onDisablePageWide?: () => void;
+  disablePageWideLabel?: string;
+  /** Optional helper text describing current selection status */
+  selectionHint?: string;
   /** Render compact dark-sidebar styling (for PrintStyleSidebar) vs standard card */
   variant?: 'default' | 'sidebar-dark';
   /** Show ON/OFF master switch */
   showEnableToggle?: boolean;
+  /** Show quick 3-language style preset chips (default true) */
+  enableQuickPresets?: boolean;
 }
 
 const LANG_ORDER: ScriptLangKey[] = ['km', 'en', 'zh'];
@@ -41,10 +55,16 @@ export default function MultiLangTypographyPanel({
   onChange,
   onApply,
   applyLabel = 'អនុវត្តតាមភាសា',
+  onClearSelection,
+  clearSelectionLabel = 'បិទលើផ្នែកជ្រើស (OFF)',
   onApplyAll,
   applyAllLabel,
+  onDisablePageWide,
+  disablePageWideLabel = 'បិទ 3 ភាសាទូទាំងទំព័រ',
+  selectionHint,
   variant = 'default',
   showEnableToggle = true,
+  enableQuickPresets = true,
 }: MultiLangTypographyPanelProps) {
   const [pcFonts, setPcFonts] = useState<string[]>([]);
   const [pcLoading, setPcLoading] = useState(false);
@@ -52,6 +72,41 @@ export default function MultiLangTypographyPanel({
   const [customInputLang, setCustomInputLang] = useState<ScriptLangKey | null>(null);
   const [customFontDraft, setCustomFontDraft] = useState('');
   const [customFontSource, setCustomFontSource] = useState<'google' | 'pc'>('google');
+  const [customPresets, setCustomPresets] = useState<LangTypographyQuickPreset[]>(() =>
+    loadSavedCustomLangTypoQuickPresets(unit)
+  );
+  const [savingPresetMode, setSavingPresetMode] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+
+  const builtInPresets = getBuiltInLangTypoQuickPresets(unit);
+  const allQuickPresets = [...builtInPresets, ...customPresets];
+
+  const handleSaveQuickPreset = () => {
+    const cleanName = presetNameDraft.trim();
+    if (!cleanName) return;
+    const nextItem: LangTypographyQuickPreset = {
+      id: `custom_${unit}_${Date.now().toString(36)}`,
+      name: cleanName,
+      unit,
+      config: {
+        enabled: true,
+        km: { ...value.km },
+        en: { ...value.en },
+        zh: { ...value.zh },
+      },
+    };
+    const nextList = [...customPresets, nextItem];
+    setCustomPresets(nextList);
+    saveCustomLangTypoQuickPresets(unit, nextList);
+    setPresetNameDraft('');
+    setSavingPresetMode(false);
+  };
+
+  const handleDeleteQuickPreset = (presetId: string) => {
+    const nextList = customPresets.filter((p) => p.id !== presetId);
+    setCustomPresets(nextList);
+    saveCustomLangTypoQuickPresets(unit, nextList);
+  };
 
   const isSidebarDark = variant === 'sidebar-dark';
   const minSize = unit === 'pt' ? 3 : 10;
@@ -176,6 +231,156 @@ export default function MultiLangTypographyPanel({
           }}
         >
           {pcError}
+        </div>
+      )}
+
+      {selectionHint && (
+        <div
+          style={{
+            fontSize: '0.7rem',
+            fontWeight: 600,
+            color: isSidebarDark ? '#cbd5e1' : '#0f766e',
+            background: isSidebarDark ? 'rgba(20, 184, 166, 0.15)' : 'rgba(13, 148, 136, 0.08)',
+            border: `1px solid ${isSidebarDark ? 'rgba(20, 184, 166, 0.35)' : 'rgba(13, 148, 136, 0.25)'}`,
+            padding: '0.32rem 0.5rem',
+            borderRadius: '7px',
+          }}
+        >
+          {selectionHint}
+        </div>
+      )}
+
+      {enableQuickPresets && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem', alignItems: 'center' }}>
+            {allQuickPresets.map((preset) => (
+              <div
+                key={preset.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  borderRadius: '999px',
+                  border: `1px solid ${cardBorder}`,
+                  background: cardBg,
+                  overflow: 'hidden',
+                }}
+              >
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const nextCfg: MultiLangTypographyConfig = {
+                      enabled: true,
+                      km: { ...preset.config.km },
+                      en: { ...preset.config.en },
+                      zh: { ...preset.config.zh },
+                    };
+                    loadLangTypographyFonts(nextCfg);
+                    onChange(nextCfg);
+                  }}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: textColor,
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    padding: '0.2rem 0.5rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={`ប្រើគំរូ «${preset.name}»`}
+                >
+                  {preset.name}
+                </button>
+                {!preset.builtIn && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleDeleteQuickPreset(preset.id)}
+                    style={{
+                      border: 'none',
+                      borderLeft: `1px solid ${cardBorder}`,
+                      background: 'transparent',
+                      color: '#ef4444',
+                      fontSize: '0.66rem',
+                      fontWeight: 800,
+                      padding: '0.2rem 0.35rem',
+                      cursor: 'pointer',
+                    }}
+                    title={`លុបគំរូ «${preset.name}»`}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setSavingPresetMode((v) => !v);
+                setPresetNameDraft('');
+              }}
+              style={{
+                border: `1px dashed ${cardBorder}`,
+                background: 'transparent',
+                color: isSidebarDark ? '#93c5fd' : '#4f46e5',
+                borderRadius: '999px',
+                fontSize: '0.67rem',
+                fontWeight: 700,
+                padding: '0.18rem 0.48rem',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {savingPresetMode ? 'បិទ' : '+ រក្សាទុកគំរូ'}
+            </button>
+          </div>
+          {savingPresetMode && (
+            <div style={{ display: 'flex', gap: '0.28rem', alignItems: 'center' }}>
+              <input
+                type="text"
+                value={presetNameDraft}
+                onChange={(e) => setPresetNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveQuickPreset();
+                  }
+                }}
+                placeholder="ឈ្មោះគំរូ 3 ភាសា..."
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: '26px',
+                  borderRadius: '6px',
+                  border: `1px solid ${cardBorder}`,
+                  background: inputBg,
+                  color: textColor,
+                  fontSize: '0.72rem',
+                  padding: '0 0.45rem',
+                }}
+              />
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleSaveQuickPreset}
+                style={{
+                  height: '26px',
+                  padding: '0 0.55rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: '#0d9488',
+                  color: '#ffffff',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                រក្សាទុក
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -488,66 +693,111 @@ export default function MultiLangTypographyPanel({
       </div>
 
       {/* Action Buttons */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
-        {onApply && (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+          {onApply && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onApply({ ...value, enabled: true })}
+              style={{
+                flex: 1,
+                padding: '0.42rem 0.6rem',
+                borderRadius: '7px',
+                border: 'none',
+                background: '#4f46e5',
+                color: '#ffffff',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {applyLabel}
+            </button>
+          )}
+          {onClearSelection && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onClearSelection}
+              style={{
+                flex: 1,
+                padding: '0.42rem 0.6rem',
+                borderRadius: '7px',
+                border: '1px solid rgba(220, 38, 38, 0.35)',
+                background: 'rgba(220, 38, 38, 0.08)',
+                color: isSidebarDark ? '#fca5a5' : '#dc2626',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {clearSelectionLabel}
+            </button>
+          )}
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+          {onApplyAll && applyAllLabel && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onApplyAll({ ...value, enabled: true })}
+              style={{
+                flex: 1,
+                padding: '0.36rem 0.55rem',
+                borderRadius: '7px',
+                border: '1px solid #4f46e5',
+                background: isSidebarDark ? 'rgba(79, 70, 229, 0.25)' : '#eef2ff',
+                color: isSidebarDark ? '#c7d2fe' : '#3730a3',
+                fontSize: '0.73rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {applyAllLabel}
+            </button>
+          )}
+          {onDisablePageWide && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onDisablePageWide}
+              style={{
+                padding: '0.36rem 0.55rem',
+                borderRadius: '7px',
+                border: '1px solid rgba(100, 116, 139, 0.4)',
+                background: 'transparent',
+                color: subTextColor,
+                fontSize: '0.71rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {disablePageWideLabel}
+            </button>
+          )}
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onApply({ ...value, enabled: true })}
+            onClick={() => onChange(createDefaultLangTypography(unit))}
             style={{
-              flex: 1,
-              padding: '0.4rem 0.6rem',
+              padding: '0.36rem 0.55rem',
               borderRadius: '7px',
-              border: 'none',
-              background: '#4f46e5',
-              color: '#ffffff',
-              fontSize: '0.76rem',
-              fontWeight: 700,
+              border: `1px solid ${cardBorder}`,
+              background: 'transparent',
+              color: subTextColor,
+              fontSize: '0.72rem',
+              fontWeight: 600,
               cursor: 'pointer',
-              whiteSpace: 'nowrap',
             }}
           >
-            {applyLabel}
+            លំនាំដើម
           </button>
-        )}
-        {onApplyAll && applyAllLabel && (
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onApplyAll({ ...value, enabled: true })}
-            style={{
-              flex: 1,
-              padding: '0.4rem 0.6rem',
-              borderRadius: '7px',
-              border: '1px solid #4f46e5',
-              background: isSidebarDark ? 'rgba(79, 70, 229, 0.25)' : '#eef2ff',
-              color: isSidebarDark ? '#c7d2fe' : '#3730a3',
-              fontSize: '0.75rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {applyAllLabel}
-          </button>
-        )}
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onChange(createDefaultLangTypography(unit))}
-          style={{
-            padding: '0.38rem 0.55rem',
-            borderRadius: '7px',
-            border: `1px solid ${cardBorder}`,
-            background: 'transparent',
-            color: subTextColor,
-            fontSize: '0.73rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          លំនាំដើម
-        </button>
+        </div>
       </div>
     </div>
   );
