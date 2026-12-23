@@ -96,7 +96,7 @@ interface AdvancedEditorProps {
   onPrintPresetsChange?: (presets: LessonPrintPreset[]) => void;
   onQuickSavePrintPresets?: (presets: LessonPrintPreset[]) => Promise<void> | void;
   postId?: string;
-  postCollection?: 'lessons' | 'methodologies' | 'posts';
+  postCollection?: 'lessons' | 'methodologies' | 'posts' | 'standalonePrints';
   postTitle?: string;
   postCode?: string;
   allowPostContentEdit?: boolean;

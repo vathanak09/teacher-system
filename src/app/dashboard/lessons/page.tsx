@@ -6,6 +6,7 @@ import {
   settingsService,
   lessonService,
   methodologyService,
+  standalonePrintService,
   deletePostPrintData,
   savePostPrintPresetsOnly,
 } from '@/services/db';
@@ -33,6 +34,7 @@ import {
   normalizePostAttachedFiles,
 } from '@/components/print-doc/printDocTypes';
 import LessonPrintPagesModal from '@/components/print-doc/LessonPrintPagesModal';
+import PrintPostsManagerPanel from '@/components/print-doc/PrintPostsManagerPanel';
 import {
   canAddPrintPageToPost,
   canDeletePost,
@@ -41,6 +43,7 @@ import {
 import { useBackClose } from '@/utils/useBackClose';
 
 type PostCategory = 'lessons' | 'methodologies';
+type LessonsPageTab = 'all' | PostCategory | 'printPosts';
 
 export default function LessonsAndMethodologiesPage() {
   const confirmDialog = useConfirm();
@@ -48,6 +51,7 @@ export default function LessonsAndMethodologiesPage() {
 
   const [lessonsPosts, setLessonsPosts] = useState<any[]>([]);
   const [methodsPosts, setMethodsPosts] = useState<any[]>([]);
+  const [standalonePrints, setStandalonePrints] = useState<any[]>([]);
 
   const [role, setRole] = useState('');
   const [authorName, setAuthorName] = useState('');
@@ -56,7 +60,7 @@ export default function LessonsAndMethodologiesPage() {
   // Search, Filter, Sort states
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [filterType, setFilterType] = useState<'all' | PostCategory>('all');
+  const [filterType, setFilterType] = useState<LessonsPageTab>('all');
   const [filterAuthor, setFilterAuthor] = useState('all');
   const [lessonColFilters, setLessonColFilters] = useState<ColumnFiltersMap>({});
   const [sortRules, setSortRules] = usePersistedSortRules(
@@ -92,7 +96,14 @@ export default function LessonsAndMethodologiesPage() {
     const cached_viewMode = sessionStorage.getItem('lessons_viewMode');
     if (cached_viewMode === 'grid' || cached_viewMode === 'list') setViewMode(cached_viewMode);
     const cached_filterType = sessionStorage.getItem('lessons_filterType');
-    if (cached_filterType === 'all' || cached_filterType === 'lessons' || cached_filterType === 'methodologies') {
+    const currentRole = localStorage.getItem('userRole') || '';
+    const canSeePrintTab = currentRole === 'admin' || currentRole === 'teacher';
+    if (
+      cached_filterType === 'all' ||
+      cached_filterType === 'lessons' ||
+      cached_filterType === 'methodologies' ||
+      (cached_filterType === 'printPosts' && canSeePrintTab)
+    ) {
       setFilterType(cached_filterType);
     }
     const cached_filterAuthor = sessionStorage.getItem('lessons_filterAuthor');
@@ -106,7 +117,8 @@ export default function LessonsAndMethodologiesPage() {
   // ----------------------
 
   useEffect(() => {
-    setRole(localStorage.getItem('userRole') || '');
+    const storedRole = localStorage.getItem('userRole') || '';
+    setRole(storedRole);
     setAuthorName(localStorage.getItem('userName') || 'Admin');
     setUserId(localStorage.getItem('userId') || '');
 
@@ -125,14 +137,28 @@ export default function LessonsAndMethodologiesPage() {
       setMethodsPosts(data.map((d: any) => ({ ...d, collectionName: 'methodologies' as PostCategory })));
     });
 
+    const unsubStandalone =
+      storedRole === 'admin' || storedRole === 'teacher'
+        ? standalonePrintService.listenAll((data) => {
+            setStandalonePrints(
+              data.map((d: any) => ({ ...d, collectionName: 'standalonePrints' }))
+            );
+          })
+        : () => {};
+
     return () => {
       unsubLessons();
       unsubMethods();
+      unsubStandalone();
       unsubSettings();
     };
   }, []);
 
   const openCreateModal = () => {
+    if (filterType === 'printPosts') {
+      router.push('/dashboard/lessons/editor?collection=standalonePrints&tab=print&returnTo=/dashboard/lessons');
+      return;
+    }
     const defaultCategory: PostCategory = filterType === 'methodologies' ? 'methodologies' : 'lessons';
     router.push(`/dashboard/lessons/editor?category=${defaultCategory}&returnTo=/dashboard/lessons`);
   };
@@ -144,7 +170,12 @@ export default function LessonsAndMethodologiesPage() {
     mode?: 'addPrintPage'
   ) => {
     e?.stopPropagation();
-    const coll: PostCategory = post.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+    const coll =
+      post.collectionName === 'standalonePrints'
+        ? 'standalonePrints'
+        : post.collectionName === 'methodologies'
+        ? 'methodologies'
+        : 'lessons';
     const params = new URLSearchParams({
       id: String(post.id),
       collection: coll,
@@ -201,6 +232,9 @@ export default function LessonsAndMethodologiesPage() {
   };
 
   const allPosts = [...lessonsPosts, ...methodsPosts];
+  const canManagePrintPosts = role === 'admin' || role === 'teacher';
+  const totalPrintPostsCount =
+    allPosts.filter((p) => hasSavedPrintPages(p)).length + standalonePrints.length;
 
   const filteredPosts = allPosts
     .filter(post => {
@@ -273,24 +307,46 @@ export default function LessonsAndMethodologiesPage() {
           )}
         </div>
 
-        {/* Category Tabs (All / Lessons / Methodologies) */}
+        {/* Category Tabs (All / Lessons / Methodologies / Print Posts) */}
         <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
           {[
             { value: 'all', label: `ទាំងអស់ (${allPosts.length})` },
             { value: 'lessons', label: `មេរៀន (${lessonsPosts.length})` },
-            { value: 'methodologies', label: `វិធីសាស្ត្រ (${methodsPosts.length})` }
+            { value: 'methodologies', label: `វិធីសាស្ត្រ (${methodsPosts.length})` },
+            ...(canManagePrintPosts
+              ? [{ value: 'printPosts', label: `🖨️ Print Posts (${totalPrintPostsCount})` }]
+              : []),
           ].map(tab => {
             const isSelected = filterType === tab.value;
+            const isPrintTab = tab.value === 'printPosts';
             return (
               <button
                 key={tab.value}
-                onClick={() => setFilterType(tab.value as 'all' | PostCategory)}
+                onClick={() => setFilterType(tab.value as LessonsPageTab)}
                 style={{
                   padding: '0.5rem 1rem',
                   borderRadius: '8px',
-                  border: `1px solid ${isSelected ? 'var(--primary-color)' : 'var(--border-color)'}`,
-                  background: isSelected ? 'var(--primary-color)' : 'var(--card-bg)',
-                  color: isSelected ? 'white' : 'var(--text-primary)',
+                  border: `1px solid ${
+                    isSelected
+                      ? isPrintTab
+                        ? '#4f46e5'
+                        : 'var(--primary-color)'
+                      : isPrintTab
+                      ? 'rgba(79, 70, 229, 0.35)'
+                      : 'var(--border-color)'
+                  }`,
+                  background: isSelected
+                    ? isPrintTab
+                      ? '#4f46e5'
+                      : 'var(--primary-color)'
+                    : isPrintTab
+                    ? 'rgba(79, 70, 229, 0.08)'
+                    : 'var(--card-bg)',
+                  color: isSelected
+                    ? 'white'
+                    : isPrintTab
+                    ? '#4f46e5'
+                    : 'var(--text-primary)',
                   fontWeight: 600,
                   fontSize: '0.9rem',
                   cursor: 'pointer',
@@ -302,6 +358,32 @@ export default function LessonsAndMethodologiesPage() {
             );
           })}
         </div>
+
+        {filterType === 'printPosts' && canManagePrintPosts ? (
+          <PrintPostsManagerPanel
+            lessonsPosts={lessonsPosts}
+            methodsPosts={methodsPosts}
+            standalonePrints={standalonePrints}
+            availableTags={availableTags}
+            role={role}
+            userId={userId}
+            authorName={authorName}
+            onCreateStandalone={() =>
+              router.push('/dashboard/lessons/editor?collection=standalonePrints&tab=print&returnTo=/dashboard/lessons')
+            }
+            onOpenPrintPreview={(post) => setPrintModalPost(post)}
+            onEditPrintPost={(post, opts) =>
+              openEditModal(
+                post,
+                undefined,
+                'print',
+                opts?.addPrintPageMode ? 'addPrintPage' : undefined
+              )
+            }
+            onOpenLinkedPost={(post) => openReadModal(post)}
+          />
+        ) : (
+        <>
 
         {/* Search, Filter, Sort Controls */}
         <div className="glass-panel" style={{ padding: '0.5rem 0.75rem', marginBottom: '1rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -920,6 +1002,8 @@ export default function LessonsAndMethodologiesPage() {
             })}
           </div>
         )}
+        </>
+        )}
       </div>
 
       {/* SAVED PRINT PAGES PREVIEW & A4 TILING MODAL */}
@@ -929,7 +1013,13 @@ export default function LessonsAndMethodologiesPage() {
         postTitle={printModalPost?.title || ''}
         postCode={printModalPost?.postCode}
         postId={printModalPost?.id}
-        postCollection={printModalPost?.collectionName === 'methodologies' ? 'methodologies' : 'lessons'}
+        postCollection={
+          printModalPost?.collectionName === 'standalonePrints'
+            ? 'standalonePrints'
+            : printModalPost?.collectionName === 'methodologies'
+            ? 'methodologies'
+            : 'lessons'
+        }
         pages={printModalPost?.printPages || []}
         presets={printModalPost?.printPresets}
         sourcePost={printModalPost}
@@ -944,7 +1034,12 @@ export default function LessonsAndMethodologiesPage() {
         onSavePresets={
           printModalPost
             ? async (nextPresets) => {
-                const coll = printModalPost.collectionName === 'methodologies' ? 'methodologies' : 'lessons';
+                const coll =
+                  printModalPost.collectionName === 'standalonePrints'
+                    ? 'standalonePrints'
+                    : printModalPost.collectionName === 'methodologies'
+                    ? 'methodologies'
+                    : 'lessons';
                 await savePostPrintPresetsOnly(coll, printModalPost.id, nextPresets, printModalPost.printPages);
                 setPrintModalPost((prev: any) => (prev ? { ...prev, printPresets: nextPresets } : prev));
               }

@@ -41,7 +41,7 @@ export interface LessonPrintPagesModalProps {
   postTitle: string;
   postCode?: string;
   postId?: string;
-  postCollection?: 'lessons' | 'methodologies' | 'posts';
+  postCollection?: 'lessons' | 'methodologies' | 'posts' | 'standalonePrints';
   pages: LessonPrintPage[];
   presets?: LessonPrintPreset[];
   sourcePost?: any;

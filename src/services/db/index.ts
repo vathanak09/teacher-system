@@ -11,6 +11,7 @@ export const methodologyService = new FirebaseDataService<any>('methodologies');
 export const settingsService = new FirebaseDataService<any>('settings');
 export const postService = new FirebaseDataService<any>('posts');
 export const resourceService = new FirebaseDataService<any>('resources');
+export const standalonePrintService = new FirebaseDataService<any>('standalonePrints');
 
 // STUDENT FIRESTORE (Core rosters, classes, courses, main payments)
 export const studentService = new FirebaseDataService<any>('students', studentDb);

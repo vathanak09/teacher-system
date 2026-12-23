@@ -6,6 +6,7 @@ import {
   settingsService,
   lessonService,
   methodologyService,
+  standalonePrintService,
   loadPostPrintData,
   savePostPrintData,
   savePostPrintPresetsOnly,
@@ -50,9 +51,10 @@ import {
   stampPrintPageOwner,
 } from '@/components/print-doc/printDocPermissions';
 import PostGoogleDocViewer from '@/components/print-doc/PostGoogleDocViewer';
+import { generateStandalonePrintCode } from '@/components/print-doc/printPostsModel';
 import { useBackClose } from '@/utils/useBackClose';
 
-type PostCategory = 'lessons' | 'methodologies';
+type PostCategory = 'lessons' | 'methodologies' | 'standalonePrints';
 
 function generatePostCode(): string {
   return Math.floor(1000 + Math.random() * 9000).toString();
@@ -74,6 +76,8 @@ function LessonEditorPageInner() {
   const modeParam = searchParams.get('mode');
   const importTextParam = searchParams.get('importText');
   const returnTo = getSafeReturnPath(searchParams.get('returnTo'));
+  const isStandaloneParam =
+    collectionParam === 'standalonePrints' || categoryParam === 'standalonePrints';
 
   const isEditMode = Boolean(editingIdParam);
 
@@ -97,29 +101,38 @@ function LessonEditorPageInner() {
   const [content, setContent] = useState('');
   const [embeddedCodes, setEmbeddedCodes] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<number[]>([]);
-  const [postCodeField, setPostCodeField] = useState(() => (isEditMode ? '' : generatePostCode()));
+  const [postCodeField, setPostCodeField] = useState(() =>
+    isEditMode ? '' : isStandaloneParam ? generateStandalonePrintCode() : generatePostCode()
+  );
   const [postCategory, setPostCategory] = useState<PostCategory>(
-    categoryParam === 'methodologies' || collectionParam === 'methodologies'
+    isStandaloneParam
+      ? 'standalonePrints'
+      : categoryParam === 'methodologies' || collectionParam === 'methodologies'
       ? 'methodologies'
       : 'lessons'
   );
   const [editingOriginalCollection, setEditingOriginalCollection] = useState<PostCategory>(
-    collectionParam === 'methodologies' ? 'methodologies' : 'lessons'
+    isStandaloneParam
+      ? 'standalonePrints'
+      : collectionParam === 'methodologies'
+      ? 'methodologies'
+      : 'lessons'
   );
+  const isStandalonePrint =
+    isStandaloneParam || editingOriginalCollection === 'standalonePrints';
   const [editingPostLikes, setEditingPostLikes] = useState<string[]>([]);
   const [editingPostViews, setEditingPostViews] = useState<number>(0);
   const [editingPostAuthor, setEditingPostAuthor] = useState<string>('');
   const [editingPostAuthorId, setEditingPostAuthorId] = useState<string>('');
   const [editorMode, setEditorMode] = useState<'word' | 'html'>('word');
   const [editorTab, setEditorTab] = useState<AdvancedEditorTab>(
-    modeParam === 'addPrintPage' ||
-      tabParam === 'print' ||
-      tabParam === 'html' ||
-      tabParam === 'word' ||
-      tabParam === 'files'
-      ? modeParam === 'addPrintPage'
-        ? 'print'
-        : (tabParam as AdvancedEditorTab)
+    isStandaloneParam || modeParam === 'addPrintPage'
+      ? 'print'
+      : tabParam === 'print' ||
+        tabParam === 'html' ||
+        tabParam === 'word' ||
+        tabParam === 'files'
+      ? (tabParam as AdvancedEditorTab)
       : 'word'
   );
   const [printPages, setPrintPages] = useState<LessonPrintPage[]>([]);
@@ -151,7 +164,11 @@ function LessonEditorPageInner() {
   const [showTagsSection, setShowTagsSection] = useState<boolean>(false);
 
   const getService = (collName: PostCategory) =>
-    collName === 'lessons' ? lessonService : methodologyService;
+    collName === 'standalonePrints'
+      ? standalonePrintService
+      : collName === 'lessons'
+      ? lessonService
+      : methodologyService;
 
   // Responsive initial collapse: keep secondary options collapsed on mobile screens
   useEffect(() => {
@@ -192,17 +209,24 @@ function LessonEditorPageInner() {
       setLoadingPost(true);
       setLoadError(null);
       try {
-        const primaryColl: PostCategory =
-          collectionParam === 'methodologies' ? 'methodologies' : 'lessons';
-        const fallbackColl: PostCategory =
-          primaryColl === 'lessons' ? 'methodologies' : 'lessons';
+        let found: any = null;
+        let foundColl: PostCategory =
+          collectionParam === 'standalonePrints'
+            ? 'standalonePrints'
+            : collectionParam === 'methodologies'
+            ? 'methodologies'
+            : 'lessons';
 
-        let found = await getService(primaryColl).getById(editingIdParam);
-        let foundColl: PostCategory = primaryColl;
-
-        if (!found) {
-          found = await getService(fallbackColl).getById(editingIdParam);
-          foundColl = fallbackColl;
+        if (foundColl === 'standalonePrints') {
+          found = await standalonePrintService.getById(editingIdParam);
+        } else {
+          const fallbackColl: PostCategory =
+            foundColl === 'lessons' ? 'methodologies' : 'lessons';
+          found = await getService(foundColl).getById(editingIdParam);
+          if (!found) {
+            found = await getService(fallbackColl).getById(editingIdParam);
+            foundColl = fallbackColl;
+          }
         }
 
         if (cancelled) return;
@@ -267,7 +291,7 @@ function LessonEditorPageInner() {
           }
         }
 
-        if (modeParam === 'addPrintPage') {
+        if (foundColl === 'standalonePrints' || modeParam === 'addPrintPage') {
           setEditorTab('print');
         } else if (
           tabParam === 'print' ||
@@ -601,6 +625,75 @@ function LessonEditorPageInner() {
 
     setIsSaving(true);
     try {
+      if (isStandalonePrint) {
+        const resStandalone = await standalonePrintService.getByQuery(
+          'postCode',
+          '==',
+          postCodeField.trim()
+        );
+        const isDuplicateStandalone = resStandalone.some(
+          (d: any) => d.id !== editingIdParam
+        );
+        if (isDuplicateStandalone) {
+          setFocusMode(false);
+          setShowMetaSection(true);
+          alert('លេខកូដ Print Post នេះមានរួចហើយ សូមប្រើលេខកូដផ្សេង!');
+          return;
+        }
+
+        const safePrintPagesForSave =
+          role === 'teacher'
+            ? buildTeacherSafeMergedPrintPages(
+                originalPrintPagesRef.current,
+                printPages,
+                canEditPostBodyAndMeta,
+                postUserCtx
+              )
+            : printPages;
+        const printGroups = groupPrintPagesIntoDocuments(safePrintPagesForSave);
+        const now = Date.now();
+        const standalonePayload: any = stripUndefinedDeep({
+          title: title.trim(),
+          postCode: postCodeField.trim(),
+          tags: selectedTags,
+          author: isEditMode && editingPostAuthor ? editingPostAuthor : authorName,
+          authorId: isEditMode && editingPostAuthorId ? editingPostAuthorId : userId,
+          authorRole: role,
+          date: new Date().toLocaleDateString('km-KH'),
+          timestamp: now,
+          updatedAt: now,
+          hasPrintPages: printGroups.length > 0,
+          printPageCount: safePrintPagesForSave.length,
+          printDocumentCount: printGroups.length,
+        });
+
+        if (editingIdParam) {
+          await standalonePrintService.update(editingIdParam, standalonePayload);
+          await savePostPrintData(
+            'standalonePrints',
+            editingIdParam,
+            safePrintPagesForSave,
+            printPresets
+          );
+        } else {
+          standalonePayload.createdAt = now;
+          const newId = await standalonePrintService.add(standalonePayload);
+          if (safePrintPagesForSave.length > 0 || printPresets.length > 0) {
+            await savePostPrintData(
+              'standalonePrints',
+              newId,
+              safePrintPagesForSave,
+              printPresets
+            );
+          }
+        }
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('lessons_filterType', 'printPosts');
+        }
+        router.push(returnTo);
+        return;
+      }
+
       const [res1, res2] = await Promise.all([
         lessonService.getByQuery('postCode', '==', postCodeField),
         methodologyService.getByQuery('postCode', '==', postCodeField),
@@ -828,6 +921,10 @@ function LessonEditorPageInner() {
             >
               {isPrintOnlyTeacherMode
                 ? 'បន្ថែម ឬ កែប្រែ Print Page (របស់ខ្ញុំ)'
+                : isStandalonePrint
+                ? isEditMode
+                  ? 'កែប្រែ Print Post (គ្មាន Post)'
+                  : 'បង្កើត Print Post ថ្មី (គ្មាន Post)'
                 : isEditMode
                 ? 'កែប្រែអត្ថបទ'
                 : 'សរសេរអត្ថបទថ្មី'}
@@ -982,7 +1079,12 @@ function LessonEditorPageInner() {
             >
               <AppIcon name="hash" size={13} />
               <span>
-                {postCategory === 'lessons' ? 'មេរៀន' : 'វិធីសាស្ត្រ'} · #{postCodeField || '---'}
+                {isStandalonePrint
+                  ? 'គ្មាន Post (ឯករាជ្យ)'
+                  : postCategory === 'lessons'
+                  ? 'មេរៀន'
+                  : 'វិធីសាស្ត្រ'}{' '}
+                · #{postCodeField || '---'}
               </span>
               <AppIcon
                 name="chevron-down"
@@ -991,6 +1093,7 @@ function LessonEditorPageInner() {
               />
             </button>
 
+            {!isStandalonePrint && (
             <button
               type="button"
               onClick={() => setShowCoverSection((v) => !v)}
@@ -1004,7 +1107,9 @@ function LessonEditorPageInner() {
                 style={{ transform: showCoverSection ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
               />
             </button>
+            )}
 
+            {!isStandalonePrint && (
             <button
               type="button"
               onClick={() => setShowGoogleDocsSection((v) => !v)}
@@ -1044,7 +1149,9 @@ function LessonEditorPageInner() {
                 }}
               />
             </button>
+            )}
 
+            {!isStandalonePrint && (
             <button
               type="button"
               onClick={() => setShowPdfSection((v) => !v)}
@@ -1058,6 +1165,7 @@ function LessonEditorPageInner() {
                 style={{ transform: showPdfSection ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
               />
             </button>
+            )}
 
             <button
               type="button"
@@ -1129,6 +1237,7 @@ function LessonEditorPageInner() {
                 border: '1px solid var(--border-color)',
               }}
             >
+              {!isStandalonePrint && (
               <div style={{ flex: '1 1 170px' }}>
                 <label style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.84rem' }}>
                   ប្រភេទ
@@ -1144,6 +1253,7 @@ function LessonEditorPageInner() {
                   ]}
                 />
               </div>
+              )}
 
               <div style={{ flex: '1 1 160px' }}>
                 <label style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.84rem' }}>
@@ -1155,12 +1265,16 @@ function LessonEditorPageInner() {
                     className="input-field"
                     value={postCodeField}
                     onChange={(e) => setPostCodeField(e.target.value)}
-                    placeholder="XXXX"
+                    placeholder={isStandalonePrint ? 'P-XXXX' : 'XXXX'}
                     style={{ flex: 1, fontSize: '0.95rem', padding: '0.62rem 0.85rem', background: 'var(--main-bg)' }}
                   />
                   <button
                     type="button"
-                    onClick={() => setPostCodeField(generatePostCode())}
+                    onClick={() =>
+                      setPostCodeField(
+                        isStandalonePrint ? generateStandalonePrintCode() : generatePostCode()
+                      )
+                    }
                     className="btn"
                     style={{
                       padding: '0.5rem 0.65rem',
@@ -1970,7 +2084,7 @@ function LessonEditorPageInner() {
           postCollection={editingOriginalCollection}
           postTitle={title}
           postCode={postCodeField}
-          allowPostContentEdit={!isPrintOnlyTeacherMode}
+          allowPostContentEdit={!isPrintOnlyTeacherMode && !isStandalonePrint}
           userRole={role}
           userId={userId}
           userName={authorName}
