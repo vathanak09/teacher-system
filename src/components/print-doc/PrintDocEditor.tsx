@@ -488,6 +488,9 @@ export default function PrintDocEditor({
   const [activeLetterSpacingPx, setActiveLetterSpacingPx] = useState<number>(0);
   const [activeWordSpacingPx, setActiveWordSpacingPx] = useState<number>(0);
   const [activeParaGapPt, setActiveParaGapPt] = useState<number>(4);
+  const [activeBlockStyle, setActiveBlockStyle] = useState<
+    Parameters<typeof applyHeadingFormat>[2]
+  >('p');
   const [floatingLangDraft, setFloatingLangDraft] = useState<MultiLangTypographyConfig | null>(null);
   const [customFontInput, setCustomFontInput] = useState<string>('');
   const [moreFontTab, setMoreFontTab] = useState<'google' | 'pc'>('google');
@@ -762,7 +765,12 @@ export default function PrintDocEditor({
       if (!isActivePageEditable || !isKeyboardIntendedRef.current) return;
       if (typeof document === 'undefined') return;
       const activeEl = document.activeElement as HTMLElement | null;
-      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT')
+      ) {
         return;
       }
 
@@ -889,6 +897,13 @@ export default function PrintDocEditor({
       }
       return;
     }
+    const closestLabel = target.closest('label');
+    if (
+      closestLabel &&
+      closestLabel.querySelector('input[type="checkbox"], input[type="radio"]')
+    ) {
+      return;
+    }
     if (
       isKeyboardIntendedRef.current ||
       target.closest('button, [role="button"], label, .bsis-touch-ribbon')
@@ -904,7 +919,7 @@ export default function PrintDocEditor({
       if (!target || !isKeyboardIntendedRef.current) return;
       if (
         target.closest(
-          '[data-floating-editable-id], .bsis-print-doc-content, input, textarea, select, option, [data-floating-box], [data-bsis-no-refocus="true"]'
+          '[data-floating-editable-id], .bsis-print-doc-content, input, textarea, select, option, label, [data-floating-box], [data-bsis-no-refocus="true"], [data-bsis-popover-toggle="true"]'
         )
       ) {
         return;
@@ -1408,6 +1423,7 @@ export default function PrintDocEditor({
         activePage.lineHeight,
         activePage.letterSpacingPx,
         activePage.paragraphSpacingPt ?? '',
+        activePage.langTypography ? JSON.stringify(activePage.langTypography) : '',
         activePage.fontFamily,
         activePage.marginTopMm,
         activePage.marginRightMm,
@@ -2875,6 +2891,31 @@ export default function PrintDocEditor({
       if (Number.isFinite(wsPx)) {
         setActiveWordSpacingPx(Math.round(wsPx * 2) / 2);
       }
+
+      const blockEl = el.closest('h1, h2, h3, h4, h5, h6, blockquote, p') as HTMLElement | null;
+      if (blockEl && root.contains(blockEl)) {
+        const tag = blockEl.tagName.toLowerCase();
+        const blockFontPt =
+          parseFloat(blockEl.style.fontSize) ||
+          (Number.isFinite(px) && px > 0 ? (px * 72) / 96 : 0);
+        if (tag === 'h1') {
+          setActiveBlockStyle(
+            blockEl.style.fontSize === '22pt' || blockFontPt >= 20 ? 'title' : 'h1'
+          );
+        } else if (tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'blockquote') {
+          setActiveBlockStyle(tag as 'h2' | 'h3' | 'h4' | 'blockquote');
+        } else if (
+          tag === 'p' &&
+          blockEl.style.fontSize === '14pt' &&
+          (blockEl.style.color === 'rgb(71, 85, 105)' || blockEl.style.color === '#475569')
+        ) {
+          setActiveBlockStyle('subtitle');
+        } else {
+          setActiveBlockStyle('p');
+        }
+      } else {
+        setActiveBlockStyle('p');
+      }
     }
   }, [getPreferredSavedRange, rememberRange]);
 
@@ -3552,6 +3593,7 @@ export default function PrintDocEditor({
       if (
         applyCommandToSelectedFloating((dom, range) => applyHeadingFormat(dom, range, val))
       ) {
+        setActiveBlockStyle(val);
         return;
       }
       if (
@@ -3562,9 +3604,17 @@ export default function PrintDocEditor({
         editorRef.current
       ) {
         const nextRange = applyHeadingFormat(editorRef.current, getPreferredSavedRange(), val);
-        if (nextRange) rememberRange(nextRange, false);
+        if (!nextRange) {
+          showQuickToast('សូមចុចលើជួរអក្សរដែលចង់ប្ដូរទម្រង់ជាមុនសិន!');
+          return;
+        }
+        rememberRange(nextRange, false);
+        setActiveBlockStyle(val);
         commitEditorHtml(true);
+        syncSelectionContext();
         restoreEditorKeyboardIfActive(nextRange);
+      } else {
+        setActiveBlockStyle(val);
       }
     },
     [
@@ -3574,6 +3624,8 @@ export default function PrintDocEditor({
       getPreferredSavedRange,
       rememberRange,
       restoreEditorKeyboardIfActive,
+      showQuickToast,
+      syncSelectionContext,
     ]
   );
 
@@ -6310,11 +6362,10 @@ export default function PrintDocEditor({
           {/* Block Style / Heading */}
           <select
             aria-label="រចនាប័ទ្មអត្ថបទ"
-            defaultValue="p"
+            value={activeBlockStyle}
             onChange={(e) => {
               const val = e.target.value as Parameters<typeof applyHeadingFormat>[2];
               handleApplyHeadingChoice(val);
-              e.target.value = 'p';
             }}
             style={{
               height: '28px',
@@ -6680,6 +6731,7 @@ export default function PrintDocEditor({
           <div style={{ position: 'relative' }}>
             <button
               type="button"
+              data-bsis-popover-toggle="true"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() =>
                 setOpenPopover(openPopover === 'langTypography' ? null : 'langTypography')
@@ -6697,7 +6749,7 @@ export default function PrintDocEditor({
               open={openPopover === 'langTypography'}
               isMobile={isCompactViewport}
               onClose={() => setOpenPopover(null)}
-              desktopStyle={{ width: '375px' }}
+              desktopStyle={{ width: '375px', maxWidth: 'calc(100vw - 24px)' }}
             >
               <MultiLangTypographyPanel
                 unit="pt"
@@ -6734,13 +6786,24 @@ export default function PrintDocEditor({
                     return;
                   }
                   if (editorRef.current) {
+                    const rootEl = editorRef.current;
+                    const savedR = getPreferredSavedRange();
+                    const savedOffsets = savedR
+                      ? {
+                          start: pointToCharOffset(rootEl, savedR.startContainer, savedR.startOffset),
+                          end: pointToCharOffset(rootEl, savedR.endContainer, savedR.endOffset),
+                        }
+                      : null;
                     if (hasActiveLangTypography(normalized)) {
-                      tagLangSpansInRoot(editorRef.current, normalized);
-                      commitEditorHtml(true, { langTypography: normalized });
+                      tagLangSpansInRoot(rootEl, normalized);
                     } else {
-                      stripLangSpansFromRoot(editorRef.current);
-                      commitEditorHtml(true, { langTypography: normalized });
+                      stripLangSpansFromRoot(rootEl);
                     }
+                    if (savedOffsets) {
+                      const restored = charOffsetsToRange(rootEl, savedOffsets.start, savedOffsets.end);
+                      if (restored) rememberRange(restored, restored.collapsed);
+                    }
+                    commitEditorHtml(true, { langTypography: normalized });
                   } else {
                     updateActivePage({ langTypography: normalized });
                   }
@@ -6770,7 +6833,19 @@ export default function PrintDocEditor({
                     return;
                   }
                   if (editorRef.current) {
-                    tagLangSpansInRoot(editorRef.current, nextCfg);
+                    const rootEl = editorRef.current;
+                    const savedR = getPreferredSavedRange();
+                    const savedOffsets = savedR
+                      ? {
+                          start: pointToCharOffset(rootEl, savedR.startContainer, savedR.startOffset),
+                          end: pointToCharOffset(rootEl, savedR.endContainer, savedR.endOffset),
+                        }
+                      : null;
+                    tagLangSpansInRoot(rootEl, nextCfg);
+                    if (savedOffsets) {
+                      const restored = charOffsetsToRange(rootEl, savedOffsets.start, savedOffsets.end);
+                      if (restored) rememberRange(restored, restored.collapsed);
+                    }
                     commitEditorHtml(true, { langTypography: nextCfg });
                   } else {
                     updateActivePage({ langTypography: nextCfg });
@@ -6781,15 +6856,28 @@ export default function PrintDocEditor({
                 onApplyAll={(cfg) => {
                   const nextCfg: MultiLangTypographyConfig = { ...cfg, enabled: true };
                   loadLangTypographyFonts(nextCfg);
-                  const nextPages = pages.map((pg) => ({
+                  const nextPages = pagesRef.current.map((pg) => ({
                     ...pg,
                     langTypography: nextCfg,
                     html: applyLangSpansToHtml(pg.html || '', nextCfg),
                     updatedAt: Date.now(),
                   }));
+                  pagesRef.current = nextPages;
                   onChange(nextPages);
                   if (editorRef.current) {
-                    tagLangSpansInRoot(editorRef.current, nextCfg);
+                    const rootEl = editorRef.current;
+                    const savedR = getPreferredSavedRange();
+                    const savedOffsets = savedR
+                      ? {
+                          start: pointToCharOffset(rootEl, savedR.startContainer, savedR.startOffset),
+                          end: pointToCharOffset(rootEl, savedR.endContainer, savedR.endOffset),
+                        }
+                      : null;
+                    tagLangSpansInRoot(rootEl, nextCfg);
+                    if (savedOffsets) {
+                      const restored = charOffsetsToRange(rootEl, savedOffsets.start, savedOffsets.end);
+                      if (restored) rememberRange(restored, restored.collapsed);
+                    }
                   }
                   setOpenPopover(null);
                 }}

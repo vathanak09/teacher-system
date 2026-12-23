@@ -106,7 +106,7 @@ export function normalizeMultiLangTypography(
 ): MultiLangTypographyConfig {
   const def = createDefaultLangTypography(unit);
   if (!raw || typeof raw !== 'object') return def;
-  const minSize = unit === 'pt' ? 6 : 10;
+  const minSize = unit === 'pt' ? 3 : 10;
   const maxSize = unit === 'pt' ? 72 : 64;
 
   const normSingle = (

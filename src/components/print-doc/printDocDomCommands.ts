@@ -832,6 +832,8 @@ export function applyHeadingFormat(
     converted.forEach((el) => {
       el.style.fontSize = '';
       el.style.fontWeight = '';
+      el.style.color = '';
+      el.style.marginBottom = '';
     });
   }
 

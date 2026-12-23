@@ -1,6 +1,9 @@
 "use client";
 
-import type { MultiLangTypographyConfig } from '@/utils/langTypography';
+import {
+  normalizeMultiLangTypography,
+  type MultiLangTypographyConfig,
+} from '@/utils/langTypography';
 
 export type PrintTemplateId = 'a4' | 'a5' | 'a6' | 'card_105x99';
 export type PrintOrientation = 'portrait' | 'landscape';
@@ -830,6 +833,9 @@ export function normalizePrintPage(raw: any, index = 0): LessonPrintPage {
     ...(raw?.paragraphSpacingPt !== undefined && Number.isFinite(Number(raw.paragraphSpacingPt))
       ? { paragraphSpacingPt: Math.max(0, Number(raw.paragraphSpacingPt)) }
       : {}),
+    ...(raw?.langTypography && typeof raw.langTypography === 'object'
+      ? { langTypography: normalizeMultiLangTypography(raw.langTypography, 'pt') }
+      : {}),
     textColor: typeof raw?.textColor === 'string' && raw.textColor ? raw.textColor : '#0f172a',
     backgroundColor: typeof raw?.backgroundColor === 'string' && raw.backgroundColor ? raw.backgroundColor : '#ffffff',
     pageColumns,
@@ -1261,6 +1267,9 @@ export function normalizePrintDocStylePreset(raw: any, index = 0): PrintDocStyle
     ...(normPage.paragraphSpacingPt !== undefined
       ? { paragraphSpacingPt: normPage.paragraphSpacingPt }
       : {}),
+    ...(normPage.langTypography
+      ? { langTypography: normalizeMultiLangTypography(normPage.langTypography, 'pt') }
+      : {}),
     textColor: normPage.textColor,
     backgroundColor: normPage.backgroundColor,
     borderStyle: normPage.borderStyle,
@@ -1467,7 +1476,9 @@ export function applyStylePresetToPage(
     ...(preset.paragraphSpacingPt !== undefined
       ? { paragraphSpacingPt: preset.paragraphSpacingPt }
       : {}),
-    ...(preset.langTypography ? { langTypography: preset.langTypography } : {}),
+    ...(preset.langTypography
+      ? { langTypography: normalizeMultiLangTypography(preset.langTypography, 'pt') }
+      : {}),
     textColor: preset.textColor,
     backgroundColor: preset.backgroundColor,
     borderStyle: preset.borderStyle,
