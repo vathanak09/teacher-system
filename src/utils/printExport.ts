@@ -642,6 +642,10 @@ function unclipOverflowingTextForCapture(
 
     if (!explicitlyMarked && !isEllipsisStyled && !isClippedOverflow) continue;
 
+    if (node.closest('[data-full-text-capture="true"], [data-screenshot-nowrap="true"]')) {
+      continue;
+    }
+
     remember(node);
     node.style.whiteSpace = 'normal';
     node.style.overflow = 'visible';
@@ -807,11 +811,13 @@ export async function captureDomElementAsCanvas(
 async function captureSingleSheetCanvas(
   el: HTMLElement,
   scale: ExportQualityScale,
-  fetchFn: (url: string) => Promise<string | false>
+  fetchFn: (url: string) => Promise<string | false>,
+  unclipTruncatedText = true
 ): Promise<{ canvas: HTMLCanvasElement; widthPx: number; heightPx: number }> {
   return captureDomElementAsCanvas(el, {
     scale,
     fetchFn,
+    unclipTruncatedText,
     filter: (node: Node) => {
       if (node instanceof Element && node.classList.contains('no-print')) {
         return false;
@@ -978,37 +984,63 @@ export async function exportWideBoardAsPng({
       element.setAttribute('data-bsis-screenshot-compact', 'true');
     }
 
-    // Release inner horizontal scroll wrappers so tables can report their true natural width
+    // Release inner horizontal scroll wrappers so tables report their true natural single-line width
     const scrollWrappers = Array.from(element.querySelectorAll('div')).filter((div) => {
       const ovx = window.getComputedStyle(div).overflowX;
-      return ovx === 'auto' || ovx === 'scroll';
+      return ovx === 'auto' || ovx === 'scroll' || ovx === 'hidden';
     });
     for (const wrap of scrollWrappers) {
       remember(wrap);
+      wrap.scrollLeft = 0;
       wrap.style.overflow = 'visible';
+      wrap.style.overflowX = 'visible';
       wrap.style.width = 'auto';
+      wrap.style.maxWidth = 'none';
+    }
+
+    // Release ancestor overflow & width constraints between element and body so mobile viewports
+    // never clip wide tables while measuring or rendering the PNG.
+    let ancestor: HTMLElement | null = element.parentElement;
+    while (ancestor && ancestor !== document.body) {
+      const acs = window.getComputedStyle(ancestor);
+      if (
+        acs.overflowX === 'hidden' ||
+        acs.overflowX === 'auto' ||
+        acs.overflowX === 'scroll' ||
+        acs.overflow === 'hidden'
+      ) {
+        remember(ancestor);
+        ancestor.scrollLeft = 0;
+        ancestor.style.overflowX = 'visible';
+        ancestor.style.maxWidth = 'none';
+      }
+      ancestor = ancestor.parentElement;
     }
 
     remember(element);
     element.style.maxWidth = 'none';
     element.style.overflow = 'visible';
+    element.style.flexShrink = '0';
 
     if (compactAutoFit) {
-      // Probe at maxWidthPx first so wide desktop cards shrink to a crisp phone-friendly width
-      // without unnecessary dead whitespace, and measure true table width inside that box.
+      // Probe at maxWidthPx with nowrap rules active so tables expand to their true single-line
+      // width without wrapping Khmer names or clipping columns.
       element.style.width = `${maxWidthPx}px`;
       element.style.minWidth = '0';
       await nextFrame();
 
       const innerTables = Array.from(element.querySelectorAll('table'));
-      const maxTableWidth = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
+      const maxTableWidth = innerTables.reduce((max, tbl) => {
+        const rectW = Math.ceil(tbl.getBoundingClientRect().width);
+        return Math.max(max, tbl.scrollWidth, rectW);
+      }, 0);
 
       let targetWidth = maxWidthPx;
       if (maxTableWidth > 0) {
-        // Fit tightly around the actual table width; only expand past maxWidthPx if table genuinely overflows
-        targetWidth = Math.max(minWidthPx, maxTableWidth + 20);
+        // Fit tightly to true single-line table width; expand past maxWidthPx whenever needed so
+        // zero names wrap and zero columns clip (even on narrow mobile phones).
+        targetWidth = Math.max(minWidthPx, maxTableWidth + 28);
       } else {
-        // No tables (e.g. card grid): measure max text width cleanly inside probe box
         const measuredContentW = Math.max(element.scrollWidth, minWidthPx);
         targetWidth = Math.max(minWidthPx, Math.min(Math.max(maxWidthPx, measuredContentW), measuredContentW));
       }
@@ -1017,27 +1049,34 @@ export async function exportWideBoardAsPng({
       element.style.minWidth = `${Math.ceil(targetWidth)}px`;
       await nextFrame();
 
-      // Safety re-check: if any table still overflows horizontally after fitting, expand just enough
-      const recheckTableW = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
-      if (recheckTableW > targetWidth - 12) {
-        const expanded = Math.ceil(recheckTableW + 20);
+      // Safety re-check after final width layout (handles nested padding/border rounding)
+      const recheckTableW = innerTables.reduce((max, tbl) => {
+        const rectW = Math.ceil(tbl.getBoundingClientRect().width);
+        return Math.max(max, tbl.scrollWidth, rectW);
+      }, 0);
+      if (recheckTableW > targetWidth - 8) {
+        const expanded = Math.ceil(recheckTableW + 28);
         element.style.width = `${expanded}px`;
         element.style.minWidth = `${expanded}px`;
         await nextFrame();
       }
     } else {
       const innerTables = Array.from(element.querySelectorAll('table'));
-      const maxTableWidth = innerTables.reduce((max, tbl) => Math.max(max, tbl.scrollWidth), 0);
+      const maxTableWidth = innerTables.reduce((max, tbl) => {
+        const rectW = Math.ceil(tbl.getBoundingClientRect().width);
+        return Math.max(max, tbl.scrollWidth, rectW);
+      }, 0);
       const currentWidth = Math.max(1, element.offsetWidth || Math.round(element.getBoundingClientRect().width));
-      const targetWidth = maxTableWidth > currentWidth ? maxTableWidth + 24 : currentWidth;
+      const targetWidth = maxTableWidth > currentWidth ? maxTableWidth + 28 : currentWidth;
       if (targetWidth > currentWidth) {
         element.style.width = `${targetWidth}px`;
+        element.style.minWidth = `${targetWidth}px`;
         await nextFrame();
       }
     }
 
     await waitForImagesInElement(element);
-    const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn);
+    const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn, !compactAutoFit);
     try {
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((b) => resolve(b), 'image/png')

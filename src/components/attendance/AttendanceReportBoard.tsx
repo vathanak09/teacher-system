@@ -473,7 +473,7 @@ export default function AttendanceReportBoard({
                 color: h3Style.color || textSub,
               }}
             >
-              <th style={{ padding: '0.36rem 0.42rem', textAlign: 'center', width: '34px', fontWeight: h3Style.fontWeight }}>
+              <th style={{ padding: '0.36rem 0.42rem', textAlign: 'center', width: '34px', fontWeight: h3Style.fontWeight, whiteSpace: 'nowrap' }}>
                 ល.រ
               </th>
               {settings.showStudentId && (
@@ -481,7 +481,7 @@ export default function AttendanceReportBoard({
                   អត្តលេខ
                 </th>
               )}
-              <th style={{ padding: '0.36rem 0.52rem', textAlign: 'left', fontWeight: h3Style.fontWeight }}>
+              <th style={{ padding: '0.36rem 0.52rem', textAlign: 'left', fontWeight: h3Style.fontWeight, whiteSpace: 'nowrap' }}>
                 ឈ្មោះសិស្ស
               </th>
               {settings.showGender && (
@@ -490,7 +490,7 @@ export default function AttendanceReportBoard({
                 </th>
               )}
               {showClassCol && (
-                <th style={{ padding: '0.36rem 0.5rem', textAlign: 'left', fontWeight: h3Style.fontWeight }}>
+                <th style={{ padding: '0.36rem 0.5rem', textAlign: 'left', fontWeight: h3Style.fontWeight, whiteSpace: 'nowrap' }}>
                   ថ្នាក់រៀន
                 </th>
               )}
@@ -498,7 +498,7 @@ export default function AttendanceReportBoard({
                 {isDaily ? 'ស្ថានភាព' : 'ចំនួនអវត្តមាន'}
               </th>
               {showDatesCol && (
-                <th style={{ padding: '0.36rem 0.52rem', textAlign: 'left', fontWeight: h3Style.fontWeight }}>
+                <th style={{ padding: '0.36rem 0.52rem', textAlign: 'left', fontWeight: h3Style.fontWeight, whiteSpace: 'nowrap' }}>
                   កាលបរិច្ឆេទ
                 </th>
               )}
@@ -554,24 +554,28 @@ export default function AttendanceReportBoard({
                       {row.studentCode || '—'}
                     </td>
                   )}
-                  <td style={{ padding: '0.32rem 0.52rem' }}>
+                  <td style={{ padding: '0.32rem 0.52rem', whiteSpace: 'nowrap' }}>
                     <div
+                      data-screenshot-nowrap="true"
                       style={{
                         fontFamily: bodyFontCss,
                         fontWeight: bodyStyle.fontWeight,
                         color: bodyStyle.color || textMain,
                         fontSize: `${bodyStyle.fontSizePx}px`,
-                        lineHeight: 1.3,
+                        lineHeight: 1.35,
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {row.fullName}
                     </div>
                     {settings.showEnglishName && row.englishName && (
                       <div
+                        data-screenshot-nowrap="true"
                         style={{
                           fontSize: `${Math.max(9, bodyStyle.fontSizePx - 2)}px`,
                           color: textSub,
-                          lineHeight: 1.2,
+                          lineHeight: 1.25,
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {row.englishName}
@@ -603,11 +607,12 @@ export default function AttendanceReportBoard({
                         padding: '0.32rem 0.5rem',
                         fontWeight: bodyStyle.fontWeight,
                         color: bodyStyle.color || textMain,
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      <div style={{ lineHeight: 1.25 }}>{row.className}</div>
+                      <div data-screenshot-nowrap="true" style={{ lineHeight: 1.25, whiteSpace: 'nowrap' }}>{row.className}</div>
                       {settings.groupBy === 'flat' && (row.shift || row.teacherName) && (
-                        <div style={{ fontSize: `${Math.max(9, bodyStyle.fontSizePx - 2)}px`, color: textSub, fontWeight: 600 }}>
+                        <div data-screenshot-nowrap="true" style={{ fontSize: `${Math.max(9, bodyStyle.fontSizePx - 2)}px`, color: textSub, fontWeight: 600, whiteSpace: 'nowrap' }}>
                           {[row.shift, row.teacherName].filter(Boolean).join(' • ')}
                         </div>
                       )}

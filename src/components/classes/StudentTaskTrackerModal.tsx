@@ -1540,39 +1540,57 @@ export default function StudentTaskTrackerModal({
     const node = captureCardRef.current;
     if (!node) throw new Error('Missing capture card');
     const cols = activeTracker?.columns || 2;
-
-    // Measure the longest real rendered student/group name so the poster auto-fits
-    // tightly for sharp phone readability without ever clipping Khmer names/vowels.
-    let maxNameLen = 0;
-    const nameNodes = node.querySelectorAll<HTMLElement>('[data-full-text-capture="true"]');
-    nameNodes.forEach((el) => {
-      const txt = (el.textContent || '').trim();
-      if (txt.length > maxNameLen) maxNameLen = txt.length;
-    });
-
     const isGroupedMode = activeTracker?.assignmentMode === 'group';
-    const estimatedPerCol = Math.max(
-      170,
-      Math.min(isGroupedMode ? 320 : 275, Math.round(maxNameLen * 9.5 + (isGroupedMode ? 96 : 86)))
-    );
-    const minCap = cols === 3 ? 620 : cols === 2 ? 460 : 350;
-    const maxCap = cols === 3 ? 860 : cols === 2 ? 680 : 520;
-    const computedAutoWidth = Math.max(
-      minCap,
-      Math.min(maxCap, estimatedPerCol * cols + (cols - 1) * 10 + 36)
-    );
 
     const prevCssText = node.style.cssText;
     const hadCompact = node.hasAttribute('data-bsis-screenshot-compact');
+    const savedAncestors: Array<{ el: HTMLElement; cssText: string }> = [];
+
     node.setAttribute('data-bsis-screenshot-compact', 'true');
-    node.style.width = `${computedAutoWidth}px`;
-    node.style.maxWidth = `${computedAutoWidth}px`;
+    // Release parent overflow clipping while measuring/capturing on small mobile screens
+    let anc: HTMLElement | null = node.parentElement;
+    while (anc && anc !== document.body) {
+      const acs = window.getComputedStyle(anc);
+      if (acs.overflowX === 'hidden' || acs.overflowX === 'auto' || acs.overflowX === 'scroll') {
+        savedAncestors.push({ el: anc, cssText: anc.style.cssText });
+        anc.scrollLeft = 0;
+        anc.style.overflowX = 'visible';
+      }
+      anc = anc.parentElement;
+    }
+
     try {
+      // Measure real rendered single-line width of every student/group name with nowrap active
+      node.style.width = 'max-content';
+      node.style.maxWidth = 'none';
+      node.style.minWidth = '0';
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+      let maxNameW = 0;
+      const nameNodes = node.querySelectorAll<HTMLElement>('[data-full-text-capture="true"]');
+      nameNodes.forEach((el) => {
+        const w = Math.max(el.scrollWidth, Math.ceil(el.getBoundingClientRect().width));
+        if (w > maxNameW) maxNameW = w;
+      });
+
+      const minColW = isGroupedMode ? 240 : 185;
+      const colContentW = Math.max(minColW, maxNameW + (isGroupedMode ? 52 : 96));
+      const minCap = cols === 3 ? 640 : cols === 2 ? 480 : 360;
+      const maxCap = 1440;
+      const computedAutoWidth = Math.max(
+        minCap,
+        Math.min(maxCap, Math.ceil(colContentW * cols + (cols - 1) * 12 + 48))
+      );
+
+      node.style.width = `${computedAutoWidth}px`;
+      node.style.minWidth = `${computedAutoWidth}px`;
+      node.style.maxWidth = `${computedAutoWidth}px`;
+
       const { canvas } = await captureDomElementAsCanvas(node, {
         scale: exportScale,
         backgroundColor: '#ffffff',
         expandToWidthPx: computedAutoWidth,
-        unclipTruncatedText: true,
+        unclipTruncatedText: false,
         filter: (el) => {
           if (el instanceof Element && (el.classList.contains('no-screenshot') || el.classList.contains('no-print'))) {
             return false;
@@ -1583,6 +1601,9 @@ export default function StudentTaskTrackerModal({
       return canvas;
     } finally {
       node.style.cssText = prevCssText;
+      for (let i = savedAncestors.length - 1; i >= 0; i--) {
+        savedAncestors[i].el.style.cssText = savedAncestors[i].cssText;
+      }
       if (!hadCompact) {
         node.removeAttribute('data-bsis-screenshot-compact');
       }
@@ -4964,9 +4985,10 @@ export default function StudentTaskTrackerModal({
                   style={{
                     flex: 1,
                     overflowY: 'auto',
+                    overflowX: 'auto',
                     padding: isMobileViewport ? '0.6rem' : '1rem',
                     display: 'flex',
-                    justifyContent: 'center',
+                    justifyContent: isMobileViewport ? 'flex-start' : 'center',
                     alignItems: 'flex-start',
                     background: 'rgba(148, 163, 184, 0.12)',
                   }}

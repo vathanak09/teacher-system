@@ -40,6 +40,7 @@ function WrappedDetailBox({
   if (!text || !text.trim()) return null;
   return (
     <div
+      data-screenshot-wrap="true"
       style={{
         fontSize: '0.7rem',
         lineHeight: 1.42,
@@ -92,6 +93,7 @@ function MonthlyNotesList({
       {valid.map((item) => (
         <div
           key={item.shortLabel}
+          data-screenshot-wrap="true"
           style={{
             fontSize: '0.68rem',
             lineHeight: 1.4,
@@ -369,33 +371,33 @@ export default function ScreenshotReportBoard({
                 color: light ? '#334155' : '#cbd5e1',
               }}
             >
-              <th style={{ padding: '0.6rem 0.45rem', textAlign: 'center', width: '36px' }}>ល.រ</th>
-              <th style={{ padding: '0.6rem 0.65rem', textAlign: 'left' }}>គ្រូបង្រៀន</th>
+              <th style={{ padding: '0.6rem 0.45rem', textAlign: 'center', width: '36px', whiteSpace: 'nowrap' }}>ល.រ</th>
+              <th style={{ padding: '0.6rem 0.65rem', textAlign: 'left', whiteSpace: 'nowrap' }}>គ្រូបង្រៀន</th>
               {isMonthlyScope && (
-                <th style={{ padding: '0.6rem 0.45rem', textAlign: 'center' }}>សប្តាហ៍</th>
+                <th style={{ padding: '0.6rem 0.45rem', textAlign: 'center', whiteSpace: 'nowrap' }}>សប្តាហ៍</th>
               )}
               {showCol('topic') && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>រៀន Topic</th>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>រៀន Topic</th>
               )}
               {showCol('homework') && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>កិច្ចការផ្ទះ</th>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>កិច្ចការផ្ទះ</th>
               )}
               {showCol('video') && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>ថតវីដេអូ</th>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>ថតវីដេអូ</th>
               )}
               {showExamColumn && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
                   {isMonthlyScope ? 'វិញ្ញាសា (S4)' : 'វិញ្ញាសាប្រឡង'}
                 </th>
               )}
               {showCol('task') && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>Task / ថ្នាក់ពិសេស</th>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>Task / ថ្នាក់ពិសេស</th>
               )}
               {showCol('absence') && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>អវត្តមាន</th>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>អវត្តមាន</th>
               )}
               {showCol('late') && (
-                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>មកយឺត</th>
+                <th style={{ padding: '0.6rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>មកយឺត</th>
               )}
               {visibleCustomCols.map((col) => (
                 <th
@@ -404,13 +406,14 @@ export default function ScreenshotReportBoard({
                     padding: '0.6rem 0.5rem',
                     textAlign: 'center',
                     color: col.color || undefined,
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {col.label}
                 </th>
               ))}
               {showCol('status') && (
-                <th style={{ padding: '0.6rem 0.65rem', textAlign: 'center' }}>លទ្ធផល</th>
+                <th style={{ padding: '0.6rem 0.65rem', textAlign: 'center', whiteSpace: 'nowrap' }}>លទ្ធផល</th>
               )}
             </tr>
           </thead>
@@ -448,15 +451,15 @@ export default function ScreenshotReportBoard({
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center', fontWeight: 700, color: textSub }}>
                       {idx + 1}
                     </td>
-                    <td style={{ padding: '0.52rem 0.65rem' }}>
+                    <td style={{ padding: '0.52rem 0.65rem', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
                         <TeacherAvatar teacher={s.teacher} size={30} forceLight={light} />
                         <div>
-                          <div style={{ fontWeight: 700, color: textMain, lineHeight: 1.25 }}>
+                          <div data-screenshot-nowrap="true" style={{ fontWeight: 700, color: textMain, lineHeight: 1.3, whiteSpace: 'nowrap' }}>
                             {s.teacher.fullName}
                           </div>
                           {s.teacher.subject && (
-                            <div style={{ fontSize: '0.7rem', color: textSub }}>{s.teacher.subject}</div>
+                            <div data-screenshot-nowrap="true" style={{ fontSize: '0.7rem', color: textSub, whiteSpace: 'nowrap' }}>{s.teacher.subject}</div>
                           )}
                         </div>
                       </div>
@@ -774,15 +777,15 @@ export default function ScreenshotReportBoard({
                     <td style={{ padding: '0.52rem 0.45rem', textAlign: 'center', fontWeight: 700, color: textSub }}>
                       {idx + 1}
                     </td>
-                    <td style={{ padding: '0.52rem 0.65rem' }}>
+                    <td style={{ padding: '0.52rem 0.65rem', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
                         <TeacherAvatar teacher={teacher} size={30} forceLight={light} />
                         <div>
-                          <div style={{ fontWeight: 700, color: textMain, lineHeight: 1.25 }}>
+                          <div data-screenshot-nowrap="true" style={{ fontWeight: 700, color: textMain, lineHeight: 1.3, whiteSpace: 'nowrap' }}>
                             {teacher.fullName}
                           </div>
                           {teacher.subject && (
-                            <div style={{ fontSize: '0.7rem', color: textSub }}>{teacher.subject}</div>
+                            <div data-screenshot-nowrap="true" style={{ fontSize: '0.7rem', color: textSub, whiteSpace: 'nowrap' }}>{teacher.subject}</div>
                           )}
                         </div>
                       </div>

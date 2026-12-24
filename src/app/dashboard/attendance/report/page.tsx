@@ -417,8 +417,8 @@ export default function StudentAttendanceReportPage() {
         fileNameBase: `BSIS-របាយការណ៍អវត្តមានសិស្ស-${dateRange.periodBadgeKh}${scopePart}-${dateRange.fileDateSlug}`,
         scale: settings.exportQuality,
         compactAutoFit: true,
-        minWidthPx: 440,
-        maxWidthPx: 820,
+        minWidthPx: 520,
+        maxWidthPx: 1120,
       });
     } catch (err) {
       console.error('Failed to export student attendance report PNG:', err);

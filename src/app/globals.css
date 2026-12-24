@@ -2968,18 +2968,32 @@ th.bsis-resizable-th {
 
 /* Mobile-First Auto-Fit Compact Screenshot Capture (Active ONLY while exporting PNG) */
 [data-bsis-screenshot-compact="true"] table {
-  width: auto !important;
+  width: max-content !important;
   min-width: 100% !important;
+}
+[data-bsis-screenshot-compact="true"] table th {
+  white-space: nowrap !important;
+  word-break: normal !important;
 }
 [data-bsis-screenshot-compact="true"] table th,
 [data-bsis-screenshot-compact="true"] table td {
-  padding-left: 0.42rem !important;
-  padding-right: 0.42rem !important;
-  line-height: 1.38 !important;
-}
-[data-bsis-screenshot-compact="true"] [data-full-text-capture="true"] {
+  padding-left: 0.48rem !important;
+  padding-right: 0.48rem !important;
   line-height: 1.4 !important;
+}
+[data-bsis-screenshot-compact="true"] [data-full-text-capture="true"],
+[data-bsis-screenshot-compact="true"] [data-screenshot-nowrap="true"] {
+  white-space: nowrap !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  line-height: 1.4 !important;
+}
+[data-bsis-screenshot-compact="true"] [data-screenshot-wrap="true"] {
+  white-space: pre-wrap !important;
   word-break: break-word !important;
+  overflow-wrap: anywhere !important;
 }
 [data-bsis-screenshot-compact="true"] .bsis-col-resize-handle {
   display: none !important;

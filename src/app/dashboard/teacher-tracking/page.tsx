@@ -247,8 +247,8 @@ export default function TeacherTrackingPage() {
         fileNameBase: `BSIS-របាយការណ៍គ្រូ-${scopeName}-${monthKey}`,
         scale: screenshotQuality,
         compactAutoFit: true,
-        minWidthPx: 520,
-        maxWidthPx: 940,
+        minWidthPx: 640,
+        maxWidthPx: 1280,
       });
     } catch (err) {
       console.error('Failed to save screenshot report PNG:', err);
