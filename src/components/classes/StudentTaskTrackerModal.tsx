@@ -1539,15 +1539,35 @@ export default function StudentTaskTrackerModal({
   const captureBoardCanvas = async (): Promise<HTMLCanvasElement> => {
     const node = captureCardRef.current;
     if (!node) throw new Error('Missing capture card');
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+
+    if (!isMobile) {
+      // DESKTOP: Capture the exact poster card as rendered on screen (WYSIWYG).
+      const { canvas } = await captureDomElementAsCanvas(node, {
+        scale: exportScale,
+        backgroundColor: '#ffffff',
+        unclipTruncatedText: false,
+        filter: (el) => {
+          if (el instanceof Element && (el.classList.contains('no-screenshot') || el.classList.contains('no-print'))) {
+            return false;
+          }
+          return true;
+        },
+      });
+      return canvas;
+    }
+
+    // MOBILE: Expand the poster wide FIRST before screenshotting so zero letters or names clip.
     const cols = activeTracker?.columns || 2;
     const isGroupedMode = activeTracker?.assignmentMode === 'group';
+    const desktopPosterBase = cols === 3 ? 920 : cols === 2 ? 780 : 560;
 
     const prevCssText = node.style.cssText;
     const hadCompact = node.hasAttribute('data-bsis-screenshot-compact');
     const savedAncestors: Array<{ el: HTMLElement; cssText: string }> = [];
 
     node.setAttribute('data-bsis-screenshot-compact', 'true');
-    // Release parent overflow clipping while measuring/capturing on small mobile screens
+    // Release parent overflow clipping while expanding/capturing on small mobile screens
     let anc: HTMLElement | null = node.parentElement;
     while (anc && anc !== document.body) {
       const acs = window.getComputedStyle(anc);
@@ -1561,9 +1581,9 @@ export default function StudentTaskTrackerModal({
 
     try {
       // Measure real rendered single-line width of every student/group name with nowrap active
-      node.style.width = 'max-content';
+      node.style.width = `${desktopPosterBase}px`;
+      node.style.minWidth = `${desktopPosterBase}px`;
       node.style.maxWidth = 'none';
-      node.style.minWidth = '0';
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
       let maxNameW = 0;
@@ -1575,10 +1595,9 @@ export default function StudentTaskTrackerModal({
 
       const minColW = isGroupedMode ? 240 : 185;
       const colContentW = Math.max(minColW, maxNameW + (isGroupedMode ? 52 : 96));
-      const minCap = cols === 3 ? 640 : cols === 2 ? 480 : 360;
       const maxCap = 1440;
       const computedAutoWidth = Math.max(
-        minCap,
+        desktopPosterBase,
         Math.min(maxCap, Math.ceil(colContentW * cols + (cols - 1) * 12 + 48))
       );
 

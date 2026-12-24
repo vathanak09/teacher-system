@@ -973,6 +973,7 @@ export async function exportWideBoardAsPng({
     savedStyles.push({ el: node, cssText: node.style.cssText });
   };
   const hadCompactAttr = element.hasAttribute('data-bsis-screenshot-compact');
+  const isMobileViewport = window.innerWidth < 768;
 
   document.body.classList.add('exporting-print-sheets');
   try {
@@ -980,6 +981,54 @@ export async function exportWideBoardAsPng({
       await Promise.race([document.fonts.ready, sleep(1500)]);
     }
 
+    if (!isMobileViewport) {
+      // DESKTOP: Screenshot exactly what is displayed on screen (WYSIWYG).
+      // Only release horizontal scroll clipping if an inner table genuinely overflows its box.
+      const currentWidth = Math.max(
+        1,
+        element.offsetWidth || Math.round(element.getBoundingClientRect().width)
+      );
+      const scrollWrappers = Array.from(element.querySelectorAll('div')).filter((div) => {
+        const ovx = window.getComputedStyle(div).overflowX;
+        return ovx === 'auto' || ovx === 'scroll';
+      });
+      const innerTables = Array.from(element.querySelectorAll('table'));
+      const maxOverflowTableW = innerTables.reduce((max, tbl) => {
+        return Math.max(max, tbl.scrollWidth);
+      }, 0);
+
+      if (maxOverflowTableW > currentWidth + 2) {
+        for (const wrap of scrollWrappers) {
+          remember(wrap);
+          wrap.scrollLeft = 0;
+          wrap.style.overflowX = 'visible';
+        }
+        remember(element);
+        element.style.maxWidth = 'none';
+        element.style.width = `${Math.ceil(maxOverflowTableW + 24)}px`;
+        element.style.minWidth = `${Math.ceil(maxOverflowTableW + 24)}px`;
+        await nextFrame();
+      }
+
+      await waitForImagesInElement(element);
+      const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn, false);
+      try {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), 'image/png')
+        );
+        if (!blob) {
+          throw new Error('Failed to encode PNG image');
+        }
+        triggerBlobDownload(blob, `${safeBase}-${scale}x.png`);
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      return;
+    }
+
+    // MOBILE: Expand the board wide FIRST (with nowrap names/headers and unclipped ancestors)
+    // so zero characters, Khmer names, or table columns get clipped or wrapped awkwardly.
     if (compactAutoFit) {
       element.setAttribute('data-bsis-screenshot-compact', 'true');
     }
@@ -1022,61 +1071,43 @@ export async function exportWideBoardAsPng({
     element.style.overflow = 'visible';
     element.style.flexShrink = '0';
 
-    if (compactAutoFit) {
-      // Probe at maxWidthPx with nowrap rules active so tables expand to their true single-line
-      // width without wrapping Khmer names or clipping columns.
-      element.style.width = `${maxWidthPx}px`;
-      element.style.minWidth = '0';
-      await nextFrame();
+    // Open wide at desktop width first before measuring final table width
+    const openWideBase = Math.max(minWidthPx, Math.min(maxWidthPx, 1080));
+    element.style.width = `${openWideBase}px`;
+    element.style.minWidth = `${openWideBase}px`;
+    await nextFrame();
 
-      const innerTables = Array.from(element.querySelectorAll('table'));
-      const maxTableWidth = innerTables.reduce((max, tbl) => {
-        const rectW = Math.ceil(tbl.getBoundingClientRect().width);
-        return Math.max(max, tbl.scrollWidth, rectW);
-      }, 0);
+    const innerTables = Array.from(element.querySelectorAll('table'));
+    const maxTableWidth = innerTables.reduce((max, tbl) => {
+      const rectW = Math.ceil(tbl.getBoundingClientRect().width);
+      return Math.max(max, tbl.scrollWidth, rectW);
+    }, 0);
 
-      let targetWidth = maxWidthPx;
-      if (maxTableWidth > 0) {
-        // Fit tightly to true single-line table width; expand past maxWidthPx whenever needed so
-        // zero names wrap and zero columns clip (even on narrow mobile phones).
-        targetWidth = Math.max(minWidthPx, maxTableWidth + 28);
-      } else {
-        const measuredContentW = Math.max(element.scrollWidth, minWidthPx);
-        targetWidth = Math.max(minWidthPx, Math.min(Math.max(maxWidthPx, measuredContentW), measuredContentW));
-      }
-
-      element.style.width = `${Math.ceil(targetWidth)}px`;
-      element.style.minWidth = `${Math.ceil(targetWidth)}px`;
-      await nextFrame();
-
-      // Safety re-check after final width layout (handles nested padding/border rounding)
-      const recheckTableW = innerTables.reduce((max, tbl) => {
-        const rectW = Math.ceil(tbl.getBoundingClientRect().width);
-        return Math.max(max, tbl.scrollWidth, rectW);
-      }, 0);
-      if (recheckTableW > targetWidth - 8) {
-        const expanded = Math.ceil(recheckTableW + 28);
-        element.style.width = `${expanded}px`;
-        element.style.minWidth = `${expanded}px`;
-        await nextFrame();
-      }
+    let targetWidth = openWideBase;
+    if (maxTableWidth > 0) {
+      targetWidth = Math.max(minWidthPx, maxTableWidth + 28);
     } else {
-      const innerTables = Array.from(element.querySelectorAll('table'));
-      const maxTableWidth = innerTables.reduce((max, tbl) => {
-        const rectW = Math.ceil(tbl.getBoundingClientRect().width);
-        return Math.max(max, tbl.scrollWidth, rectW);
-      }, 0);
-      const currentWidth = Math.max(1, element.offsetWidth || Math.round(element.getBoundingClientRect().width));
-      const targetWidth = maxTableWidth > currentWidth ? maxTableWidth + 28 : currentWidth;
-      if (targetWidth > currentWidth) {
-        element.style.width = `${targetWidth}px`;
-        element.style.minWidth = `${targetWidth}px`;
-        await nextFrame();
-      }
+      targetWidth = Math.max(openWideBase, element.scrollWidth);
+    }
+
+    element.style.width = `${Math.ceil(targetWidth)}px`;
+    element.style.minWidth = `${Math.ceil(targetWidth)}px`;
+    await nextFrame();
+
+    // Safety re-check after final width layout (handles nested padding/border rounding)
+    const recheckTableW = innerTables.reduce((max, tbl) => {
+      const rectW = Math.ceil(tbl.getBoundingClientRect().width);
+      return Math.max(max, tbl.scrollWidth, rectW);
+    }, 0);
+    if (recheckTableW > targetWidth - 8) {
+      const expanded = Math.ceil(recheckTableW + 28);
+      element.style.width = `${expanded}px`;
+      element.style.minWidth = `${expanded}px`;
+      await nextFrame();
     }
 
     await waitForImagesInElement(element);
-    const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn, !compactAutoFit);
+    const { canvas } = await captureSingleSheetCanvas(element, scale, fetchFn, false);
     try {
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((b) => resolve(b), 'image/png')
