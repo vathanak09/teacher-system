@@ -3220,6 +3220,43 @@ th.bsis-resizable-th {
   color: #e0e7ff;
 }
 
+.pay-datetime-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pay-datetime-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #0f766e;
+  background: rgba(13, 148, 136, 0.12);
+  border: 1px solid rgba(13, 148, 136, 0.24);
+}
+.pay-datetime-time.is-queue {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(217, 119, 6, 0.28);
+}
+[data-theme="dark"] .pay-datetime-time {
+  color: #5eead4;
+  background: rgba(20, 184, 166, 0.2);
+  border-color: rgba(45, 212, 191, 0.4);
+}
+[data-theme="dark"] .pay-datetime-time.is-queue {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
 .pay-reset-widths-btn {
   display: inline-flex;
   align-items: center;

@@ -88,6 +88,69 @@ export function formatDMYSlash(dateInput: string | Date | null | undefined): str
   return `${day}/${month}/${year}`;
 }
 
+export interface CreatedDateTimeParts {
+  dateKey: string; // local 'YYYY-MM-DD'
+  dateLabel: string; // local 'DD/MM/YYYY'
+  timeLabel: string; // local 'HH:mm'
+  fullLabel: string; // local 'DD/MM/YYYY HH:mm'
+  timestampMs: number;
+}
+
+/**
+ * Parses a timestamp value (ISO string, Date, epoch ms, or Firestore Timestamp)
+ * while rejecting plain YYYY-MM-DD strings so fake 00:00/07:00 times are never shown.
+ */
+export function parseTimestampDate(raw: unknown): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) {
+    return isNaN(raw.getTime()) ? null : raw;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const dt = new Date(raw);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+    const dt = new Date(trimmed);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as { toDate?: () => Date; seconds?: unknown; _seconds?: unknown };
+    if (typeof obj.toDate === 'function') {
+      const dt = obj.toDate();
+      return dt instanceof Date && !isNaN(dt.getTime()) ? dt : null;
+    }
+    const sec = Number(obj.seconds ?? obj._seconds);
+    if (Number.isFinite(sec)) {
+      const dt = new Date(sec * 1000);
+      return isNaN(dt.getTime()) ? null : dt;
+    }
+  }
+  return null;
+}
+
+export function formatCreatedDateTimeParts(raw: unknown): CreatedDateTimeParts | null {
+  const dt = parseTimestampDate(raw);
+  if (!dt) return null;
+  const dateKey = toISODateString(dt);
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getFullYear();
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const min = String(dt.getMinutes()).padStart(2, '0');
+  const dateLabel = `${dd}/${mm}/${yyyy}`;
+  const timeLabel = `${hh}:${min}`;
+  return {
+    dateKey,
+    dateLabel,
+    timeLabel,
+    fullLabel: `${dateLabel} ${timeLabel}`,
+    timestampMs: dt.getTime(),
+  };
+}
+
 export function formatKhmerDayMonth(dateInput: string | Date | null | undefined): string {
   if (!dateInput) return '';
   const d = dateInput instanceof Date ? dateInput : parseLocalDate(dateInput);

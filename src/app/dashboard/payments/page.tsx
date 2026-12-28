@@ -54,6 +54,7 @@ import {
   DEFAULT_RECEIPT_PHONE,
   DEFAULT_UPCOMING_PAYMENT_DAYS,
   feeToRiels,
+  formatCreatedDateTimeParts,
   formatDMYSlash,
   formatKhmerValidityPeriod,
   formatReceiptNo6Digit,
@@ -162,7 +163,14 @@ function getPaymentRowHighlightClass(
 
 const PAYMENT_SORT_FIELDS = PAYMENT_SORT_OPTIONS.map((o) => o.value);
 
+const PRINT_QUEUE_SORT_OPTIONS: MultiSortOption[] = [
+  { value: 'createdAt', label: 'ថ្ងៃម៉ោងបង្កើត' },
+  ...PAYMENT_SORT_OPTIONS,
+];
+const PRINT_QUEUE_SORT_FIELDS = PRINT_QUEUE_SORT_OPTIONS.map((o) => o.value);
+
 const PRINTED_ARCHIVE_SORT_OPTIONS: MultiSortOption[] = [
+  { value: 'createdAt', label: 'ថ្ងៃម៉ោងបង្កើត' },
   { value: 'printedAt', label: 'ថ្ងៃ Print រួច' },
   ...PAYMENT_SORT_OPTIONS,
 ];
@@ -239,7 +247,7 @@ export default function PaymentsPage() {
   );
   const [printQueueSortRules, setPrintQueueSortRules] = usePersistedSortRules(
     'bsis_sort_rules_payments_print_queue_v1',
-    PAYMENT_SORT_FIELDS,
+    PRINT_QUEUE_SORT_FIELDS,
     []
   );
   const [printedArchiveSortRules, setPrintedArchiveSortRules] = usePersistedSortRules(
@@ -699,6 +707,45 @@ export default function PaymentsPage() {
     );
   };
 
+  const renderCreatedDateTimeCell = (
+    row: {
+      createdAtDateKey: string;
+      createdAtTime: string;
+      createdAtFullLabel: string;
+      printedDateKey?: string;
+    },
+    tone: PaymentDateTone,
+    isQueue = false
+  ) => {
+    if (!row.createdAtDateKey) {
+      return (
+        <span
+          style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}
+          title="មិនមានទិន្នន័យម៉ោងបង្កើត"
+        >
+          -
+        </span>
+      );
+    }
+    const printedSuffix = row.printedDateKey
+      ? ` • Print រួច៖ ${formatDMYSlash(row.printedDateKey)}`
+      : '';
+    return (
+      <span
+        className="pay-datetime-cell"
+        title={`បង្កើត៖ ${row.createdAtFullLabel}${printedSuffix}`}
+      >
+        {renderHighlightedDateCell(row.createdAtDateKey, tone)}
+        {row.createdAtTime && (
+          <span className={`pay-datetime-time${isQueue ? ' is-queue' : ''}`}>
+            <AppIcon name="clock" size={11} strokeWidth={2.3} />
+            <span>{row.createdAtTime}</span>
+          </span>
+        )}
+      </span>
+    );
+  };
+
   const renderStudentNameTh = (tab: ActiveTab, label: React.ReactNode, headerBg: string) => (
     <th
       className="pay-student-col"
@@ -1067,6 +1114,7 @@ export default function PaymentsPage() {
           p.printStatus === 'printed' ? 'printed' : 'pending';
         const printedAt = typeof p.printedAt === 'string' ? p.printedAt : '';
         const printedDateKey = printedAt ? printedAt.slice(0, 10) : '';
+        const createdParts = formatCreatedDateTimeParts(p.createdAt);
 
         return {
           payment: p,
@@ -1091,6 +1139,10 @@ export default function PaymentsPage() {
           printStatus,
           printedAt,
           printedDateKey,
+          createdAtMs: createdParts?.timestampMs || 0,
+          createdAtDateKey: createdParts?.dateKey || '',
+          createdAtTime: createdParts?.timeLabel || '',
+          createdAtFullLabel: createdParts?.fullLabel || '',
         };
       })
       .sort((a, b) => {
@@ -1131,6 +1183,8 @@ export default function PaymentsPage() {
     switch (field) {
       case 'receiptNo':
         return item.receiptNo || '';
+      case 'createdAt':
+        return item.createdAtMs || 0;
       case 'printedAt':
         return parseLocalDate(item.printedDateKey)?.getTime() || 0;
       case 'paymentDate':
@@ -1186,6 +1240,7 @@ export default function PaymentsPage() {
   const paidEntryColExtractors = useMemo(
     (): Record<string, (item: (typeof allEnrichedPaidEntries)[number]) => unknown> => ({
       receiptNo: (item) => item.receiptNo || '',
+      createdAt: (item) => (item.createdAtDateKey ? formatDMYSlash(item.createdAtDateKey) : ''),
       printedAt: (item) => (item.printedDateKey ? formatDMYSlash(item.printedDateKey) : 'Print រួច'),
       paymentDate: (item) => (item.paymentDate ? formatDMYSlash(item.paymentDate) : ''),
       fullName: (item) => item.studentName || '',
@@ -1988,6 +2043,7 @@ export default function PaymentsPage() {
         printStatus: 'pending',
         printedAt: '',
         printBatchId: '',
+        createdAt: new Date().toISOString(),
       };
 
       const editDurationMs = paymentModalOpenedAtRef.current
@@ -2101,6 +2157,7 @@ export default function PaymentsPage() {
 
   const PAYMENT_COL_FILTER_LABELS: Record<string, string> = {
     receiptNo: 'លេខវិក្កយបត្រ',
+    createdAt: 'ថ្ងៃម៉ោងបង្កើត',
     printedAt: 'ថ្ងៃ Print រួច',
     paymentDate: 'ថ្ងៃបង់ប្រាក់',
     studentId: 'អត្តលេខសិស្ស',
@@ -2219,7 +2276,7 @@ export default function PaymentsPage() {
               </th>
               <th style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>ជម្រើស</th>
               <th>{renderPaidHeader('printed_archive', 'លេខវិក្កយបត្រ', 'receiptNo', 'receiptNo')}</th>
-              <th>{renderPaidHeader('printed_archive', 'ថ្ងៃ Print រួច', 'printedAt', 'printedAt', 'date')}</th>
+              <th>{renderPaidHeader('printed_archive', 'ថ្ងៃម៉ោងបង្កើត', 'createdAt', 'createdAt', 'date')}</th>
               {renderStudentNameTh(
                 'printed_archive',
                 renderPaidHeader('printed_archive', 'អត្តលេខ & ឈ្មោះសិស្ស', 'fullName', 'fullName'),
@@ -2337,20 +2394,8 @@ export default function PaymentsPage() {
                   <td>
                     <strong style={{ color: '#059669' }}>{row.receiptNo}</strong>
                   </td>
-                  <td>
-                    <span
-                      style={{
-                        padding: '0.18rem 0.5rem',
-                        borderRadius: '999px',
-                        background: 'rgba(16, 185, 129, 0.14)',
-                        color: '#059669',
-                        fontWeight: 700,
-                        fontSize: '0.78rem',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {row.printedDateKey ? renderHighlightedDateCell(row.printedDateKey, 'printed', 'Print រួច') : 'Print រួច'}
-                    </span>
+                  <td style={{ textAlign: 'center' }}>
+                    {renderCreatedDateTimeCell(row, 'printed', false)}
                   </td>
                   <td
                     className="pay-student-col"
@@ -2768,7 +2813,9 @@ export default function PaymentsPage() {
             options={
               activeTab === 'printed_archive'
                 ? PRINTED_ARCHIVE_SORT_OPTIONS
-                : PAYMENT_SORT_OPTIONS
+                : activeTab === 'print_queue'
+                  ? PRINT_QUEUE_SORT_OPTIONS
+                  : PAYMENT_SORT_OPTIONS
             }
             rules={activeTabSortRules}
             onChange={setActiveTabSortRules}
@@ -3939,7 +3986,7 @@ export default function PaymentsPage() {
             cardClassName="glass-panel"
             cardStyle={{ overflow: 'hidden', border: '1px solid var(--border-color)', borderRadius: '16px' }}
           >
-              <table {...getPaymentsTableProps('print_queue', '1150px')}>
+              <table {...getPaymentsTableProps('print_queue', '1260px')}>
                 <thead>
                   <tr style={{ background: 'rgba(250, 204, 21, 0.16)', borderBottom: '1px solid var(--border-color)' }}>
                     <th className="pay-col-checkbox">
@@ -3960,6 +4007,7 @@ export default function PaymentsPage() {
                     </th>
                     <th style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>ជម្រើស</th>
                     <th>{renderPaidHeader('print_queue', 'លេខវិក្កយបត្រ', 'receiptNo', 'receiptNo')}</th>
+                    <th>{renderPaidHeader('print_queue', 'ថ្ងៃម៉ោងបង្កើត', 'createdAt', 'createdAt', 'date')}</th>
                     <th>{renderPaidHeader('print_queue', 'ថ្ងៃបង់ប្រាក់', 'paymentDate', 'paymentDate', 'date')}</th>
                     {renderStudentNameTh(
                       'print_queue',
@@ -4078,6 +4126,9 @@ export default function PaymentsPage() {
                         <td>
                           <strong style={{ color: '#b45309' }}>{row.receiptNo}</strong>
                         </td>
+                        <td style={{ textAlign: 'center' }}>
+                          {renderCreatedDateTimeCell(row, 'upcoming', true)}
+                        </td>
                         <td>{renderHighlightedDateCell(row.paymentDate, 'paid')}</td>
                         <td
                           className="pay-student-col"
@@ -4117,7 +4168,7 @@ export default function PaymentsPage() {
                   })}
                   {printQueueEntries.length === 0 && (
                     <tr>
-                      <td colSpan={11} style={{ padding: '2.75rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                      <td colSpan={12} style={{ padding: '2.75rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
                         គ្មានវិក្កយបត្ររង់ចាំ Print ទេ។ នៅពេលកត់ត្រាសិស្សបង់ប្រាក់ថ្មី វិក្កយបត្រនឹងបង្ហាញនៅទីនេះសម្រាប់ប្រមូល Print ជាក្រុម (A4 4/ទំព័រ)។
                       </td>
                     </tr>
