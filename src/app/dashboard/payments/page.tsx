@@ -707,20 +707,17 @@ export default function PaymentsPage() {
     );
   };
 
-  const renderCreatedDateTimeCell = (
-    row: {
-      createdAtDateKey: string;
-      createdAtTime: string;
-      createdAtFullLabel: string;
-      printedDateKey?: string;
-    },
-    tone: PaymentDateTone,
-    isQueue = false
-  ) => {
+  const renderCreatedDateTimeCell = (row: {
+    createdAtDateKey: string;
+    createdAtShortDate: string;
+    createdAtTime: string;
+    createdAtFullLabel: string;
+    printedDateKey?: string;
+  }) => {
     if (!row.createdAtDateKey) {
       return (
         <span
-          style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}
+          style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}
           title="មិនមានទិន្នន័យម៉ោងបង្កើត"
         >
           -
@@ -735,13 +732,8 @@ export default function PaymentsPage() {
         className="pay-datetime-cell"
         title={`បង្កើត៖ ${row.createdAtFullLabel}${printedSuffix}`}
       >
-        {renderHighlightedDateCell(row.createdAtDateKey, tone)}
-        {row.createdAtTime && (
-          <span className={`pay-datetime-time${isQueue ? ' is-queue' : ''}`}>
-            <AppIcon name="clock" size={11} strokeWidth={2.3} />
-            <span>{row.createdAtTime}</span>
-          </span>
-        )}
+        {row.createdAtShortDate}
+        {row.createdAtTime ? ` ${row.createdAtTime}` : ''}
       </span>
     );
   };
@@ -1141,7 +1133,8 @@ export default function PaymentsPage() {
           printedDateKey,
           createdAtMs: createdParts?.timestampMs || 0,
           createdAtDateKey: createdParts?.dateKey || '',
-          createdAtTime: createdParts?.timeLabel || '',
+          createdAtShortDate: createdParts?.shortDateLabel || '',
+          createdAtTime: createdParts?.time12Label || '',
           createdAtFullLabel: createdParts?.fullLabel || '',
         };
       })
@@ -2394,8 +2387,8 @@ export default function PaymentsPage() {
                   <td>
                     <strong style={{ color: '#059669' }}>{row.receiptNo}</strong>
                   </td>
-                  <td style={{ textAlign: 'center' }}>
-                    {renderCreatedDateTimeCell(row, 'printed', false)}
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {renderCreatedDateTimeCell(row)}
                   </td>
                   <td
                     className="pay-student-col"
@@ -4126,8 +4119,8 @@ export default function PaymentsPage() {
                         <td>
                           <strong style={{ color: '#b45309' }}>{row.receiptNo}</strong>
                         </td>
-                        <td style={{ textAlign: 'center' }}>
-                          {renderCreatedDateTimeCell(row, 'upcoming', true)}
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {renderCreatedDateTimeCell(row)}
                         </td>
                         <td>{renderHighlightedDateCell(row.paymentDate, 'paid')}</td>
                         <td

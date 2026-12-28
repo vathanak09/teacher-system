@@ -89,10 +89,12 @@ export function formatDMYSlash(dateInput: string | Date | null | undefined): str
 }
 
 export interface CreatedDateTimeParts {
-  dateKey: string; // local 'YYYY-MM-DD'
-  dateLabel: string; // local 'DD/MM/YYYY'
-  timeLabel: string; // local 'HH:mm'
-  fullLabel: string; // local 'DD/MM/YYYY HH:mm'
+  dateKey: string; // local 'YYYY-MM-DD' (keeps full year)
+  dateLabel: string; // local 'DD/MM/YYYY' (keeps full year)
+  shortDateLabel: string; // local 'DD/MM' (display only)
+  timeLabel: string; // local 'HH:mm' (24-hour)
+  time12Label: string; // local 'h:mm AM/PM' (12-hour)
+  fullLabel: string; // local 'DD/MM/YYYY h:mm AM/PM' (keeps full year)
   timestampMs: number;
 }
 
@@ -141,12 +143,19 @@ export function formatCreatedDateTimeParts(raw: unknown): CreatedDateTimeParts |
   const hh = String(dt.getHours()).padStart(2, '0');
   const min = String(dt.getMinutes()).padStart(2, '0');
   const dateLabel = `${dd}/${mm}/${yyyy}`;
+  const shortDateLabel = `${dd}/${mm}`;
+  const hours24 = dt.getHours();
   const timeLabel = `${hh}:${min}`;
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 || 12;
+  const time12Label = `${hours12}:${min} ${period}`;
   return {
     dateKey,
     dateLabel,
+    shortDateLabel,
     timeLabel,
-    fullLabel: `${dateLabel} ${timeLabel}`,
+    time12Label,
+    fullLabel: `${dateLabel} ${time12Label}`,
     timestampMs: dt.getTime(),
   };
 }
