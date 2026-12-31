@@ -879,3 +879,164 @@ export function formatMonthKhShort(monthStr: string): string {
   const idx = Math.max(0, Math.min(11, Number(m[2]) - 1));
   return `${KH_MONTHS[idx]} ${year}`;
 }
+
+export interface RecommendationTextSegment {
+  text: string;
+  sentiment: RecommendationSentiment;
+}
+
+export const REPORT_CARD_SENTIMENT_BOX_STYLES: Record<
+  RecommendationSentiment,
+  { bg: string; border: string; accent: string; color: string }
+> = {
+  positive: {
+    bg: '#ecfdf5',
+    border: '#a7f3d0',
+    accent: '#10b981',
+    color: '#065f46',
+  },
+  neutral: {
+    bg: '#fffbeb',
+    border: '#fcd34d',
+    accent: '#f59e0b',
+    color: '#92400e',
+  },
+  negative: {
+    bg: '#fff1f2',
+    border: '#fda4af',
+    accent: '#ef4444',
+    color: '#991b1b',
+  },
+};
+
+function mapLevelKeyToSentiment(key: RecommendationLevelKey): RecommendationSentiment {
+  if (key === 'excellent' || key === 'good') return 'positive';
+  if (key === 'poor') return 'negative';
+  return 'neutral';
+}
+
+function classifyAutoOrCustomSegment(
+  cleanText: string,
+  lookup: Map<string, RecommendationSentiment>
+): RecommendationSentiment {
+  const exact = lookup.get(cleanText);
+  if (exact) return exact;
+
+  // Match exact auto-recommendation clauses produced by buildSmartAutoRecommendationKh()
+  if (cleanText.startsWith('សូមជួយពង្រឹងបន្ថែមលើ៖')) return 'negative';
+  if (
+    cleanText.startsWith('គួរហ្វឹកហាត់បន្ថែមលើ៖') ||
+    cleanText.startsWith('សូមជួយជំរុញ និងហ្វឹកហាត់បន្ថែមលើ៖') ||
+    cleanText.startsWith('គួរពង្រឹងបន្ថែមលើផ្នែក៖')
+  ) {
+    return 'neutral';
+  }
+  return inferPhraseSentiment(cleanText);
+}
+
+/**
+ * Splits a recommendation string (joined by smartAppendPhrase, newlines, sentences, or commas)
+ * into ordered colored segments suitable for printable report-card highlight boxes.
+ * Preserves the exact order entered by the teacher and protects auto-generated list clauses.
+ */
+export function parseRecommendationSegments(
+  rawText: string,
+  templateBank?: RecommendationTemplateBank | null
+): RecommendationTextSegment[] {
+  const trimmed = String(rawText ?? '').trim();
+  if (!trimmed) return [];
+
+  const bank = templateBank || getDefaultRecommendationTemplateBank();
+  const lookup = new Map<string, RecommendationSentiment>();
+  const commaPhrases: string[] = [];
+
+  for (const grp of bank.phraseGroups || []) {
+    for (const ph of grp.phrases || []) {
+      const key = stripTrailingKhmerEnd(ph.text);
+      if (!key) continue;
+      lookup.set(key, resolvePhraseSentiment(ph));
+      if (key.includes(',')) commaPhrases.push(key);
+    }
+  }
+  RECOMMENDATION_LEVEL_ORDER.forEach(({ key: lvlKey }) => {
+    const sent = mapLevelKeyToSentiment(lvlKey);
+    for (const item of bank.levelTemplates?.[lvlKey] || []) {
+      const norm = stripTrailingKhmerEnd(item.text);
+      if (!norm) continue;
+      if (!lookup.has(norm)) lookup.set(norm, sent);
+      if (norm.includes(',')) commaPhrases.push(norm);
+    }
+  });
+  commaPhrases.sort((a, b) => b.length - a.length);
+
+  const rawChunks = trimmed
+    .split(/[\r\n]+|[។!?;]+/)
+    .map((c) => c.trim().replace(/^[•\-–—]\s*/, '').trim())
+    .filter(Boolean);
+
+  const segments: RecommendationTextSegment[] = [];
+
+  for (const chunk of rawChunks) {
+    const normChunk = stripTrailingKhmerEnd(chunk);
+    if (!normChunk) continue;
+
+    // 1. Exact template/level match stays intact
+    if (lookup.has(normChunk)) {
+      segments.push({ text: normChunk, sentiment: lookup.get(normChunk)! });
+      continue;
+    }
+
+    // 2. Auto-generated summary clauses containing lists stay as one coherent box
+    const isProtectedAutoClause =
+      normChunk.startsWith('សូមជួយពង្រឹងបន្ថែមលើ៖') ||
+      normChunk.startsWith('គួរហ្វឹកហាត់បន្ថែមលើ៖') ||
+      normChunk.startsWith('សូមជួយជំរុញ និងហ្វឹកហាត់បន្ថែមលើ៖') ||
+      normChunk.startsWith('គួរពង្រឹងបន្ថែមលើផ្នែក៖');
+    if (isProtectedAutoClause) {
+      segments.push({
+        text: normChunk,
+        sentiment: classifyAutoOrCustomSegment(normChunk, lookup),
+      });
+      continue;
+    }
+
+    // 3. Split comma-joined phrases while keeping known comma-containing phrases and numbers intact
+    if (normChunk.includes(',')) {
+      let working = normChunk;
+      const placeholders: string[] = [];
+      for (const kp of commaPhrases) {
+        if (working.includes(kp)) {
+          const token = `\u0000P${placeholders.length}\u0000`;
+          placeholders.push(kp);
+          working = working.split(kp).join(token);
+        }
+      }
+
+      const parts = working
+        .split(/,(?!\d)/)
+        .map((part) => {
+          let restored = part.trim();
+          placeholders.forEach((orig, idx) => {
+            restored = restored.split(`\u0000P${idx}\u0000`).join(orig);
+          });
+          return stripTrailingKhmerEnd(restored);
+        })
+        .filter(Boolean);
+
+      for (const p of parts) {
+        segments.push({
+          text: p,
+          sentiment: classifyAutoOrCustomSegment(p, lookup),
+        });
+      }
+      continue;
+    }
+
+    segments.push({
+      text: normChunk,
+      sentiment: classifyAutoOrCustomSegment(normChunk, lookup),
+    });
+  }
+
+  return segments;
+}

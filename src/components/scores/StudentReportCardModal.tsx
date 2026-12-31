@@ -42,6 +42,10 @@ import {
   toArabicDigits,
 } from './StudentReportCardSheet';
 
+import { type RecommendationTemplateBank } from './studentRecommendationModel';
+
+const REPORT_CARD_REC_HIGHLIGHT_STORAGE_KEY = 'bsis_report_card_rec_highlight_v1';
+
 export interface StudentReportCardModalProps {
   isOpen: boolean;
   isAdmin?: boolean;
@@ -61,6 +65,7 @@ export interface StudentReportCardModalProps {
   initialClassId?: string | null;
   initialStudentId?: string | null;
   onSaveBrandingSettings?: (patch: MonthlyResultBrandingConfig) => Promise<void>;
+  recommendationTemplateBank?: RecommendationTemplateBank | null;
   onSaveStudentRecommendation?: (
     scoreId: string,
     payload: {
@@ -87,6 +92,7 @@ export default function StudentReportCardModal({
   initialClassId,
   initialStudentId,
   onSaveBrandingSettings,
+  recommendationTemplateBank = null,
   onSaveStudentRecommendation,
 }: StudentReportCardModalProps) {
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
@@ -150,6 +156,14 @@ export default function StudentReportCardModal({
   const [customRecommendations, setCustomRecommendations] = useState<Record<string, string>>({});
   const [isSavingRec, setIsSavingRec] = useState<boolean>(false);
   const [recSaveNote, setRecSaveNote] = useState<string>('');
+  const [highlightRecBoxes, setHighlightRecBoxes] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem(REPORT_CARD_REC_HIGHLIGHT_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
 
   // Live Attendance Data fetched from RTDB
   const [attendanceMap, setAttendanceMap] = useState<MonthlyAttendanceCountMap>({
@@ -753,6 +767,8 @@ export default function StudentReportCardModal({
     stampSizeMm,
     signatureHeightMm,
     customRecommendations,
+    recommendationTemplateBank,
+    highlightRecommendationBoxes: highlightRecBoxes,
   };
 
   const editingStudentObj =
@@ -2012,6 +2028,35 @@ export default function StudentReportCardModal({
                 <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#fde68a' }}>
                   កែមតិណែនាំសិស្ស (Recommendation)
                 </div>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.42rem',
+                    fontSize: '0.71rem',
+                    color: '#e2e8f0',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={highlightRecBoxes}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setHighlightRecBoxes(next);
+                      try {
+                        window.localStorage.setItem(
+                          REPORT_CARD_REC_HIGHLIGHT_STORAGE_KEY,
+                          next ? '1' : '0'
+                        );
+                      } catch {
+                        // ignore storage errors
+                      }
+                    }}
+                  />
+                  <span>បង្ហាញប្រអប់ពណ៌លើមតិ (បៃតង / លឿង / ក្រហម)</span>
+                </label>
                 <select
                   value={editingStudentObj.uid}
                   onChange={(e) => setEditingRecUid(e.target.value)}

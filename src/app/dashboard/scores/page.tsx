@@ -3265,6 +3265,7 @@ const handleScoreChange = async (scoreRec: any, field: string, value: string) =>
       initialClassId={selectedClassId}
       initialStudentId={studentReportInitialStudentId}
       onSaveBrandingSettings={isAdminUser ? handleSaveScorePrintSettings : undefined}
+      recommendationTemplateBank={recommendationTemplateBank}
       onSaveStudentRecommendation={handleSaveStudentRecommendation}
     />
   ) : null;
