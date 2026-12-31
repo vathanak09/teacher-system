@@ -1,8 +1,241 @@
 export type RecommendationLevelKey = 'poor' | 'fair' | 'average' | 'good' | 'excellent';
+export type RecommendationSentiment = 'positive' | 'neutral' | 'negative';
 
 export interface RecommendationTemplateItem {
   id: string;
   text: string;
+  sentiment?: RecommendationSentiment;
+}
+
+export interface RecommendationSentimentMeta {
+  key: RecommendationSentiment;
+  labelKh: string;
+  shortLabelKh: string;
+  rank: number;
+  light: {
+    dot: string;
+    color: string;
+    bg: string;
+    selectedBg: string;
+    border: string;
+    selectedBorder: string;
+  };
+  dark: {
+    dot: string;
+    color: string;
+    bg: string;
+    selectedBg: string;
+    border: string;
+    selectedBorder: string;
+  };
+}
+
+export const RECOMMENDATION_SENTIMENT_ORDER: RecommendationSentiment[] = [
+  'positive',
+  'neutral',
+  'negative',
+];
+
+export const RECOMMENDATION_SENTIMENT_META: Record<
+  RecommendationSentiment,
+  RecommendationSentimentMeta
+> = {
+  positive: {
+    key: 'positive',
+    labelKh: 'ល្អ',
+    shortLabelKh: 'ល្អ',
+    rank: 0,
+    light: {
+      dot: '#10b981',
+      color: '#065f46',
+      bg: 'rgba(16, 185, 129, 0.11)',
+      selectedBg: 'rgba(16, 185, 129, 0.24)',
+      border: 'rgba(16, 185, 129, 0.42)',
+      selectedBorder: '#059669',
+    },
+    dark: {
+      dot: '#34d399',
+      color: '#a7f3d0',
+      bg: 'rgba(16, 185, 129, 0.16)',
+      selectedBg: 'rgba(16, 185, 129, 0.34)',
+      border: 'rgba(52, 211, 153, 0.48)',
+      selectedBorder: '#34d399',
+    },
+  },
+  neutral: {
+    key: 'neutral',
+    labelKh: 'មធ្យម',
+    shortLabelKh: 'មធ្យម',
+    rank: 1,
+    light: {
+      dot: '#f59e0b',
+      color: '#92400e',
+      bg: 'rgba(245, 158, 11, 0.14)',
+      selectedBg: 'rgba(245, 158, 11, 0.28)',
+      border: 'rgba(217, 119, 6, 0.44)',
+      selectedBorder: '#d97706',
+    },
+    dark: {
+      dot: '#fbbf24',
+      color: '#fde68a',
+      bg: 'rgba(245, 158, 11, 0.18)',
+      selectedBg: 'rgba(245, 158, 11, 0.36)',
+      border: 'rgba(251, 191, 36, 0.48)',
+      selectedBorder: '#fbbf24',
+    },
+  },
+  negative: {
+    key: 'negative',
+    labelKh: 'អវិជ្ជមាន',
+    shortLabelKh: 'អវិជ្ជមាន',
+    rank: 2,
+    light: {
+      dot: '#ef4444',
+      color: '#991b1b',
+      bg: 'rgba(239, 68, 68, 0.11)',
+      selectedBg: 'rgba(239, 68, 68, 0.24)',
+      border: 'rgba(220, 38, 38, 0.4)',
+      selectedBorder: '#dc2626',
+    },
+    dark: {
+      dot: '#f87171',
+      color: '#fecaca',
+      bg: 'rgba(239, 68, 68, 0.18)',
+      selectedBg: 'rgba(239, 68, 68, 0.36)',
+      border: 'rgba(248, 113, 113, 0.5)',
+      selectedBorder: '#f87171',
+    },
+  },
+};
+
+export function isRecommendationSentiment(val: unknown): val is RecommendationSentiment {
+  return val === 'positive' || val === 'neutral' || val === 'negative';
+}
+
+const NEGATIVE_KEYWORDS = [
+  'រពឹស',
+  'មិនសូវយកចិត្តទុកដាក់',
+  'មិនសូវធ្វើ',
+  'មិនទាន់បានគ្រប់គ្រាន់',
+  'លេងសើច',
+  'ជជែកគ្នា',
+  'បាត់បង់ការផ្ដោត',
+  'បាត់ផ្ដោត',
+  'ភ្លេចយក',
+  'យឺតញឹកញាប់',
+  'អវត្តមានច្រើន',
+  'ថយចុះ',
+  'ខ្សោយ',
+  'មិនគោរព',
+  'ឈ្លោះ',
+  'ខកខាន',
+  'គ្មានវិន័យ',
+  'ធ្វេសប្រហែស',
+  'មិនបានធ្វើ',
+  'មិនចាប់អារម្មណ៍',
+];
+
+const NEUTRAL_KEYWORDS = [
+  'ត្រូវការរំលឹក',
+  'ត្រូវហ្វឹកហាត់',
+  'ត្រូវរំលឹក',
+  'ត្រូវពង្រឹង',
+  'ត្រូវប្រឹងប្រែង',
+  'ត្រូវសិក្សាមេរៀនបំពេញ',
+  'ត្រូវបន្ថែម',
+  'គួរពិនិត្យ',
+  'គួរលើកទឹកចិត្ត',
+  'គួររៀបចំ',
+  'គួរហ្វឹកហាត់',
+  'នៅអៀន',
+  'នៅថេរ',
+  'កាត់បន្ថយការប្រើទូរសព្ទ',
+  'សូមជួយតាមដាន',
+  'សូមរំលឹក',
+  'សូមមាតាបិតាជួយរំលឹក',
+  'សូមជួយពិនិត្យ',
+  'សូមពិនិត្យ',
+  'សូមទាក់ទង',
+  'សូមរៀបចំ',
+  'អាចឡើងទៅ',
+  'មធ្យម',
+  'បង្គួរ',
+  'ធម្មតា',
+];
+
+const POSITIVE_KEYWORDS = [
+  'ល្អប្រសើរ',
+  'ល្អណាស់',
+  'ល្អ',
+  'ស្ទាត់',
+  'ស្អាត',
+  'ទៀងទាត់',
+  'រីកចម្រើន',
+  'ប្រសើរឡើង',
+  'ក្លាហាន',
+  'សកម្ម',
+  'ច្នៃប្រឌិត',
+  'សហការ',
+  'សុភាព',
+  'គោរព',
+  'ស្មោះត្រង់',
+  'គំរូ',
+  'ទំនួលខុសត្រូវ',
+  'រឹងមាំ',
+  'ចាប់មេរៀនបានលឿន',
+  'អរគុណ',
+  'លើកទឹកចិត្ត និងសរសើរ',
+  'សរសើរ',
+  'រួសរាយ',
+  'ស្ងៀមស្ងាត់',
+  'ស្ដាប់បង្គាប់',
+  'ចងចាំពាក្យ',
+  'បានត្រឹមត្រូវ',
+  'ទំនុកចិត្ត',
+  'បានច្បាស់',
+  'សមរម្យ',
+  'ទន់ភ្លន់',
+];
+
+/**
+ * Fallback sentiment classifier for legacy or custom phrases that have no explicit sentiment saved.
+ * Checks negative first, then soft-reminder/neutral, then positive; defaults to 'neutral'.
+ */
+export function inferPhraseSentiment(text: string): RecommendationSentiment {
+  const clean = String(text ?? '').trim();
+  if (!clean) return 'neutral';
+  if (NEGATIVE_KEYWORDS.some((kw) => clean.includes(kw))) return 'negative';
+  if (NEUTRAL_KEYWORDS.some((kw) => clean.includes(kw))) return 'neutral';
+  if (POSITIVE_KEYWORDS.some((kw) => clean.includes(kw))) return 'positive';
+  return 'neutral';
+}
+
+export function resolvePhraseSentiment(
+  item: Pick<RecommendationTemplateItem, 'text' | 'sentiment'>
+): RecommendationSentiment {
+  if (isRecommendationSentiment(item.sentiment)) return item.sentiment;
+  return inferPhraseSentiment(item.text);
+}
+
+export function getPhraseSentimentStyle(
+  sentiment: RecommendationSentiment,
+  isDark = false
+) {
+  const meta = RECOMMENDATION_SENTIMENT_META[sentiment];
+  return isDark ? meta.dark : meta.light;
+}
+
+export function sortPhrasesBySentiment<
+  T extends Pick<RecommendationTemplateItem, 'text' | 'sentiment'>
+>(phrases: T[]): T[] {
+  return phrases
+    .map((item, idx) => ({
+      item,
+      idx,
+      rank: RECOMMENDATION_SENTIMENT_META[resolvePhraseSentiment(item)].rank,
+    }))
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+    .map((entry) => entry.item);
 }
 
 export interface RecommendationLevelMeta {
@@ -235,16 +468,16 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'យកចិត្តទុកដាក់ & ឥរិយាបថ',
         color: '#dc2626',
         phrases: [
-          { id: 'att_1', text: 'រពឹសក្នុងថ្នាក់' },
-          { id: 'att_2', text: 'មិនសូវយកចិត្តទុកដាក់ស្ដាប់គ្រូ' },
-          { id: 'att_3', text: 'លេងសើចច្រើនក្នុងម៉ោងរៀន' },
-          { id: 'att_4', text: 'ចូលចិត្តជជែកគ្នាជាមួយមិត្តភក្តិ' },
-          { id: 'att_5', text: 'ងាយបាត់បង់ការផ្ដោតអារម្មណ៍' },
-          { id: 'att_6', text: 'យកចិត្តទុកដាក់ស្ដាប់គ្រូល្អ' },
-          { id: 'att_7', text: 'ផ្ដោតអារម្មណ៍លើមេរៀនបានល្អ' },
-          { id: 'att_8', text: 'ស្ងៀមស្ងាត់ និងស្ដាប់បង្គាប់គ្រូ' },
-          { id: 'att_9', text: 'មានវិន័យល្អក្នុងថ្នាក់រៀន' },
-          { id: 'att_10', text: 'រួសរាយរាក់ទាក់ និងចេះជួយមិត្តភក្តិ' },
+          { id: 'att_6', text: 'យកចិត្តទុកដាក់ស្ដាប់គ្រូល្អ', sentiment: 'positive' },
+          { id: 'att_7', text: 'ផ្ដោតអារម្មណ៍លើមេរៀនបានល្អ', sentiment: 'positive' },
+          { id: 'att_8', text: 'ស្ងៀមស្ងាត់ និងស្ដាប់បង្គាប់គ្រូ', sentiment: 'positive' },
+          { id: 'att_9', text: 'មានវិន័យល្អក្នុងថ្នាក់រៀន', sentiment: 'positive' },
+          { id: 'att_10', text: 'រួសរាយរាក់ទាក់ និងចេះជួយមិត្តភក្តិ', sentiment: 'positive' },
+          { id: 'att_1', text: 'រពឹសក្នុងថ្នាក់', sentiment: 'negative' },
+          { id: 'att_2', text: 'មិនសូវយកចិត្តទុកដាក់ស្ដាប់គ្រូ', sentiment: 'negative' },
+          { id: 'att_3', text: 'លេងសើចច្រើនក្នុងម៉ោងរៀន', sentiment: 'negative' },
+          { id: 'att_4', text: 'ចូលចិត្តជជែកគ្នាជាមួយមិត្តភក្តិ', sentiment: 'negative' },
+          { id: 'att_5', text: 'ងាយបាត់បង់ការផ្ដោតអារម្មណ៍', sentiment: 'negative' },
         ],
       },
       {
@@ -252,15 +485,15 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'កិច្ចការផ្ទះ & ទំនួលខុសត្រូវ',
         color: '#2563eb',
         phrases: [
-          { id: 'hw_1', text: 'យកចិត្តទុកដាក់ធ្វើកិច្ចការផ្ទះបានទៀងទាត់' },
-          { id: 'hw_2', text: 'បំពេញកិច្ចការបានស្អាត និងត្រឹមត្រូវ' },
-          { id: 'hw_3', text: 'មិនសូវធ្វើកិច្ចការផ្ទះ' },
-          { id: 'hw_4', text: 'ធ្វើកិច្ចការផ្ទះមិនទាន់បានគ្រប់គ្រាន់' },
-          { id: 'hw_5', text: 'ភ្លេចយកសៀវភៅ ឬសម្ភារៈសិក្សា' },
-          { id: 'hw_6', text: 'ត្រូវការរំលឹកឱ្យធ្វើកិច្ចការផ្ទះឱ្យទាន់ពេល' },
-          { id: 'hw_7', text: 'សរសេរកត់ត្រាមេរៀនបានស្អាតមានរបៀប' },
-          { id: 'hw_8', text: 'មានទំនួលខុសត្រូវខ្ពស់លើការសិក្សា' },
-          { id: 'hw_9', text: 'គួរពិនិត្យកិច្ចការឡើងវិញមុនដាក់ជូនគ្រូ' },
+          { id: 'hw_1', text: 'យកចិត្តទុកដាក់ធ្វើកិច្ចការផ្ទះបានទៀងទាត់', sentiment: 'positive' },
+          { id: 'hw_2', text: 'បំពេញកិច្ចការបានស្អាត និងត្រឹមត្រូវ', sentiment: 'positive' },
+          { id: 'hw_7', text: 'សរសេរកត់ត្រាមេរៀនបានស្អាតមានរបៀប', sentiment: 'positive' },
+          { id: 'hw_8', text: 'មានទំនួលខុសត្រូវខ្ពស់លើការសិក្សា', sentiment: 'positive' },
+          { id: 'hw_6', text: 'ត្រូវការរំលឹកឱ្យធ្វើកិច្ចការផ្ទះឱ្យទាន់ពេល', sentiment: 'neutral' },
+          { id: 'hw_9', text: 'គួរពិនិត្យកិច្ចការឡើងវិញមុនដាក់ជូនគ្រូ', sentiment: 'neutral' },
+          { id: 'hw_3', text: 'មិនសូវធ្វើកិច្ចការផ្ទះ', sentiment: 'negative' },
+          { id: 'hw_4', text: 'ធ្វើកិច្ចការផ្ទះមិនទាន់បានគ្រប់គ្រាន់', sentiment: 'negative' },
+          { id: 'hw_5', text: 'ភ្លេចយកសៀវភៅ ឬសម្ភារៈសិក្សា', sentiment: 'negative' },
         ],
       },
       {
@@ -268,14 +501,14 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'វត្តមាន & ពេលវេលា',
         color: '#d97706',
         phrases: [
-          { id: 'atd_1', text: 'មករៀនបានទៀងទាត់ល្អ' },
-          { id: 'atd_2', text: 'គោរពពេលវេលាមករៀនបានល្អ' },
-          { id: 'atd_3', text: 'មករៀនយឺតញឹកញាប់' },
-          { id: 'atd_4', text: 'អវត្តមានច្រើនប៉ះពាល់ដល់ការសិក្សា' },
-          { id: 'atd_5', text: 'សុំច្បាប់ឈប់សម្រាកបានត្រឹមត្រូវ' },
-          { id: 'atd_6', text: 'សូមជួយតាមដានការមករៀនឱ្យទៀងទាត់' },
-          { id: 'atd_7', text: 'សូមរំលឹកកូនមករៀនឱ្យទាន់ម៉ោង' },
-          { id: 'atd_8', text: 'ត្រូវសិក្សាមេរៀនបំពេញពេលឈប់សម្រាក' },
+          { id: 'atd_1', text: 'មករៀនបានទៀងទាត់ល្អ', sentiment: 'positive' },
+          { id: 'atd_2', text: 'គោរពពេលវេលាមករៀនបានល្អ', sentiment: 'positive' },
+          { id: 'atd_5', text: 'សុំច្បាប់ឈប់សម្រាកបានត្រឹមត្រូវ', sentiment: 'positive' },
+          { id: 'atd_6', text: 'សូមជួយតាមដានការមករៀនឱ្យទៀងទាត់', sentiment: 'neutral' },
+          { id: 'atd_7', text: 'សូមរំលឹកកូនមករៀនឱ្យទាន់ម៉ោង', sentiment: 'neutral' },
+          { id: 'atd_8', text: 'ត្រូវសិក្សាមេរៀនបំពេញពេលឈប់សម្រាក', sentiment: 'neutral' },
+          { id: 'atd_3', text: 'មករៀនយឺតញឹកញាប់', sentiment: 'negative' },
+          { id: 'atd_4', text: 'អវត្តមានច្រើនប៉ះពាល់ដល់ការសិក្សា', sentiment: 'negative' },
         ],
       },
       {
@@ -283,16 +516,16 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'អាន / សរសេរ / ពាក្យ',
         color: '#7c3aed',
         phrases: [
-          { id: 'sk_1', text: 'អានបានស្ទាត់ និងច្បាស់លាស់' },
-          { id: 'sk_2', text: 'ត្រូវហ្វឹកហាត់អានឱ្យបានច្រើនបន្ថែម' },
-          { id: 'sk_3', text: 'សរសេរអក្សរបានស្អាតមានរបៀប' },
-          { id: 'sk_4', text: 'ត្រូវហ្វឹកហាត់សរសេរអក្សរឱ្យស្អាតជាងមុន' },
-          { id: 'sk_5', text: 'ចងចាំពាក្យថ្មីៗបានល្អ' },
-          { id: 'sk_6', text: 'ត្រូវរំលឹកពាក្យ និងអក្ខរាវិរុទ្ធបន្ថែម' },
-          { id: 'sk_7', text: 'យល់វេយ្យាករណ៍បានរឹងមាំ' },
-          { id: 'sk_8', text: 'ត្រូវពង្រឹងមូលដ្ឋានវេយ្យាករណ៍បន្ថែម' },
-          { id: 'sk_9', text: 'សមត្ថភាពស្ដាប់យល់បានល្អ' },
-          { id: 'sk_10', text: 'ត្រូវហ្វឹកហាត់ស្ដាប់ និងបញ្ចេញសំឡេងបន្ថែម' },
+          { id: 'sk_1', text: 'អានបានស្ទាត់ និងច្បាស់លាស់', sentiment: 'positive' },
+          { id: 'sk_3', text: 'សរសេរអក្សរបានស្អាតមានរបៀប', sentiment: 'positive' },
+          { id: 'sk_5', text: 'ចងចាំពាក្យថ្មីៗបានល្អ', sentiment: 'positive' },
+          { id: 'sk_7', text: 'យល់វេយ្យាករណ៍បានរឹងមាំ', sentiment: 'positive' },
+          { id: 'sk_9', text: 'សមត្ថភាពស្ដាប់យល់បានល្អ', sentiment: 'positive' },
+          { id: 'sk_2', text: 'ត្រូវហ្វឹកហាត់អានឱ្យបានច្រើនបន្ថែម', sentiment: 'neutral' },
+          { id: 'sk_4', text: 'ត្រូវហ្វឹកហាត់សរសេរអក្សរឱ្យស្អាតជាងមុន', sentiment: 'neutral' },
+          { id: 'sk_6', text: 'ត្រូវរំលឹកពាក្យ និងអក្ខរាវិរុទ្ធបន្ថែម', sentiment: 'neutral' },
+          { id: 'sk_8', text: 'ត្រូវពង្រឹងមូលដ្ឋានវេយ្យាករណ៍បន្ថែម', sentiment: 'neutral' },
+          { id: 'sk_10', text: 'ត្រូវហ្វឹកហាត់ស្ដាប់ និងបញ្ចេញសំឡេងបន្ថែម', sentiment: 'neutral' },
         ],
       },
       {
@@ -300,14 +533,14 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'ការនិយាយ & ភាពក្លាហាន',
         color: '#0891b2',
         phrases: [
-          { id: 'spk_1', text: 'ក្លាហានក្នុងការឆ្លើយសំណួរក្នុងថ្នាក់' },
-          { id: 'spk_2', text: 'និយាយបញ្ចេញសំឡេងបានច្បាស់ និងទំនុកចិត្ត' },
-          { id: 'spk_3', text: 'ចូលរួមសកម្មភាពក្រុមបានយ៉ាងសកម្ម' },
-          { id: 'spk_4', text: 'នៅអៀន មិនសូវហ៊ានឆ្លើយសំណួរ' },
-          { id: 'spk_5', text: 'គួរលើកទឹកចិត្តឱ្យហ៊ានបញ្ចេញមតិបន្ថែម' },
-          { id: 'spk_6', text: 'ត្រូវហ្វឹកហាត់ការសន្ទនាឱ្យបានច្រើន' },
-          { id: 'spk_7', text: 'មានភាពច្នៃប្រឌិត និងចេះសួរសំណួរ' },
-          { id: 'spk_8', text: 'ចេះសហការល្អជាមួយមិត្តរួមក្រុម' },
+          { id: 'spk_1', text: 'ក្លាហានក្នុងការឆ្លើយសំណួរក្នុងថ្នាក់', sentiment: 'positive' },
+          { id: 'spk_2', text: 'និយាយបញ្ចេញសំឡេងបានច្បាស់ និងទំនុកចិត្ត', sentiment: 'positive' },
+          { id: 'spk_3', text: 'ចូលរួមសកម្មភាពក្រុមបានយ៉ាងសកម្ម', sentiment: 'positive' },
+          { id: 'spk_7', text: 'មានភាពច្នៃប្រឌិត និងចេះសួរសំណួរ', sentiment: 'positive' },
+          { id: 'spk_8', text: 'ចេះសហការល្អជាមួយមិត្តរួមក្រុម', sentiment: 'positive' },
+          { id: 'spk_4', text: 'នៅអៀន មិនសូវហ៊ានឆ្លើយសំណួរ', sentiment: 'neutral' },
+          { id: 'spk_5', text: 'គួរលើកទឹកចិត្តឱ្យហ៊ានបញ្ចេញមតិបន្ថែម', sentiment: 'neutral' },
+          { id: 'spk_6', text: 'ត្រូវហ្វឹកហាត់ការសន្ទនាឱ្យបានច្រើន', sentiment: 'neutral' },
         ],
       },
       {
@@ -315,14 +548,14 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'វឌ្ឍនភាពប្រៀបធៀបខែមុន',
         color: '#059669',
         phrases: [
-          { id: 'prg_1', text: 'មានការរីកចម្រើនគួរឱ្យកត់សម្គាល់ជាងខែមុន' },
-          { id: 'prg_2', text: 'រក្សាបាននូវលទ្ធផលល្អជាបន្តបន្ទាប់' },
-          { id: 'prg_3', text: 'ចាប់មេរៀនបានលឿនជាងមុន' },
-          { id: 'prg_4', text: 'ពិន្ទុថយចុះបន្តិចធៀបនឹងខែមុន' },
-          { id: 'prg_5', text: 'លទ្ធផលនៅថេរ ត្រូវបន្ថែមការខិតខំ' },
-          { id: 'prg_6', text: 'មានភាពប្រសើរឡើងលើការអាន និងសរសេរ' },
-          { id: 'prg_7', text: 'ត្រូវប្រឹងប្រែងបន្ថែមដើម្បីតាមទាន់មិត្តភក្តិ' },
-          { id: 'prg_8', text: 'អាចឡើងទៅកម្រិតល្អប្រសើរជាងនេះបាន' },
+          { id: 'prg_1', text: 'មានការរីកចម្រើនគួរឱ្យកត់សម្គាល់ជាងខែមុន', sentiment: 'positive' },
+          { id: 'prg_2', text: 'រក្សាបាននូវលទ្ធផលល្អជាបន្តបន្ទាប់', sentiment: 'positive' },
+          { id: 'prg_3', text: 'ចាប់មេរៀនបានលឿនជាងមុន', sentiment: 'positive' },
+          { id: 'prg_6', text: 'មានភាពប្រសើរឡើងលើការអាន និងសរសេរ', sentiment: 'positive' },
+          { id: 'prg_5', text: 'លទ្ធផលនៅថេរ ត្រូវបន្ថែមការខិតខំ', sentiment: 'neutral' },
+          { id: 'prg_7', text: 'ត្រូវប្រឹងប្រែងបន្ថែមដើម្បីតាមទាន់មិត្តភក្តិ', sentiment: 'neutral' },
+          { id: 'prg_8', text: 'អាចឡើងទៅកម្រិតល្អប្រសើរជាងនេះបាន', sentiment: 'neutral' },
+          { id: 'prg_4', text: 'ពិន្ទុថយចុះបន្តិចធៀបនឹងខែមុន', sentiment: 'negative' },
         ],
       },
       {
@@ -330,14 +563,14 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'សីលធម៌ & អនាម័យ',
         color: '#be185d',
         phrases: [
-          { id: 'tr_1', text: 'សុភាពរាបសារ និងគោរពចាស់ទុំ' },
-          { id: 'tr_2', text: 'គោរពគ្រូ និងស្រឡាញ់មិត្តភក្តិ' },
-          { id: 'tr_3', text: 'រក្សាអនាម័យខ្លួនប្រាណ និងសម្លៀកបំពាក់បានស្អាត' },
-          { id: 'tr_4', text: 'គួររៀបចំតុ និងសម្ភារៈសិក្សាឱ្យមានរបៀប' },
-          { id: 'tr_5', text: 'មានអាកប្បកិរិយាសមរម្យ និងទន់ភ្លន់' },
-          { id: 'tr_6', text: 'គួរហ្វឹកហាត់ការនិយាយស្ដីឱ្យបានគួរសម' },
-          { id: 'tr_7', text: 'ស្មោះត្រង់ និងចេះចែករំលែក' },
-          { id: 'tr_8', text: 'ជាគំរូល្អផ្នែកសីលធម៌ក្នុងថ្នាក់' },
+          { id: 'tr_1', text: 'សុភាពរាបសារ និងគោរពចាស់ទុំ', sentiment: 'positive' },
+          { id: 'tr_2', text: 'គោរពគ្រូ និងស្រឡាញ់មិត្តភក្តិ', sentiment: 'positive' },
+          { id: 'tr_3', text: 'រក្សាអនាម័យខ្លួនប្រាណ និងសម្លៀកបំពាក់បានស្អាត', sentiment: 'positive' },
+          { id: 'tr_5', text: 'មានអាកប្បកិរិយាសមរម្យ និងទន់ភ្លន់', sentiment: 'positive' },
+          { id: 'tr_7', text: 'ស្មោះត្រង់ និងចេះចែករំលែក', sentiment: 'positive' },
+          { id: 'tr_8', text: 'ជាគំរូល្អផ្នែកសីលធម៌ក្នុងថ្នាក់', sentiment: 'positive' },
+          { id: 'tr_4', text: 'គួររៀបចំតុ និងសម្ភារៈសិក្សាឱ្យមានរបៀប', sentiment: 'neutral' },
+          { id: 'tr_6', text: 'គួរហ្វឹកហាត់ការនិយាយស្ដីឱ្យបានគួរសម', sentiment: 'neutral' },
         ],
       },
       {
@@ -345,15 +578,15 @@ export function getDefaultRecommendationTemplateBank(): RecommendationTemplateBa
         labelKh: 'សំណូមពរជូនមាតាបិតា',
         color: '#4f46e5',
         phrases: [
-          { id: 'par_1', text: 'សូមមាតាបិតាជួយរំលឹកអានរាល់ថ្ងៃនៅផ្ទះ' },
-          { id: 'par_2', text: 'សូមជួយតាមដានការធ្វើកិច្ចការផ្ទះជាប្រចាំ' },
-          { id: 'par_3', text: 'សូមជួយពិនិត្យសៀវភៅ និងហត្ថលេខាទទួលដឹងឮ' },
-          { id: 'par_4', text: 'សូមលើកទឹកចិត្ត និងសរសើរពេលកូនខិតខំ' },
-          { id: 'par_5', text: 'សូមជួយកាត់បន្ថយការប្រើទូរសព្ទ ឬហ្គេម' },
-          { id: 'par_6', text: 'សូមពិនិត្យម៉ោងគេង និងសុខភាពរបស់កូន' },
-          { id: 'par_7', text: 'សូមទាក់ទងគ្រូប្រចាំថ្នាក់បើមានចម្ងល់បន្ថែម' },
-          { id: 'par_8', text: 'អរគុណសម្រាប់ការសហការល្អជាមួយសាលា' },
-          { id: 'par_9', text: 'សូមរៀបចំសម្ភារៈសិក្សាឱ្យគ្រប់គ្រាន់មុនមកសាលា' },
+          { id: 'par_4', text: 'សូមលើកទឹកចិត្ត និងសរសើរពេលកូនខិតខំ', sentiment: 'positive' },
+          { id: 'par_8', text: 'អរគុណសម្រាប់ការសហការល្អជាមួយសាលា', sentiment: 'positive' },
+          { id: 'par_1', text: 'សូមមាតាបិតាជួយរំលឹកអានរាល់ថ្ងៃនៅផ្ទះ', sentiment: 'neutral' },
+          { id: 'par_2', text: 'សូមជួយតាមដានការធ្វើកិច្ចការផ្ទះជាប្រចាំ', sentiment: 'neutral' },
+          { id: 'par_3', text: 'សូមជួយពិនិត្យសៀវភៅ និងហត្ថលេខាទទួលដឹងឮ', sentiment: 'neutral' },
+          { id: 'par_5', text: 'សូមជួយកាត់បន្ថយការប្រើទូរសព្ទ ឬហ្គេម', sentiment: 'neutral' },
+          { id: 'par_6', text: 'សូមពិនិត្យម៉ោងគេង និងសុខភាពរបស់កូន', sentiment: 'neutral' },
+          { id: 'par_7', text: 'សូមទាក់ទងគ្រូប្រចាំថ្នាក់បើមានចម្ងល់បន្ថែម', sentiment: 'neutral' },
+          { id: 'par_9', text: 'សូមរៀបចំសម្ភារៈសិក្សាឱ្យគ្រប់គ្រាន់មុនមកសាលា', sentiment: 'neutral' },
         ],
       },
     ],
@@ -407,16 +640,19 @@ export function normalizeRecommendationTemplateBank(raw: unknown): Recommendatio
         if (!labelKh) return null;
         const phrasesRaw = Array.isArray(go.phrases) ? go.phrases : [];
         const phrases: RecommendationTemplateItem[] = phrasesRaw
-          .map((p, pIdx) => {
+          .map((p, pIdx): RecommendationTemplateItem | null => {
             if (typeof p === 'string') {
               const t = p.trim();
-              return t ? { id: `ph_${gIdx}_${pIdx}`, text: t } : null;
+              return t ? { id: `ph_${gIdx}_${pIdx}`, text: t, sentiment: inferPhraseSentiment(t) } : null;
             }
             if (p && typeof p === 'object') {
               const po = p as Record<string, unknown>;
               const t = String(po.text ?? '').trim();
               if (!t) return null;
-              return { id: String(po.id || `ph_${gIdx}_${pIdx}`), text: t };
+              const sentiment: RecommendationSentiment = isRecommendationSentiment(po.sentiment)
+                ? po.sentiment
+                : inferPhraseSentiment(t);
+              return { id: String(po.id || `ph_${gIdx}_${pIdx}`), text: t, sentiment };
             }
             return null;
           })

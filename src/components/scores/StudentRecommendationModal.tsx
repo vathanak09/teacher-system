@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { scoreService } from '@/services/db';
 import { AppIcon } from '@/components/AppIcons';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { useIsDarkTheme } from '@/utils/useIsDarkTheme';
 import {
   ActiveScoreSubjectColumn,
   TRAIT_EVALUATION_COLUMNS,
@@ -20,15 +21,22 @@ import {
   GROUP_ACCENT_COLORS,
   MAX_RECOMMENDED_CHARS,
   RECOMMENDATION_LEVEL_ORDER,
+  RECOMMENDATION_SENTIMENT_META,
+  RECOMMENDATION_SENTIMENT_ORDER,
   RecommendationLevelKey,
+  RecommendationSentiment,
   RecommendationTemplateBank,
   StudentRecommendationHistoryItem,
   buildSmartAutoRecommendationKh,
   formatMonthKhShort,
   getDefaultRecommendationTemplateBank,
+  getPhraseSentimentStyle,
+  inferPhraseSentiment,
   makeTemplateItemId,
   mapGradeToLevelKey,
+  resolvePhraseSentiment,
   smartAppendPhrase,
+  sortPhrasesBySentiment,
 } from '@/components/scores/studentRecommendationModel';
 
 export interface RecommendationScoreRecord {
@@ -335,7 +343,9 @@ function StudentRecommendationModalInner({
   );
 
   // Phrase groups filter (default to all groups)
+  const isDark = useIsDarkTheme();
   const [selectedGroupId, setSelectedGroupId] = useState<string>('ALL');
+  const [sentimentFilter, setSentimentFilter] = useState<'ALL' | RecommendationSentiment>('ALL');
   const [isGroupDropdownOpen, setIsGroupDropdownOpen] = useState<boolean>(false);
   const groupDropdownRef = useRef<HTMLDivElement | null>(null);
   const [phraseSearch, setPhraseSearch] = useState<string>('');
@@ -379,8 +389,13 @@ function StudentRecommendationModalInner({
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState<string>('');
   const [newPhraseByGroup, setNewPhraseByGroup] = useState<Record<string, string>>({});
+  const [newPhraseSentimentByGroup, setNewPhraseSentimentByGroup] = useState<
+    Record<string, 'auto' | RecommendationSentiment>
+  >({});
   const [editingPhraseKey, setEditingPhraseKey] = useState<string | null>(null);
   const [editingPhraseText, setEditingPhraseText] = useState<string>('');
+  const [editingPhraseSentiment, setEditingPhraseSentiment] =
+    useState<RecommendationSentiment>('neutral');
 
   // Previous months history cache (fetched once per modal open)
   const [priorMonthRows, setPriorMonthRows] = useState<Array<{ month: string; rows: RecommendationScoreRecord[] }>>([]);
@@ -722,18 +737,25 @@ function StudentRecommendationModalInner({
   const handleAddPhrase = async (groupId: string) => {
     const text = String(newPhraseByGroup[groupId] || '').trim();
     if (!text) return;
+    const chosenMode = newPhraseSentimentByGroup[groupId] || 'auto';
+    const sentiment: RecommendationSentiment =
+      chosenMode === 'auto' ? inferPhraseSentiment(text) : chosenMode;
     const nextBank: RecommendationTemplateBank = {
       ...templateBank,
       phraseGroups: templateBank.phraseGroups.map((g) =>
         g.id === groupId
           ? {
               ...g,
-              phrases: [...g.phrases, { id: makeTemplateItemId('ph'), text }],
+              phrases: [
+                ...g.phrases,
+                { id: makeTemplateItemId('ph'), text, sentiment },
+              ],
             }
           : g
       ),
     };
     setNewPhraseByGroup((prev) => ({ ...prev, [groupId]: '' }));
+    setNewPhraseSentimentByGroup((prev) => ({ ...prev, [groupId]: 'auto' }));
     await persistBank(nextBank, 'បានបន្ថែមឃ្លាមតិថ្មី');
   };
 
@@ -747,7 +769,11 @@ function StudentRecommendationModalInner({
         g.id === groupId
           ? {
               ...g,
-              phrases: g.phrases.map((p) => (p.id === phraseId ? { ...p, text } : p)),
+              phrases: g.phrases.map((p) =>
+                p.id === phraseId
+                  ? { ...p, text, sentiment: editingPhraseSentiment }
+                  : p
+              ),
             }
           : g
       ),
@@ -805,24 +831,49 @@ function StudentRecommendationModalInner({
     [templateBank.phraseGroups]
   );
 
-  const filteredPhraseGroups = useMemo(() => {
+  const scopedPhraseGroups = useMemo(() => {
     const q = phraseSearch.trim().toLowerCase();
     // Auto-search across all groups when query is entered so users never miss a phrase
     const baseGroups = q
       ? templateBank.phraseGroups
       : templateBank.phraseGroups.filter((g) => selectedGroupId === 'ALL' || g.id === selectedGroupId);
-    return baseGroups
-      .map((g) => ({
-        ...g,
-        phrases: q
+    return baseGroups.map((g) => ({
+      ...g,
+      phrases: sortPhrasesBySentiment(
+        q
           ? g.phrases.filter(
               (p) =>
                 p.text.toLowerCase().includes(q) || g.labelKh.toLowerCase().includes(q)
             )
-          : g.phrases,
+          : g.phrases
+      ),
+    }));
+  }, [templateBank.phraseGroups, selectedGroupId, phraseSearch]);
+
+  const sentimentCounts = useMemo(() => {
+    const counts = { ALL: 0, positive: 0, neutral: 0, negative: 0 };
+    scopedPhraseGroups.forEach((g) => {
+      g.phrases.forEach((p) => {
+        const s = resolvePhraseSentiment(p);
+        counts.ALL += 1;
+        counts[s] += 1;
+      });
+    });
+    return counts;
+  }, [scopedPhraseGroups]);
+
+  const filteredPhraseGroups = useMemo(() => {
+    const q = phraseSearch.trim();
+    return scopedPhraseGroups
+      .map((g) => ({
+        ...g,
+        phrases:
+          sentimentFilter === 'ALL'
+            ? g.phrases
+            : g.phrases.filter((p) => resolvePhraseSentiment(p) === sentimentFilter),
       }))
-      .filter((g) => manageMode || !q || g.phrases.length > 0);
-  }, [templateBank.phraseGroups, selectedGroupId, phraseSearch, manageMode]);
+      .filter((g) => manageMode || (!q && sentimentFilter === 'ALL') || g.phrases.length > 0);
+  }, [scopedPhraseGroups, sentimentFilter, phraseSearch, manageMode]);
 
   const charCount = draftText.trim().length;
   const isTooLong = charCount > MAX_RECOMMENDED_CHARS;
@@ -1978,6 +2029,87 @@ function StudentRecommendationModalInner({
                   </div>
                 </div>
 
+                {/* Sentiment Filter & Color Legend Pills (Green -> Yellow -> Red) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.32rem',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSentimentFilter('ALL')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.28rem',
+                      padding: isMobile ? '0.28rem 0.62rem' : '0.2rem 0.52rem',
+                      borderRadius: '999px',
+                      borderWidth: sentimentFilter === 'ALL' ? '1.5px' : '1px',
+                      borderStyle: 'solid',
+                      borderColor:
+                        sentimentFilter === 'ALL' ? '#2563eb' : 'var(--border-color)',
+                      background:
+                        sentimentFilter === 'ALL'
+                          ? 'rgba(37, 99, 235, 0.14)'
+                          : 'var(--modal-bg, #ffffff)',
+                      color:
+                        sentimentFilter === 'ALL' ? '#2563eb' : 'var(--text-secondary)',
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <span>ទាំងអស់</span>
+                    <span style={{ opacity: 0.85 }}>({sentimentCounts.ALL})</span>
+                  </button>
+
+                  {RECOMMENDATION_SENTIMENT_ORDER.map((sKey) => {
+                    const meta = RECOMMENDATION_SENTIMENT_META[sKey];
+                    const st = getPhraseSentimentStyle(sKey, isDark);
+                    const isActive = sentimentFilter === sKey;
+                    return (
+                      <button
+                        key={sKey}
+                        type="button"
+                        onClick={() => setSentimentFilter(isActive ? 'ALL' : sKey)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          padding: isMobile ? '0.28rem 0.62rem' : '0.2rem 0.54rem',
+                          borderRadius: '999px',
+                          borderWidth: isActive ? '1.5px' : '1px',
+                          borderStyle: 'solid',
+                          borderColor: isActive ? st.selectedBorder : st.border,
+                          background: isActive ? st.selectedBg : st.bg,
+                          color: st.color,
+                          fontSize: '0.7rem',
+                          fontWeight: isActive ? 800 : 700,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={`បង្ហាញតែឃ្លា${meta.labelKh}`}
+                      >
+                        <span
+                          style={{
+                            width: '7px',
+                            height: '7px',
+                            borderRadius: '999px',
+                            background: st.dot,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span>{meta.labelKh}</span>
+                        <span style={{ opacity: 0.85 }}>({sentimentCounts[sKey]})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 {phraseSearch.trim().length > 0 && (
                   <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
                     កំពុងស្វែងរកគ្រប់ក្រុមទាំងអស់ ({filteredPhraseGroups.reduce((a, g) => a + g.phrases.length, 0)} ឃ្លា)
@@ -2215,63 +2347,123 @@ function StudentRecommendationModalInner({
                           )}
                         </div>
 
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.34rem' }}>
                           {grp.phrases.map((ph) => {
                             const phraseEditKey = `${grp.id}__${ph.id}`;
+                            const phraseSentiment = resolvePhraseSentiment(ph);
+                            const sentStyle = getPhraseSentimentStyle(phraseSentiment, isDark);
                             const isAlreadyInDraft =
                               draftText.includes(ph.text.replace(/[។!?]+$/g, '').trim());
                             if (manageMode && isAdmin && editingPhraseKey === phraseEditKey) {
                               return (
-                                <div key={ph.id} style={{ display: 'inline-flex', gap: '0.25rem', width: '100%' }}>
-                                  <input
-                                    type="text"
-                                    value={editingPhraseText}
-                                    onChange={(e) => setEditingPhraseText(e.target.value)}
-                                    style={{
-                                      flex: 1,
-                                      padding: '0.22rem 0.48rem',
-                                      borderRadius: '6px',
-                                      borderWidth: '1px',
-                                      borderStyle: 'solid',
-                                      borderColor: grp.color,
-                                      fontSize: '0.73rem',
-                                      background: 'var(--input-bg, #ffffff)',
-                                      color: 'var(--text-primary)',
-                                    }}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleSavePhraseEdit(grp.id, ph.id)}
-                                    style={{
-                                      padding: '0.2rem 0.48rem',
-                                      borderRadius: '6px',
-                                      borderWidth: '0',
-                                      background: '#059669',
-                                      color: '#ffffff',
-                                      fontSize: '0.7rem',
-                                      fontWeight: 700,
-                                      cursor: 'pointer',
-                                    }}
-                                  >
-                                    រក្សាទុក
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingPhraseKey(null)}
-                                    style={{
-                                      padding: '0.2rem 0.42rem',
-                                      borderRadius: '6px',
-                                      borderWidth: '1px',
-                                      borderStyle: 'solid',
-                                      borderColor: 'var(--border-color)',
-                                      background: 'transparent',
-                                      color: 'var(--text-secondary)',
-                                      fontSize: '0.7rem',
-                                      cursor: 'pointer',
-                                    }}
-                                  >
-                                    បិទ
-                                  </button>
+                                <div
+                                  key={ph.id}
+                                  style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '0.28rem',
+                                    width: '100%',
+                                    padding: '0.34rem',
+                                    borderRadius: '8px',
+                                    background: 'var(--bg-secondary)',
+                                    borderWidth: '1px',
+                                    borderStyle: 'solid',
+                                    borderColor: sentStyle.border,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', gap: '0.25rem', width: '100%' }}>
+                                    <input
+                                      type="text"
+                                      value={editingPhraseText}
+                                      onChange={(e) => setEditingPhraseText(e.target.value)}
+                                      style={{
+                                        flex: 1,
+                                        padding: '0.22rem 0.48rem',
+                                        borderRadius: '6px',
+                                        borderWidth: '1px',
+                                        borderStyle: 'solid',
+                                        borderColor: sentStyle.selectedBorder,
+                                        fontSize: '0.73rem',
+                                        background: 'var(--input-bg, #ffffff)',
+                                        color: 'var(--text-primary)',
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleSavePhraseEdit(grp.id, ph.id)}
+                                      style={{
+                                        padding: '0.2rem 0.48rem',
+                                        borderRadius: '6px',
+                                        borderWidth: '0',
+                                        background: '#059669',
+                                        color: '#ffffff',
+                                        fontSize: '0.7rem',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      រក្សាទុក
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingPhraseKey(null)}
+                                      style={{
+                                        padding: '0.2rem 0.42rem',
+                                        borderRadius: '6px',
+                                        borderWidth: '1px',
+                                        borderStyle: 'solid',
+                                        borderColor: 'var(--border-color)',
+                                        background: 'transparent',
+                                        color: 'var(--text-secondary)',
+                                        fontSize: '0.7rem',
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      បិទ
+                                    </button>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                      ពណ៌៖
+                                    </span>
+                                    {RECOMMENDATION_SENTIMENT_ORDER.map((sKey) => {
+                                      const meta = RECOMMENDATION_SENTIMENT_META[sKey];
+                                      const st = getPhraseSentimentStyle(sKey, isDark);
+                                      const active = editingPhraseSentiment === sKey;
+                                      return (
+                                        <button
+                                          key={sKey}
+                                          type="button"
+                                          onClick={() => setEditingPhraseSentiment(sKey)}
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '0.22rem',
+                                            padding: '0.14rem 0.44rem',
+                                            borderRadius: '999px',
+                                            borderWidth: active ? '1.5px' : '1px',
+                                            borderStyle: 'solid',
+                                            borderColor: active ? st.selectedBorder : st.border,
+                                            background: active ? st.selectedBg : 'transparent',
+                                            color: st.color,
+                                            fontSize: '0.67rem',
+                                            fontWeight: active ? 800 : 600,
+                                            cursor: 'pointer',
+                                          }}
+                                        >
+                                          <span
+                                            style={{
+                                              width: '6.5px',
+                                              height: '6.5px',
+                                              borderRadius: '999px',
+                                              background: st.dot,
+                                            }}
+                                          />
+                                          <span>{meta.labelKh}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 </div>
                               );
                             }
@@ -2284,24 +2476,44 @@ function StudentRecommendationModalInner({
                                 <button
                                   type="button"
                                   onClick={() => applyTemplateText(ph.text)}
+                                  title={`ប្រភេទ៖ ${RECOMMENDATION_SENTIMENT_META[phraseSentiment].labelKh}`}
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
-                                    gap: '0.24rem',
+                                    gap: '0.28rem',
                                     padding: isMobile ? '0.36rem 0.66rem' : '0.24rem 0.54rem',
                                     borderRadius: '999px',
-                                    borderWidth: '1px',
+                                    borderWidth: isAlreadyInDraft ? '2px' : '1px',
                                     borderStyle: 'solid',
-                                    borderColor: isAlreadyInDraft ? '#059669' : `${grp.color}44`,
-                                    background: isAlreadyInDraft ? 'rgba(5, 150, 105, 0.12)' : `${grp.color}10`,
-                                    color: isAlreadyInDraft ? '#047857' : 'var(--text-primary)',
+                                    borderColor: isAlreadyInDraft
+                                      ? sentStyle.selectedBorder
+                                      : sentStyle.border,
+                                    background: isAlreadyInDraft
+                                      ? sentStyle.selectedBg
+                                      : sentStyle.bg,
+                                    color: sentStyle.color,
                                     fontSize: isMobile ? '0.78rem' : '0.73rem',
-                                    fontWeight: 600,
+                                    fontWeight: isAlreadyInDraft ? 700 : 600,
                                     cursor: 'pointer',
                                     textAlign: 'left',
+                                    boxShadow: isAlreadyInDraft
+                                      ? `0 0 0 2px ${sentStyle.bg}`
+                                      : 'none',
                                   }}
                                 >
-                                  {isAlreadyInDraft && <AppIcon name="check" size={11} strokeWidth={2.6} />}
+                                  {isAlreadyInDraft ? (
+                                    <AppIcon name="check" size={11} strokeWidth={2.8} />
+                                  ) : (
+                                    <span
+                                      style={{
+                                        width: '7px',
+                                        height: '7px',
+                                        borderRadius: '999px',
+                                        background: sentStyle.dot,
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                  )}
                                   <span>{ph.text}</span>
                                 </button>
                                 {manageMode && isAdmin && (
@@ -2312,6 +2524,7 @@ function StudentRecommendationModalInner({
                                       onClick={() => {
                                         setEditingPhraseKey(phraseEditKey);
                                         setEditingPhraseText(ph.text);
+                                        setEditingPhraseSentiment(phraseSentiment);
                                       }}
                                       style={{
                                         padding: '0.12rem',
@@ -2347,51 +2560,81 @@ function StudentRecommendationModalInner({
                         </div>
 
                         {manageMode && (
-                          <div style={{ display: 'flex', gap: '0.32rem', paddingTop: '0.2rem' }}>
-                            <input
-                              type="text"
-                              value={newPhraseByGroup[grp.id] || ''}
-                              onChange={(e) =>
-                                setNewPhraseByGroup((prev) => ({ ...prev, [grp.id]: e.target.value }))
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') void handleAddPhrase(grp.id);
-                              }}
-                              placeholder="បន្ថែមឃ្លាថ្មីក្នុងក្រុមនេះ..."
-                              style={{
-                                flex: 1,
-                                padding: '0.26rem 0.5rem',
-                                borderRadius: '7px',
-                                borderWidth: '1px',
-                                borderStyle: 'solid',
-                                borderColor: 'var(--border-color)',
-                                background: 'var(--input-bg, #ffffff)',
-                                color: 'var(--text-primary)',
-                                fontSize: '0.73rem',
-                                outline: 'none',
-                              }}
-                            />
-                            <button
-                              type="button"
-                              disabled={isSavingTemplates || !(newPhraseByGroup[grp.id] || '').trim()}
-                              onClick={() => void handleAddPhrase(grp.id)}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.18rem',
-                                padding: '0.26rem 0.52rem',
-                                borderRadius: '7px',
-                                borderWidth: '0',
-                                background: grp.color,
-                                color: '#ffffff',
-                                fontSize: '0.71rem',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              <AppIcon name="plus" size={12} />
-                              <span>ថែម</span>
-                            </button>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem', paddingTop: '0.2rem' }}>
+                            <div style={{ display: 'flex', gap: '0.32rem' }}>
+                              <input
+                                type="text"
+                                value={newPhraseByGroup[grp.id] || ''}
+                                onChange={(e) =>
+                                  setNewPhraseByGroup((prev) => ({ ...prev, [grp.id]: e.target.value }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void handleAddPhrase(grp.id);
+                                }}
+                                placeholder="បន្ថែមឃ្លាថ្មីក្នុងក្រុមនេះ..."
+                                style={{
+                                  flex: 1,
+                                  padding: '0.26rem 0.5rem',
+                                  borderRadius: '7px',
+                                  borderWidth: '1px',
+                                  borderStyle: 'solid',
+                                  borderColor: 'var(--border-color)',
+                                  background: 'var(--input-bg, #ffffff)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.73rem',
+                                  outline: 'none',
+                                }}
+                              />
+                              <select
+                                value={newPhraseSentimentByGroup[grp.id] || 'auto'}
+                                onChange={(e) =>
+                                  setNewPhraseSentimentByGroup((prev) => ({
+                                    ...prev,
+                                    [grp.id]: e.target.value as 'auto' | RecommendationSentiment,
+                                  }))
+                                }
+                                title="ជ្រើសពណ៌សម្រាប់ឃ្លាថ្មី"
+                                style={{
+                                  padding: '0.24rem 0.4rem',
+                                  borderRadius: '7px',
+                                  borderWidth: '1px',
+                                  borderStyle: 'solid',
+                                  borderColor: 'var(--border-color)',
+                                  background: 'var(--input-bg, #ffffff)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 600,
+                                  outline: 'none',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <option value="auto">Auto</option>
+                                <option value="positive">🟢 ល្អ</option>
+                                <option value="neutral">🟡 មធ្យម</option>
+                                <option value="negative">🔴 អវិជ្ជមាន</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={isSavingTemplates || !(newPhraseByGroup[grp.id] || '').trim()}
+                                onClick={() => void handleAddPhrase(grp.id)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.18rem',
+                                  padding: '0.26rem 0.52rem',
+                                  borderRadius: '7px',
+                                  borderWidth: '0',
+                                  background: grp.color,
+                                  color: '#ffffff',
+                                  fontSize: '0.71rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <AppIcon name="plus" size={12} />
+                                <span>ថែម</span>
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
