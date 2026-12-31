@@ -931,9 +931,9 @@ export function StudentReportCardA5({
 
   const recTotalChars = recommendationText.trim().length;
   const recGroupFontPt =
-    recTotalChars >= 260 ? '5.7pt' : recTotalChars >= 180 ? '6.15pt' : '6.6pt';
+    recTotalChars >= 260 ? '5.85pt' : recTotalChars >= 180 ? '6.3pt' : '6.75pt';
   const recGroupPad =
-    recTotalChars >= 260 ? '0.65mm 1.05mm' : recTotalChars >= 180 ? '0.75mm 1.15mm' : '0.9mm 1.3mm';
+    recTotalChars >= 260 ? '0.45mm 0.85mm' : recTotalChars >= 180 ? '0.55mm 0.95mm' : '0.65mm 1.05mm';
 
   const rowCount = student.evaluationRows.length;
   const compactRowPadY = rowCount >= 11 ? '0.65mm' : rowCount >= 9 ? '0.95mm' : '1.35mm';
@@ -1601,11 +1601,11 @@ export function StudentReportCardA5({
                           style={{
                             background: '#ffffff',
                             color: '#1e293b',
-                            padding: recommendationGroups.length > 0 ? '1.4mm 1.35mm' : '2mm 2mm',
+                            padding: recommendationGroups.length > 0 ? '0.45mm' : '1.4mm',
                             verticalAlign: 'top',
                             textAlign: 'left',
                             fontSize: '7.1pt',
-                            lineHeight: 1.48,
+                            lineHeight: 1.45,
                             fontWeight: 500,
                           }}
                         >
@@ -1615,7 +1615,7 @@ export function StudentReportCardA5({
                               style={{
                                 display: 'flex',
                                 flexDirection: 'column',
-                                gap: '1.15mm',
+                                gap: '0.45mm',
                                 width: '100%',
                               }}
                             >
@@ -1627,51 +1627,21 @@ export function StudentReportCardA5({
                                     data-print-preserve-color="true"
                                     style={{
                                       background: boxStyle.bg,
-                                      border: `0.5pt solid ${boxStyle.border}`,
-                                      borderLeft: `1.8pt solid ${boxStyle.accent}`,
-                                      borderRadius: '1.3mm',
+                                      border: `0.4pt solid ${boxStyle.border}`,
+                                      borderLeft: `1.6pt solid ${boxStyle.accent}`,
+                                      borderRadius: '0.8mm',
                                       padding: recGroupPad,
                                       color: boxStyle.color,
+                                      fontSize: recGroupFontPt,
+                                      lineHeight: 1.38,
+                                      fontWeight: 600,
+                                      wordBreak: 'break-word',
                                       boxSizing: 'border-box',
                                       WebkitPrintColorAdjust: 'exact',
                                       printColorAdjust: 'exact',
                                     }}
                                   >
-                                    <div
-                                      style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '0.9mm',
-                                        fontSize: '5.9pt',
-                                        fontWeight: 800,
-                                        color: boxStyle.color,
-                                        marginBottom: '0.35mm',
-                                        lineHeight: 1.2,
-                                      }}
-                                    >
-                                      <span
-                                        style={{
-                                          display: 'inline-block',
-                                          width: '1.55mm',
-                                          height: '1.55mm',
-                                          borderRadius: '50%',
-                                          background: boxStyle.accent,
-                                          flexShrink: 0,
-                                        }}
-                                      />
-                                      <span>{group.labelKh}</span>
-                                    </div>
-                                    <div
-                                      style={{
-                                        fontSize: recGroupFontPt,
-                                        lineHeight: 1.42,
-                                        fontWeight: 600,
-                                        color: boxStyle.color,
-                                        wordBreak: 'break-word',
-                                      }}
-                                    >
-                                      {group.joinedText}
-                                    </div>
+                                    {group.joinedText}
                                   </div>
                                 );
                               })}
