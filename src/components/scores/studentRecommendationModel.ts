@@ -1040,3 +1040,50 @@ export function parseRecommendationSegments(
 
   return segments;
 }
+
+export interface GroupedRecommendationBucket {
+  sentiment: RecommendationSentiment;
+  labelKh: string;
+  items: string[];
+  joinedText: string;
+}
+
+const REPORT_CARD_GROUP_LABELS: Record<RecommendationSentiment, string> = {
+  positive: 'ចំណុចល្អ',
+  neutral: 'គួរពង្រឹងបន្ថែម',
+  negative: 'ត្រូវយកចិត្តទុកដាក់',
+};
+
+/**
+ * Groups parsed recommendation segments into at most 3 ordered buckets
+ * (positive -> neutral -> negative), joining items in each bucket with ", "
+ * while preserving the teacher's original order within each bucket.
+ */
+export function groupRecommendationSegments(
+  segments: RecommendationTextSegment[]
+): GroupedRecommendationBucket[] {
+  const buckets: Record<RecommendationSentiment, string[]> = {
+    positive: [],
+    neutral: [],
+    negative: [],
+  };
+  for (const seg of segments) {
+    const clean = stripTrailingKhmerEnd(seg.text);
+    if (!clean) continue;
+    buckets[seg.sentiment].push(clean);
+  }
+
+  const out: GroupedRecommendationBucket[] = [];
+  for (const sentiment of RECOMMENDATION_SENTIMENT_ORDER) {
+    const items = buckets[sentiment];
+    if (items.length === 0) continue;
+    const joined = items.join(', ');
+    out.push({
+      sentiment,
+      labelKh: REPORT_CARD_GROUP_LABELS[sentiment],
+      items,
+      joinedText: /[។!?]$/.test(joined) ? joined : `${joined}។`,
+    });
+  }
+  return out;
+}

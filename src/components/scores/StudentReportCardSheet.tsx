@@ -45,6 +45,7 @@ import {
   REPORT_CARD_SENTIMENT_BOX_STYLES,
   RecommendationTemplateBank,
   buildSmartAutoRecommendationKh,
+  groupRecommendationSegments,
   parseRecommendationSegments,
 } from './studentRecommendationModel';
 
@@ -918,26 +919,21 @@ export function StudentReportCardA5({
         ? student.savedRecommendation
         : student.autoRecommendation) || '';
 
-  const recommendationSegments = React.useMemo(
+  const recommendationGroups = React.useMemo(
     () =>
       highlightRecommendationBoxes
-        ? parseRecommendationSegments(recommendationText, recommendationTemplateBank)
+        ? groupRecommendationSegments(
+            parseRecommendationSegments(recommendationText, recommendationTemplateBank)
+          )
         : [],
     [highlightRecommendationBoxes, recommendationText, recommendationTemplateBank]
   );
 
-  const recSegmentFontPt =
-    recommendationSegments.length >= 8
-      ? '5.6pt'
-      : recommendationSegments.length >= 5
-        ? '6.1pt'
-        : '6.6pt';
-  const recSegmentPad =
-    recommendationSegments.length >= 8
-      ? '0.45mm 0.9mm'
-      : recommendationSegments.length >= 5
-        ? '0.55mm 1.0mm'
-        : '0.7mm 1.2mm';
+  const recTotalChars = recommendationText.trim().length;
+  const recGroupFontPt =
+    recTotalChars >= 260 ? '5.7pt' : recTotalChars >= 180 ? '6.15pt' : '6.6pt';
+  const recGroupPad =
+    recTotalChars >= 260 ? '0.65mm 1.05mm' : recTotalChars >= 180 ? '0.75mm 1.15mm' : '0.9mm 1.3mm';
 
   const rowCount = student.evaluationRows.length;
   const compactRowPadY = rowCount >= 11 ? '0.65mm' : rowCount >= 9 ? '0.95mm' : '1.35mm';
@@ -1605,7 +1601,7 @@ export function StudentReportCardA5({
                           style={{
                             background: '#ffffff',
                             color: '#1e293b',
-                            padding: recommendationSegments.length > 0 ? '1.35mm 1.35mm' : '2mm 2mm',
+                            padding: recommendationGroups.length > 0 ? '1.4mm 1.35mm' : '2mm 2mm',
                             verticalAlign: 'top',
                             textAlign: 'left',
                             fontSize: '7.1pt',
@@ -1613,39 +1609,69 @@ export function StudentReportCardA5({
                             fontWeight: 500,
                           }}
                         >
-                          {recommendationSegments.length > 0 ? (
+                          {recommendationGroups.length > 0 ? (
                             <div
                               data-print-preserve-color="true"
                               style={{
                                 display: 'flex',
                                 flexDirection: 'column',
-                                gap: recommendationSegments.length >= 8 ? '0.65mm' : '0.9mm',
+                                gap: '1.15mm',
                                 width: '100%',
                               }}
                             >
-                              {recommendationSegments.map((seg, sIdx) => {
-                                const boxStyle = REPORT_CARD_SENTIMENT_BOX_STYLES[seg.sentiment];
+                              {recommendationGroups.map((group) => {
+                                const boxStyle = REPORT_CARD_SENTIMENT_BOX_STYLES[group.sentiment];
                                 return (
                                   <div
-                                    key={`${sIdx}-${seg.sentiment}`}
+                                    key={group.sentiment}
                                     data-print-preserve-color="true"
                                     style={{
                                       background: boxStyle.bg,
-                                      border: `0.45pt solid ${boxStyle.border}`,
-                                      borderLeft: `1.6pt solid ${boxStyle.accent}`,
-                                      borderRadius: '1.15mm',
-                                      padding: recSegmentPad,
+                                      border: `0.5pt solid ${boxStyle.border}`,
+                                      borderLeft: `1.8pt solid ${boxStyle.accent}`,
+                                      borderRadius: '1.3mm',
+                                      padding: recGroupPad,
                                       color: boxStyle.color,
-                                      fontSize: recSegmentFontPt,
-                                      lineHeight: 1.34,
-                                      fontWeight: 600,
-                                      wordBreak: 'break-word',
                                       boxSizing: 'border-box',
                                       WebkitPrintColorAdjust: 'exact',
                                       printColorAdjust: 'exact',
                                     }}
                                   >
-                                    {seg.text}
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.9mm',
+                                        fontSize: '5.9pt',
+                                        fontWeight: 800,
+                                        color: boxStyle.color,
+                                        marginBottom: '0.35mm',
+                                        lineHeight: 1.2,
+                                      }}
+                                    >
+                                      <span
+                                        style={{
+                                          display: 'inline-block',
+                                          width: '1.55mm',
+                                          height: '1.55mm',
+                                          borderRadius: '50%',
+                                          background: boxStyle.accent,
+                                          flexShrink: 0,
+                                        }}
+                                      />
+                                      <span>{group.labelKh}</span>
+                                    </div>
+                                    <div
+                                      style={{
+                                        fontSize: recGroupFontPt,
+                                        lineHeight: 1.42,
+                                        fontWeight: 600,
+                                        color: boxStyle.color,
+                                        wordBreak: 'break-word',
+                                      }}
+                                    >
+                                      {group.joinedText}
+                                    </div>
                                   </div>
                                 );
                               })}
